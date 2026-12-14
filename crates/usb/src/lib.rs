@@ -87,6 +87,8 @@ pub use button::check_button;
 pub mod status;
 pub mod trace;
 
+pub mod health;
+pub mod keys;
 #[cfg(windows)]
 pub mod live;
 pub mod texture;

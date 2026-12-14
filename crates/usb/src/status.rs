@@ -1,4 +1,4 @@
-//! Fixed read queries observed in TX2 status logs. No generic report sender.
+//! Fixed reads from TX2 logs and plugin field mappings. No generic report sender.
 use crate::{Result, button::open_hid, open_scanner};
 use std::time::{Duration, Instant};
 
@@ -9,23 +9,41 @@ pub struct Connection {
 }
 
 #[derive(Clone, Copy)]
+enum Sensor {
+    A = 8,
+    B = 16,
+}
+#[derive(Clone, Copy)]
+enum Property {
+    Period = 0x16,
+    Exposure = 0x17,
+    Gain = 0x18,
+    Size = 0x19,
+}
+#[derive(Clone, Copy)]
 enum Query {
     Connection,
-    SizeA,
-    SizeB,
+    Camera(Sensor, Property),
+    Health,
+    Keys,
+    Imu,
+    Mode,
 }
 impl Query {
     fn code(self) -> u8 {
         match self {
             Self::Connection => 5,
-            _ => 0x19,
+            Self::Health => 4,
+            Self::Keys => 7,
+            Self::Imu => 0x33,
+            Self::Mode => 0x14,
+            Self::Camera(_, p) => p as u8,
         }
     }
     fn sensor(self) -> Option<u8> {
         match self {
-            Self::Connection => None,
-            Self::SizeA => Some(8),
-            Self::SizeB => Some(16),
+            Self::Connection | Self::Health | Self::Keys | Self::Imu | Self::Mode => None,
+            Self::Camera(s, _) => Some(s as u8),
         }
     }
     fn report(self) -> [u8; 255] {
@@ -55,10 +73,17 @@ impl Query {
             return Err(format!("Device returned status {}", b[4]).into());
         }
         let data = &b[5..len - 1];
-        match self.sensor() {
-            None if data.len() == 2 => (),
-            Some(id) if data.len() == 5 && data[0] == id => (),
-            _ => return Err("Unexpected response shape or sensor".into()),
+
+        let expected = match self {
+            Self::Connection => 2,
+            Self::Keys => 3,
+            Self::Imu | Self::Mode => 1,
+            Self::Health => 25,
+            Self::Camera(_, Property::Period) => 9,
+            Self::Camera(..) => 5,
+        };
+        if data.len() != expected || self.sensor().is_some_and(|s| data[0] != s) {
+            return Err("Unexpected response shape or sensor".into());
         }
         Ok(data.to_vec())
     }
@@ -99,9 +124,53 @@ impl StatusClient {
         let data = Query::Connection.request(&self.hid)?;
         Ok((parse_state(&data), start.elapsed()))
     }
+
+    pub fn imu_switch(&mut self) -> Result<u8> {
+        Ok(Query::Imu.request(&self.hid)?[0])
+    }
+    pub fn camera_mode(&mut self) -> Result<u8> {
+        Ok(Query::Mode.request(&self.hid)?[0])
+    }
+    pub fn health(&mut self) -> Result<crate::health::Health> {
+        let payload: [u8; 25] = Query::Health
+            .request(&self.hid)?
+            .try_into()
+            .map_err(|_| "Unexpected health size")?;
+        Ok(payload.into())
+    }
+    pub fn keys(&mut self) -> Result<[u8; 3]> {
+        Query::Keys
+            .request(&self.hid)?
+            .try_into()
+            .map_err(|_| "Unexpected key size".into())
+    }
+    pub fn camera_ranges(&mut self) -> Result<Vec<CameraRanges>> {
+        [Sensor::A, Sensor::B]
+            .into_iter()
+            .map(|sensor| {
+                let read = |property| Query::Camera(sensor, property).request(&self.hid);
+                let gain = read(Property::Gain)?;
+                let exposure = read(Property::Exposure)?;
+                let period = read(Property::Period)?;
+                Ok(CameraRanges {
+                    selector: sensor as u8,
+                    gain: range(&gain[1..5])?,
+                    exposure: range(&exposure[1..5])?,
+                    usb_period: range(&period[1..5])?,
+                    wifi_period: range(&period[5..9])?,
+                })
+            })
+            .collect()
+    }
     pub fn camera_limits(&mut self) -> Result<[(u16, u16); 2]> {
         let mut dims = [(0, 0); 2];
-        for (i, q) in [Query::SizeA, Query::SizeB].into_iter().enumerate() {
+        for (i, q) in [
+            Query::Camera(Sensor::A, Property::Size),
+            Query::Camera(Sensor::B, Property::Size),
+        ]
+        .into_iter()
+        .enumerate()
+        {
             let data = q.request(&self.hid)?;
             dims[i] = (
                 u16::from_be_bytes([data[1], data[2]]),
@@ -110,6 +179,26 @@ impl StatusClient {
         }
         Ok(dims)
     }
+}
+
+#[derive(Debug)]
+pub struct CameraRanges {
+    pub selector: u8,
+    pub gain: std::ops::RangeInclusive<u16>,
+    pub exposure: std::ops::RangeInclusive<u16>,
+    pub usb_period: std::ops::RangeInclusive<u16>,
+    pub wifi_period: std::ops::RangeInclusive<u16>,
+}
+fn range(b: &[u8]) -> Result<std::ops::RangeInclusive<u16>> {
+    let [a, b, c, d] = *b else {
+        return Err("Invalid range length".into());
+    };
+    let max = u16::from_be_bytes([a, b]);
+    let min = u16::from_be_bytes([c, d]);
+    if min > max {
+        return Err("Inverted range".into());
+    }
+    Ok(min..=max)
 }
 fn parse_state(data: &[u8]) -> Connection {
     // Paired log entries label [1,0] as deviceConnectStatus 1 and deviceChannel 0.
@@ -122,6 +211,25 @@ fn parse_state(data: &[u8]) -> Connection {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn fixed_telemetry() {
+        assert_eq!(Query::Imu.decode(&[3, 3, 51, 7, 0, 0, 64]).unwrap(), [0]);
+        assert_eq!(Query::Mode.decode(&[3, 3, 20, 7, 0, 0, 33]).unwrap(), [0]);
+        assert_eq!(Query::Health.report()[..6], [48, 3, 3, 4, 5, 15]);
+        assert_eq!(Query::Keys.report()[..6], [48, 3, 3, 7, 5, 18]);
+        assert_eq!(
+            Query::Keys.decode(&[3, 3, 7, 9, 0, 0, 1, 0, 23]).unwrap(),
+            [0, 1, 0]
+        );
+        assert!(Query::Health.decode(&[3, 3, 4, 6, 0, 16]).is_err());
+        assert_eq!(range(&[32, 108, 0, 100]).unwrap(), 100..=8300);
+        assert!(range(&[0, 100, 32, 108]).is_err());
+        assert!(
+            Query::Camera(Sensor::B, Property::Period)
+                .decode(&[3, 3, 22, 15, 0, 16, 0, 100, 0, 100, 0, 100, 0, 100, 203])
+                .is_ok()
+        );
+    }
     #[test]
     fn status_before_channel() {
         let data = Query::Connection
@@ -138,8 +246,14 @@ mod tests {
     #[test]
     fn requests_match_observed_reports() {
         assert_eq!(Query::Connection.report()[..6], [0x30, 3, 3, 5, 5, 0x10]);
-        assert_eq!(Query::SizeA.report()[..7], [0x30, 3, 3, 0x19, 6, 8, 0x2d]);
-        assert_eq!(Query::SizeB.report()[..7], [0x30, 3, 3, 0x19, 6, 16, 0x35]);
+        assert_eq!(
+            Query::Camera(Sensor::A, Property::Size).report()[..7],
+            [0x30, 3, 3, 0x19, 6, 8, 0x2d]
+        );
+        assert_eq!(
+            Query::Camera(Sensor::B, Property::Size).report()[..7],
+            [0x30, 3, 3, 0x19, 6, 16, 0x35]
+        );
     }
     #[test]
     fn response_checks() {
@@ -152,7 +266,7 @@ mod tests {
         bad[6] = 1;
         assert!(Query::Connection.decode(&bad).is_err());
         let b = [0x30, 3, 3, 25, 11, 0, 8, 6, 0, 4, 240, 44, 0];
-        assert!(Query::SizeA.decode(&b).is_ok());
-        assert!(Query::SizeB.decode(&b).is_err());
+        assert!(Query::Camera(Sensor::A, Property::Size).decode(&b).is_ok());
+        assert!(Query::Camera(Sensor::B, Property::Size).decode(&b).is_err());
     }
 }

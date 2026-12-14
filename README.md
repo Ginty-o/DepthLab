@@ -4,6 +4,8 @@ An independent Rust scanner application for the EINSTAR 2. The goal is fresh cap
 
 Today the CLI audits saved IR Rapid data, renders individual frames and inspects USB descriptors. On Windows, E14 obtained live ambient camera images directly over USB. See [capture instructions](docs/acquisition.md#e14--ambient-usb-burst). Depth and calibrated geometry remain open.
 
+Current priority is [hardware characterization](docs/hardware.md). Cold-start acquisition passed E15. E16–18 added health, camera limits, modes, physical gestures and CSV monitoring. Reconstruction is deferred.
+
 ## PowerShell quick start
 
 From the repository root, using Rust 1.95 on Windows x64 MSVC

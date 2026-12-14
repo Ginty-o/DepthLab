@@ -41,7 +41,7 @@ A documented firmware interface with no host runtime would meet the dependency g
 
 ## E12 · Rust host interface
 
-The TX2 hardware plugin records HID messages and labels in the syncservice log. DepthLab implements only two query types from that evidence. Run with EXStar closed, one idle scanner and its normal USB driver.
+The TX2 hardware plugin records HID messages and labels in the syncservice log. E12 initially implemented two query types. See [hardware](hardware.md) for subsequent work. Run with EXStar closed, one idle scanner and its normal USB driver.
 
 ~~~powershell
 .\target\release\depthlab.exe usb --status

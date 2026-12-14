@@ -121,3 +121,19 @@ User authorized physical image trials aimed at a wall with a ledge. WinUSB Super
 2. Local inspection of the installed TX2Plugin 2.4.1 wired connect and disconnect paths identified the paired 10-byte camera pipe operations on OUT 0x02 with a 100 ms pause after initial close. Adding them yielded 12,532,803 bytes on IN 0x83 in 88 ms. First pair ID 3298. No vendor binary loaded into DepthLab.
 3. Set the two exposures observed in E09 (3000 and 2000). Trial 05 began with 1,096,769 fragment bytes before pair 3300. Later texture 3374 revealed the diagonal ledge. Trial 06 yielded 100,601,691 bytes in 698 ms. Even with state 0, subsequent reads drained queued bytes. The two type 0 planes were very dim.
 4. Added bounded pre/post drains. Trial 07 drained zero before, recorded 100,601,691 bytes on 0x83 in 730.764 ms and zero on 0x84. Stop acknowledged. Drained 9,484,419 additional bytes, then observed state 0/0 and zero completions on both inputs over 2.02 s. Rendered texture 3405 and mean of 3400–3405. Distinct diagonal edges visible. No scene change test, depth, cold start, long session or clean-machine proof yet.
+
+## E15 · 2026-12-14 · Cold startup
+
+Owner power cycled scanner. Last USB arrival changed from 15:56:12 to 16:37:45. EXStar stayed closed, zero matching processes/services, SuperSpeed. E14 procedure into local/cold01. Status 0/0. First paired sensor ID 12 and texture ID 1. Read 100,601,691 bytes in 761.484 ms, drains 0/9,484,419. Stop acknowledged, status 0/0 and both inputs quiet over 2 seconds. Texture 13 and mean 8–13 show a shifted view of the ledge. One device and Windows installation with vendor software installed. No cold boot of the PC.
+
+## E16 · 2026-12-14 · Fixed health and camera queries
+
+Read-only inspection of TX2Plugin 2.4.1 identified health and key request constants and named reply field accesses. E09 startup labels supplied mode, switch and camera range requests. See hardware.md for offsets. Direct checksums and shapes passed. Health first returned level 54, current 890, voltage 3808, temperatures 35/28/33/33/0. Owner saw green battery and flashing blue connection light. Breathing vs steady unknown. No simultaneous UI value. Earlier scanservice callback had batteryPower 58 and chargeStatus 0. Values are time-separated. Raw ranges match prior vendor logs. No IMU or lighting enable sent.
+
+## E17 · 2026-12-14 · Button polling and manual disconnect
+
+EXStar closed. Two 60 s windows each yielded 1,153 samples. Owner clarified actual order minus, scan, plus for both. Tuples 001, 100, 010 then 001, 100, 030 with idle between. Plus hold persisted 1,979 ms. Third window idle. Final double taps Scan, plus, minus gave 200, 020, 002 at 29,633, 32,913 and 36,194 ms. Each returned idle by next sample. Manual unplug ended the query with Windows error 31. User confirmed reconnect. Arrival 16:43:09, SuperSpeed, no matching vendor processes/services. Fresh CLI handles returned idle keys, camera mode and IMU switch 0, level 52, channel/quality 255/255, init flags 15 vs earlier 27. No automatic restart tested.
+
+## E18 · 2026-12-14 · Health monitoring
+
+No vendor processes/services. Run usb --monitor then wait five seconds and query --status. Twelve CSV samples over 11,075 ms. First health read bracketed by state 0 then 1. Remaining samples stayed 1, final separate status 0. Compare E12 status alone. Level 52, charge code 0, voltage 3832–3835 and current 287–378 raw. Radio fields now 2 and 98–99. No inference of active WLAN connection. Local CSV excluded from Git.

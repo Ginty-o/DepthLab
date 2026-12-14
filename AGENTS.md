@@ -1,5 +1,9 @@
 # Working in DepthLab
 
+## Current priority
+
+The owner requires hardware control, characterization and documentation before reconstruction. Read docs/hardware.md and record evidence by function. Keep unknown codes raw. Defer reconstruction until that milestone is reviewed.
+
 ## Start each session
 
 1. Read README.md and docs/STATUS.md. Check `git status --short --branch` and `git log -5 --oneline` before editing. Preserve user changes.
@@ -12,7 +16,7 @@
 - Prefer a focused module until a new hardware, dependency or data boundary warrants another crate. Avoid empty scaffolding and global device state.
 - Keep ordinary tests deterministic and hardware-free. Use synthetic fixtures. Preserve native units until calibrated.
 - Treat recordings as read-only. Store captures in local/ or outside Git. Keep private scans, serials, credentials, vendor binaries and machine-specific paths out of commits.
-- Plain usb reads descriptors. The explicit --check-claim option briefly claims and releases interface 2 on an idle scanner. The --listen and --check-button diagnostics consume scanner input and must run separately from EXStar. See docs/acquisition.md. The Windows status client sends only fixed connection and camera size queries. Camera size requests can change reported connection state for several seconds. Do not equate that with preview readiness. The separate --ambient experiment actively configures and triggers cameras. Only run for an authorized physical capture with an idle scanner aimed at a static target and vendor apps closed. Verify idle and quiet USB afterward. Keep hardware operations explicit and separate from tests. Preserve stock firmware, calibration, drivers and vendor installations during development.
+- Plain usb reads descriptors. The explicit --check-claim option briefly claims and releases interface 2 on an idle scanner. The --listen and --check-button diagnostics consume scanner input and must run separately from EXStar. See docs/acquisition.md. The Windows status client sends fixed queries for connection, health, physical keys, modes and camera properties. Camera size requests can change reported connection state for several seconds. Do not equate that with preview readiness. The separate --ambient experiment actively configures and triggers cameras. Only run for an authorized physical capture with an idle scanner aimed at a static target and vendor apps closed. Verify idle and quiet USB afterward. Keep hardware operations explicit and separate from tests. Preserve stock firmware, calibration, drivers and vendor installations during development.
 - Standalone capture is the goal. Record vendor dependencies for comparison experiments.
 
 ## Verify and hand off

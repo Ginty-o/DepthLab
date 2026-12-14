@@ -21,3 +21,7 @@ For each new decision record an ID, date, reason, alternatives, consequences and
 ## D05 · 2026-12-14 · Separate ambient camera acquisition from depth
 
 E14 needed both a camera pipe and HID controls. Keep fixed operations in live.rs, with stop and close guards and no arbitrary command interface. Drain queued input because status alone did not establish freshness. Preserve bursts unchanged and decode offline so packet interpretations can be revised without triggering hardware. This costs disk space and does not address continuous streaming.
+
+## D06 · 2026-12-14 · Characterize host hardware before reconstruction
+
+Owner requires full host-side control and characterization first. Use a per-function evidence inventory. Expose typed observations and retain unresolved numeric codes. Keep gestures independent of UI actions. Reads change reported session state and can consume events, so monitor sequentially with an explicit stop. Keep control writes separate from diagnostics. Review unsupported hardware and unresolved behavior before reconstruction.

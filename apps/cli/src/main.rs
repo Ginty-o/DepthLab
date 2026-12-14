@@ -1,3 +1,5 @@
+#[cfg(windows)]
+mod monitor;
 use depthlab_exstar::Recording;
 use std::{env, path::Path};
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
@@ -10,6 +12,57 @@ fn main() -> Result<()> {
             for line in depthlab_usb::live::capture(Path::new(&a[3]))? {
                 println!("{line}");
             }
+        }
+        #[cfg(windows)]
+        (Some("usb"), 3) if a[2] == "--monitor" => monitor::monitor()?,
+        #[cfg(windows)]
+        (Some("usb"), 3) if a[2] == "--modes" => {
+            let mut c = depthlab_usb::status::StatusClient::open()?;
+            println!(
+                "Camera mode {}, IMU switch {}",
+                c.camera_mode()?,
+                c.imu_switch()?
+            );
+        }
+        #[cfg(windows)]
+        (Some("usb"), 3) if a[2] == "--ranges" => {
+            for r in depthlab_usb::status::StatusClient::open()?.camera_ranges()? {
+                println!("{r:?} (raw units)")
+            }
+        }
+        #[cfg(windows)]
+        (Some("usb"), 3) if a[2] == "--health" => println!(
+            "Raw telemetry (units and enums provisional) {:#?}",
+            depthlab_usb::status::StatusClient::open()?.health()?
+        ),
+        #[cfg(windows)]
+        (Some("usb"), 3) if a[2] == "--watch-keys" => {
+            let mut c = depthlab_usb::status::StatusClient::open()?;
+            let t = std::time::Instant::now();
+            let mut prev = None;
+            let mut samples = 0;
+            while t.elapsed().as_secs() < 60 {
+                let k = c.keys().map_err(|e| {
+ let elapsed=t.elapsed().as_millis();
+ format!("Button polling stopped after {samples} samples at {elapsed} ms. Discard previous button states. {e}")
+ })?;
+                samples += 1;
+                if prev.as_ref() != Some(&k) {
+                    println!(
+                        "{} ms {k:?} {:?}",
+                        t.elapsed().as_millis(),
+                        depthlab_usb::keys::Keys::from(k)
+                    );
+                    prev = Some(k);
+                }
+                std::thread::sleep(std::time::Duration::from_millis(50));
+            }
+            println!("{samples} samples");
+        }
+        #[cfg(windows)]
+        (Some("usb"), 3) if a[2] == "--keys" => {
+            let k = depthlab_usb::status::StatusClient::open()?.keys()?;
+            println!("{k:?} {:?}", depthlab_usb::keys::Keys::from(k))
         }
         #[cfg(windows)]
         (Some("usb"), 3) if a[2] == "--status" => {
@@ -96,7 +149,7 @@ fn main() -> Result<()> {
         }
         _ => {
             return Err(
-                "Usage: depthlab usb [--check-claim | --listen SECONDS | --check-button | --status | --camera-limits | --ambient NEW_DIR] | stack EP83.bin NEW.png | texture EP83.bin NEW.png | trace LOG | audit PROJECT | frame PROJECT INDEX NEW.png"
+                "Usage: depthlab usb [--check-claim | --listen SECONDS | --check-button | --status | --health | --monitor | --ranges | --modes | --keys | --watch-keys | --camera-limits | --ambient NEW_DIR] | stack EP83.bin NEW.png | texture EP83.bin NEW.png | trace LOG | audit PROJECT | frame PROJECT INDEX NEW.png"
                     .into(),
             );
         }
