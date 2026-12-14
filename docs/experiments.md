@@ -84,3 +84,11 @@ User reported live preview. EXStar scanservice logged capturePreview at 15:58:26
 **Results** — USB NCM received 342 bytes and sent zero in the first window, then zero both ways. Wi-Fi was up but received only 592 bytes and sent 157, then received 150 and sent zero. No scanner-network TCP session observed. Earlier E03 Wi-Fi preview was about 169 Mbit/s inbound. Both SnSyncService and scanservice loaded WinUSB. SnSyncService averaged 145.5 MB/s of process-wide IO Other Bytes/sec (141.8–148.5 MB/s). The USB bulk counter yielded no samples.
 
 **Interpretation** — Neither network adapter carried a sustained preview stream. Direct USB is strongly favored. The process counter includes other operations and cannot establish wire throughput, endpoint roles or frame encoding. Compare SnSyncService idle versus preview on this same link, then verify independent acquisition separately.
+
+## E10 · 2026-12-14 · Idle after USB IR Rapid preview
+
+**Control** — User stopped preview with scanner powered, EXStar open and USB unchanged. Same Windows arrival (15:56:12), same EXStar Hub, scanservice and SnSyncService PIDs as E09. Before and after sampling DepthLab reported Super and all four 1024-byte bulk endpoints. No interface claim or vendor commands.
+
+**Method and results** — Repeated E09 on the idle device. In 10.15 seconds USB NCM received 0 B and sent 167 B. Wi-Fi received 300 B and sent 56 B. CPU time deltas as a percentage of 24 logical processors rounded to 0.00% for scanservice and SnSyncService versus 12.24% and 0.73% in E09. In the following five one-second Windows IO Other Bytes/sec samples, SnSyncService averaged 453.3 B/s (452.6 to 454.3), down from 145.5 MB/s, and scanservice averaged 372.2 B/s. USB NCM was silent, Wi-Fi received 442 B and sent zero.
+
+**Conclusion** — SnSyncService process I/O was about 321,000 times higher during preview on the same connection. Strong association with acquisition, consistent with direct USB. This counter cannot identify the endpoint, payload, wire rate or where depth is computed. No new scanner frames acquired by DepthLab.
