@@ -321,3 +321,23 @@ SuperSpeed USB with EXStar and helpers absent. One three-second monitored refere
 | IR | Luma | 6.129 | 6.392 | 6.410 | 0 |
 
 IR adjacent pixel differences rose 0.309 → 2.691 → 0.286 and 0.255 → 2.864 → 0.264. Consistent with added spatial contrast. Texture test validated 59 pairs / 59 luma, IR 60 / 59. No interior timing gap. Operator saw illumination and reported no audible pitch change. Across 30 Rust readings, 24 active and four within pulse windows, target 102, feedback 255, blockage and MIPI zero. CPU 35–36 texture, 35–37 IR, girder 28–29 overall, mono 34/33. Both after samples CPU 35. Idle and both inputs quiet after each. The pulses establish optical response and recovery only for these settings. Sustained illuminated load, RPM and temperature-dependent fan response remain open.
+
+## E42 · 2026-12-14 · Live camera changes
+
+Wired SuperSpeed, EXStar and helpers absent, stationary paper under existing room light, firmware cooling, all emitters off. See camera.md for plans. Runs 03–05 applied changes at 775 ms then every 700 ms. Last seven frame means of each plateau, 8-bit scale.
+
+* 03 texture exposure 3000 → 1000 → 2000 → 3000 → 1000 → 3000 gave luma 7.66 → 3.38 → 5.89 → 7.94 → 3.44 → 7.94. Both mono streams remained near 0.9.
+* 04 mono gain 400 → 0 → 1200 → 0 → 1200 → 400 gave left 0.909 → 0.877 → 1.062 → 0.881 → 1.055 → 0.906 and right 0.891 → 0.855 → 0.995 → 0.862 → 0.981 → 0.890. Response repeatable but too dark to infer gain scale or analog vs digital implementation.
+* 05 mono exposure 2000 → 650 → 4000 → 2000 → 650 gave left 0.912 → 0.796 → 1.073 → 0.907 → 0.796 and right 0.899 → 0.804 → 1.017 → 0.886 → 0.809. Texture offset from mono changed 20 → 7 → 40 → 20 → 7. At texture indices 16, 30, 44 and 58, intervals were 487, 533, 480 and 487. Each equals 500 plus the phase change. No skipped IDs. Strict check failed as designed. This supports the E34 timing explanation without proving physical shutter timing.
+
+For all five texture exposure changes, the first texture packet starting at or after the logged write offset still resembled the old level. The second showed the change. The same packet relationship held for the four mono-induced phase shifts. Do not infer universal latency from this one command schedule.
+
+## E43 · 2026-12-14 · Startup order and retention
+
+01 pre and 02 inherit had 6–7 tick offsets consistent with mono 650. Luma 7.47 and 7.57 despite pre-trigger texture request 1000. 06 short gave luma 3.64 and 07 inherit gave 7.60. Mono phase stayed 6–7. Standard setup includes mode, period, dark commands and pipe cycling, so this is retention across that sequence only. 09 split gave luma 3.42 and phase 7, 10 split-reset gave 7.53 and phase 20. Both passed first texture interval 500. Timing and brightness support setting mono before trigger and texture afterward. No direct camera setting readback. First texture frame black.
+
+## E44 · 2026-12-14 · Period and recovery
+
+08 and 11 fast requested 25000 using the E40 period packet. Two seconds per run. Left/right complete planes 79/78 and 80/79. Each showed 250 ticks between successive mono frames. Both had only three confirmed texture frames with consecutive IDs and 6750 ticks between them, a ratio of 27 mono intervals to one texture interval. Both failed full-frame validation. This establishes the observed cadence for this mode, not a limit of the sensor. Request 50000 restored after drain. Final run 12 split-reset returned to 99 matched pairs and 99 complete texture frames, luma 7.51, phase 20. Final channel and state 0/0.
+
+All twelve tests had idle and quiet shutdown. Nine passed ordinary checks, one failed strict timing and two failed texture counts. All 3254 within-stream ID steps across 3290 planes were consecutive. 252 cooling samples, target 102, feedback 255, blockage and MIPI 0, CPU 35–37, girder 28–29, mono 33–34 and 33. No direct fan writes. No firmware, calibration or driver changes. Texture gain baseline unknown. No writes to that control or white balance. Prior vendor logs show manual exposure. Automatic behavior, gain type, independent mono addressing, true optical synchrony and persistence after cable or power loss remain open.

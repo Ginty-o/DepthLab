@@ -55,3 +55,7 @@ Use the existing hardware session and ordered USB transfer queues with an increm
 ## D13 · 2026-12-14 · Compare illumination within one acquisition
 
 Use a single monitored pulse bracketed by ambient frames. Comparing one continuous series avoids startup variation and gives an optical check after the off command. Use the three-second buffered path for post-stop analysis with no raw files. Keep the continuous stream profiles ambient. Separate host timing, optical evidence and cooling observations.
+
+## D14 · 2026-12-14 · Test startup order without changing legacy acquisition
+
+Keep split sequencing explicit in the B2 test harness until replicated across power and mode transitions. Prefer period 50000 when every stereo pair needs texture. Preserve strict checks during intentional setting changes. The phase jump explains the observed interval error and does not imply a skipped ID. Do not silently drop or retime affected frames. Validate the observed mixed-rate case separately before offering it as a supported profile.

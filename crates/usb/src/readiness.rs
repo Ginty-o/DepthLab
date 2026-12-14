@@ -8,6 +8,9 @@ pub fn verify(data: &[u8]) -> Result<String> {
 }
 
 pub(crate) fn validate(frames: &[Plane<'_>]) -> Result<String> {
+    validate_at(frames, 500)
+}
+pub(crate) fn validate_at(frames: &[Plane<'_>], ticks: u32) -> Result<String> {
     let streams = ["mono0", "mono16", "luma"].map(|name| {
         frames
             .iter()
@@ -20,8 +23,7 @@ pub(crate) fn validate(frames: &[Plane<'_>]) -> Result<String> {
         }
         for pair in s.windows(2) {
             let (a, b) = (pair[0], pair[1]);
-            if b.id != a.id.wrapping_add(1)
-                || !(499..=501).contains(&b.counter.wrapping_sub(a.counter))
+            if b.id != a.id.wrapping_add(1) || b.counter.wrapping_sub(a.counter).abs_diff(ticks) > 1
             {
                 return Err(format!(
                     "{name}: discontinuity at {} -> {}, ticks {}, first {}, count {}",
@@ -128,6 +130,21 @@ mod tests {
             }
         }
         assert!(validate(&f).unwrap_err().to_string().contains("ticks 514"));
+    }
+    #[test]
+    fn faster_period_requires_matching_texture() {
+        let mut f = fixture();
+        for p in &mut f {
+            p.counter = p.id * 250;
+        }
+        assert!(validate_at(&f, 250).is_ok());
+        assert!(validate(&f).is_err());
+        for p in &mut f {
+            if p.channel == "luma" {
+                p.counter = p.id * 6750;
+            }
+        }
+        assert!(validate_at(&f, 250).is_err());
     }
     #[test]
     fn counter_alignment() {

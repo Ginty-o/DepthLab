@@ -32,3 +32,5 @@ Track B uses camera.rs for fixed profiles, cooling diagnostics and per-stream su
 B1.4b adds a portable incremental decoder in stream.rs. The live USB reader queues 64 transfers of 256 KiB per input for these profiles. The queue absorbs short delays while a single loop services HID and validates each completed transfer. This keeps one owner of the device and avoids a second unbounded queue. A packet staging buffer and three previous planes are reused. Processing is synchronous and a slow consumer can exhaust queue headroom. No recording or downstream reconstruction is involved. Legacy burst validation remains separate.
 
 The Windows optics module evaluates a single three-second buffered burst after shutdown. The live loop brackets a guarded pulse with ambient input and samples cooling during transfer. Test-MonitoredOptics.ps1 runs one mode per invocation.
+
+B2 uses steps.rs for fixed settings and aggregate frame statistics, live.rs for transport, readiness.rs for strict timing, and Measure-CameraSteps.ps1 for offline joins by received byte offset. No raw images in step logs.

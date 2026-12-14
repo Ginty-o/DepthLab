@@ -86,3 +86,29 @@ Run a single supervised test with EXStar closed after a release build. Use a fre
 For a separate IR trial use -Mode ir. The wrapper guards vendor processes and USB speed. The CLI checks idle and health, then uses a three-second reference camera session with a single nominal 400 ms command window after 850 ms of ambient input. Timing is best effort. A blocked host or transport can delay shutdown. An off acknowledgment is a control measurement. Compare with the observed image sequence separately. Cooling samples are taken about every 250 ms. Firmware fan management remains active. The cameras continue for an ambient comparison before shutdown. No image files are written.
 
 Mean brightness uses 8-bit mono or texture luma. Ignore startup and compare the seven reference frames at zero-based indices 5–11 with the final seven. Require three or more frames above 1.5 times reference plus one during indices 14–30 in the selected channels and a return within 20 percent plus one. These are scene-dependent bench checks. IR neighbor difference is mean absolute horizontal adjacent pixel difference at indices 9, 20 and fourth from last. It provides supporting contrast evidence. It cannot identify or calibrate a pattern by itself.
+
+## B2 · Ambient camera settings and timing
+
+With the same supervised ambient setup, stock cooling and clear vents, run one named plan per new label. Commands affect device state. No optical enable, no raw recordings. Reserve about 1 GiB RAM. Examples from the repository root follow.
+
+~~~powershell
+./scripts/Test-CameraSteps.ps1 -Scenario benchA -Plan split
+./scripts/Measure-CameraSteps.ps1 ./local/steps-benchA-split.txt
+./scripts/Test-CameraSteps.ps1 -Scenario benchB -Plan split-reset
+~~~
+
+The wrapper checks vendor processes and SuperSpeed. Each capture verifies idle, monitors cooling, then drains and verifies idle and quiet before analyzing the frames. A failed strict verdict still leaves frame statistics. Review failures and status before any other hardware action. Explicitly finish with split-reset to reapply the DepthLab reference. It cannot recover unknown settings from before testing.
+
+| Plan | Behavior |
+|---|---|
+| pre | Mono 650, gain 400, texture 1000 before trigger |
+| short | Same settings after trigger |
+| inherit | Standard mode, period and trigger with exposure and gain writes omitted |
+| reset | Mono 2000, gain 400, texture 3000 after trigger |
+| split / split-reset | Short / reference with mono exposure and gain before trigger and texture exposure afterward |
+| color | Reference then texture exposure 1000, 2000, 3000, 1000, 3000 |
+| gain | Reference then mono gain 0, 1200, 0, 1200, 400 |
+| mono | Reference then mono exposure 650, 4000, 2000, 650 |
+| fast | Two seconds with vendor period request 25000, then request 50000 again after drain on normal stop |
+
+All except fast run five seconds at period request 50000. Mid-run changes start around 775 ms then every 700 ms. Byte offset is received payload length at command submission. The offline report attaches the most recent write at or before each packet start. This is a host observation. Queued transfers, exposure time and device latency prevent using that as a physical trigger timestamp. Spatial SD includes scene structure. No calibrated radiometric or noise interpretation. Counter deltas wrap at 32 bits. Tests retain strict timing and stream count checks, including across deliberate changes. The mono and fast plans can return errors when timing or texture cadence changes. Do not silently accept these as ordinary full-frame streams.

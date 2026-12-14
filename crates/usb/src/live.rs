@@ -92,7 +92,7 @@ fn drain(ep: &mut nusb::Endpoint<Bulk, In>) -> Result<usize> {
     }
 }
 pub fn capture(dir: &Path, light: Light) -> Result<Vec<String>> {
-    Ok(run(Some(dir), light, false, Default::default(), None)?.out)
+    Ok(run(Some(dir), light, false, Default::default(), None, None)?.out)
 }
 pub(crate) struct Burst {
     pub data: [Vec<u8>; 2],
@@ -101,13 +101,41 @@ pub(crate) struct Burst {
     out: Vec<String>,
 }
 pub(crate) fn probe(interrupt: bool) -> Result<Burst> {
-    run(None, Light::Ambient, interrupt, Default::default(), None)
+    run(
+        None,
+        Light::Ambient,
+        interrupt,
+        Default::default(),
+        None,
+        None,
+    )
 }
 pub(crate) fn camera_probe(p: crate::camera::Profile, load: Option<u64>) -> Result<Burst> {
-    run(None, Light::Ambient, false, p, Some(load.unwrap_or(0)))
+    run(
+        None,
+        Light::Ambient,
+        false,
+        p,
+        Some(load.unwrap_or(0)),
+        None,
+    )
 }
 pub(crate) fn optical_probe(light: Light) -> Result<Burst> {
-    run(None, light, false, Default::default(), Some(3))
+    run(None, light, false, Default::default(), Some(3), None)
+}
+pub(crate) fn steps(plan: crate::steps::Plan) -> Result<Burst> {
+    run(
+        None,
+        Light::Ambient,
+        false,
+        Default::default(),
+        Some(if plan == crate::steps::Plan::Fast {
+            2
+        } else {
+            5
+        }),
+        Some(plan),
+    )
 }
 fn run(
     dir: Option<&Path>,
@@ -115,6 +143,7 @@ fn run(
     interrupt: bool,
     profile: crate::camera::Profile,
     monitor: Option<u64>,
+    plan: Option<crate::steps::Plan>,
 ) -> Result<Burst> {
     let state = crate::status::StatusClient::open()?.connection()?.0;
     if state.channel != 0 || state.state != 0 {
@@ -136,7 +165,10 @@ fn run(
     send(&h, crate::control::WIRED)?;
     send(&h, STOP)?;
     send(&h, &[48, 3, 16, 20, 6, 0, 45])?;
-    send(&h, &[48, 3, 16, 17, 10, 8, 0, 0, 195, 80, 73])?;
+    const PERIOD50: &[u8] = &[48, 3, 16, 17, 10, 8, 0, 0, 195, 80, 73];
+    const PERIOD25: &[u8] = &[48, 3, 16, 17, 10, 8, 0, 0, 97, 168, 63];
+    let fast = plan == Some(crate::steps::Plan::Fast);
+    send(&h, if fast { PERIOD25 } else { PERIOD50 })?;
     for msg in DARK {
         send(&h, msg)?
     }
@@ -151,6 +183,8 @@ fn run(
     let mut stream = (seconds >= 15).then(crate::stream::Stream::default);
     let cap = if stream.is_some() {
         BLOCK
+    } else if fast {
+        640 * 1024 * 1024
     } else if seconds > 0 {
         seconds as usize * 160 * 1024 * 1024
     } else {
@@ -162,7 +196,7 @@ fn run(
     ];
     for ep in &mut eps {
         // Provide headroom while the same thread polls HID during longer trials.
-        for _ in 0..if stream.is_some() {
+        for _ in 0..if stream.is_some() || fast {
             64
         } else if seconds > 0 {
             32
@@ -177,11 +211,27 @@ fn run(
     send(&h, &[48, 3, 16, 36, 6, 0, 61])?;
     send(&h, &[48, 3, 16, 31, 6, 1, 57])?;
     send(&h, &[48, 3, 16, 30, 8, 1, 0, 0, 58])?;
-    send(&h, START)?;
-    let (mono, gain, color) = profile.settings();
-    send(&h, &crate::camera::report(18, 16, color))?;
-    send(&h, &crate::camera::report(18, 8, mono))?;
-    send(&h, &crate::camera::report(19, 8, gain))?;
+    use crate::steps::Plan;
+    let settings = plan.map_or(Some(profile.settings()), |p| p.initial());
+    let split = matches!(plan, Some(Plan::Split | Plan::SplitReset));
+    let pre = plan == Some(Plan::Pre) || split;
+    if !pre {
+        send(&h, START)?;
+    }
+    if let Some((mono, gain, color)) = settings {
+        if !split {
+            send(&h, &crate::camera::report(18, 16, color))?;
+        }
+        send(&h, &crate::camera::report(18, 8, mono))?;
+        send(&h, &crate::camera::report(19, 8, gain))?;
+    }
+    if pre {
+        send(&h, START)?;
+    }
+    if split && let Some((_, _, color)) = settings {
+        send(&h, &crate::camera::report(18, 16, color))?;
+    }
+    let mut change = 0;
     let optical = monitor == Some(3) && light != Light::Ambient;
     let mut pulse = pulse::Pulse::begin(&h, if optical { Light::Ambient } else { light })?;
     let mut onset: Option<Duration> = None;
@@ -203,6 +253,9 @@ fn run(
         && data[0].len() <= cap - BLOCK
         && data[1].len() <= CAP - BLOCK
     {
+        if let Some(p) = plan {
+            p.advance(&h, t.elapsed().as_millis(), data[0].len(), &mut change)?;
+        }
         if optical && !ended {
             if let Some(start) = onset {
                 if t.elapsed() >= start + Duration::from_millis(400) {
@@ -264,11 +317,17 @@ fn run(
     stop.finish()?;
     pipe.set(false)?;
     let after = drain(&mut eps[0])?;
+    if fast {
+        send(&h, PERIOD50)?;
+    }
     if seconds > 0 {
         crate::camera::cooling(&h, "stopped")?;
         if let Some(s) = stream {
             println!("stream_ms={} {}", elapsed.as_millis(), s.summary());
             s.finish(seconds)?;
+        }
+        if let Some(p) = plan {
+            p.advance(&h, t.elapsed().as_millis(), data[0].len(), &mut change)?;
         }
         if optical && !ended {
             return Err("Missed optical window".into());

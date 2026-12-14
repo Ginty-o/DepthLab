@@ -106,5 +106,7 @@ pub mod motion;
 pub mod optics;
 pub mod planes;
 pub mod readiness;
+#[cfg(windows)]
+pub mod steps;
 pub mod stream;
 pub mod texture;
