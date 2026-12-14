@@ -36,3 +36,5 @@ git diff --check
 For decoder changes, repeat the README audit when the fixture is available. For hardware checks record whether the device and vendor services were present. Report skipped checks.
 
 Update docs/STATUS.md after milestones. Append reproducible evidence in docs/experiments.md and decisions with reasons and tradeoffs in docs/decisions.md. Update docs/architecture.md when boundaries change. Keep commits focused, review staged files, and explain why the behavior changed.
+
+The active usb --fan-pulse probe requires an attending operator, vendor apps closed, idle USB and clear vents. See docs/camera.md B1. Keep it separate from imaging.

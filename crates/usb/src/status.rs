@@ -306,3 +306,6 @@ mod tests {
         assert!(Query::Camera(Sensor::B, Property::Size).decode(&b).is_err());
     }
 }
+
+#[path = "fan.rs"]
+pub mod fan;

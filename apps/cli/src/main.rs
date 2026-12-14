@@ -13,6 +13,8 @@ fn main() -> Result<()> {
             depthlab_usb::camera::trial(a[3].to_str().unwrap_or(""))?
         }
         #[cfg(windows)]
+        (Some("usb"), 3) if a[2] == "--fan-pulse" => depthlab_usb::status::fan::pulse()?,
+        #[cfg(windows)]
         (Some("usb"), 3) if a[2] == "--fan" => {
             let (target, actual) = depthlab_usb::status::StatusClient::open()?.fan()?;
             println!("Fan raw target={target} actual={actual}");
@@ -201,7 +203,7 @@ fn main() -> Result<()> {
         }
         _ => {
             return Err(
-                "Usage: depthlab usb [--camera-test PROFILE --monitor-fan | --fan | --select-usb | --init-check | --early-stop | --check-claim | --listen SECONDS | --check-button | --status | --health | --monitor | --ranges | --modes | --indicator-test | --keys | --watch-keys | --camera-limits | --ambient NEW_DIR | --ir-test NEW_DIR | --texture-light-test NEW_DIR | --imu-test NEW.bin | --imu-motion NEW.bin] | stack EP83.bin NEW.png | texture EP83.bin NEW.png | verify-burst EP83.bin | inspect EP83.bin [NEW_DIR] | imu-csv CAPTURE.bin | trace LOG | audit PROJECT | frame PROJECT INDEX NEW.png"
+                "Usage: depthlab usb [--camera-test PROFILE --monitor-fan | --fan | --fan-pulse | --select-usb | --init-check | --early-stop | --check-claim | --listen SECONDS | --check-button | --status | --health | --monitor | --ranges | --modes | --indicator-test | --keys | --watch-keys | --camera-limits | --ambient NEW_DIR | --ir-test NEW_DIR | --texture-light-test NEW_DIR | --imu-test NEW.bin | --imu-motion NEW.bin] | stack EP83.bin NEW.png | texture EP83.bin NEW.png | verify-burst EP83.bin | inspect EP83.bin [NEW_DIR] | imu-csv CAPTURE.bin | trace LOG | audit PROJECT | frame PROJECT INDEX NEW.png"
                     .into(),
             );
         }

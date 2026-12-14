@@ -28,3 +28,19 @@ Raw values only. Selector 08 drives the mono pair in this mode. Selector 10 hex 
 The installed TX2 plugin identifies two one-byte queries, 0x50 for fan speed and 0x51 for actual speed. Both use fixed reads with checksum validation. The health message separately reports a blockage byte and raw temperature fields. Firmware controls the fan throughout. No numerical RPM conversion is established. A constant 255 can represent unavailable data. Do not use it as proof of airflow or treat zero color temperature as physical.
 
 Camera tests sample before setup, about 100 ms into acquisition, every 250 ms thereafter while receiving, and again after shutdown verification. The CLI rejects zero target or actual field, blockage or MIPI flags and invalid replies. These are diagnostic checks, not thermal protection. Status queries can extend busy time and influence measurements. Use [initialization criteria](initialization.md) to interpret the frame checks.
+
+## B1 · Supervised idle fan pulse
+
+With EXStar closed, scanner idle, clear vents and operator listening, run once from the repository root.
+
+~~~powershell
+. ./scripts/Assert-DepthLabLink.ps1
+Assert-DepthLabLink
+./target/release/depthlab.exe usb --fan-pulse
+Start-Sleep -Seconds 10
+./target/release/depthlab.exe usb --status
+~~~
+
+This is an active test on the E35 unit. Keep cameras and lights off. The CLI checks channel and state 0 and two baseline samples at target 102. It requests 127 once after three seconds and samples approximately every 106 ms until baseline returns or six seconds elapse. It checks the target again on command or sampling errors and at normal exit. If still 127 it requests 102. It leaves other targets alone. Two final reads check baseline. USB loss, a hang or forced termination can prevent cleanup. If uncertain, stop testing, power cycle and verify baseline. Health cutoffs are conservative bench conditions chosen for this test, not manufacturer limits.
+
+The TX2 plugin fan setter uses report ID 48, body 03 10 50 06 VV and additive checksum modulo 256. The expected reply body is 03 10 50 06 00 69 in hex. 0x50 is a transient target. 0x51 stayed 255 even during audible changes. Neither measures verified RPM. A successful command requires observed raised target and return, with physical observations recorded separately. See E35.

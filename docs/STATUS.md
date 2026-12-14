@@ -17,3 +17,5 @@ E32–34 cover [camera controls and cooling](camera.md). Fan target 102, actual 
 1. E34 reproduced an initial texture interval of 514 with a phase change of 14. Check when settings take effect and preserve strict validation. Verify normal laser transport and paired stop separately. No custom blue laser activation implemented.
 2. Check charging transitions, voltage and current units, thermal slots, sensor scale, long-duration capture and controlled recovery under normal operation. Keep protections intact.
 3. Resolve wireless streaming and network modes separately from Wi-Fi association. Review unsupported items and evidence before reconstruction.
+
+E35 · B1 [idle fan pulse](camera.md) gave three transient 102 → 127 → 102 readbacks and two reported pitch rises. Actual field remained 255. No sustained speed or airflow measurement. 29 offline tests passed. Continue monitoring stock cooling during ambient work.

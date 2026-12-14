@@ -39,3 +39,7 @@ E31 showed that channel 1 can persist while idle. Preserve the ordinary channel 
 ## D09 · 2026-12-14 · Compare one setting at a time
 
 Keep camera test profiles fixed and ambient. Compare final frames to a repeated reference under unchanged light. Exposure and gain range queries return limits. Report sensor behavior separately from command acknowledgments. Keep the two fan bytes raw and preserve firmware fan management. A missing blockage warning cannot establish fan rotation. Sample from the same HID handle during a transfer to avoid competing consumers. Keep tests short, allow idle recovery, and defer active illumination while cooling is uncertain.
+
+## D10 · 2026-12-14 · Keep fan pulses separate from imaging
+
+E35 demonstrates a short-lived target change and audible response. A single request cannot guarantee sustained cooling. Preserve firmware control in acquisition, avoid repeated writes to counter automatic changes, and keep 0x51 raw. The isolated supervised probe only requests a fixed increase from the observed baseline and checks recovery.

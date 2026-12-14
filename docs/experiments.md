@@ -258,3 +258,15 @@ Eight more ambient probes. The table includes E33 for comparison. Offsets are ne
 At mono exposures 650, 2000 and 4000, settled offsets were 7, 20 and 40 ticks respectively. An offline header check of prior optics files found 218 nearest comparisons within half a frame, all +20. Do not infer physical timing units. Run 8 changed from +6 to +20 between texture IDs 335 and 336, yielding 514 ticks against steady 500 mono intervals. Strict validation stopped the script. Run 9 repeated the profile successfully. This is consistent with settings applied after trigger and could explain E30. Run 12 had a leading texture without a matching mono frame, hence −480 followed by +20. The first interval remained 500.
 
 All 65 cooling records across 13 probes (39 active) returned 102/255 and no blockage. CPU 35–37, girder 28–30, mono 34/33, color field 0. No active illumination. Returned to reference profile and independently checked idle and both endpoints quiet. No calibration change. Still open: actual fan rotation, brighter scene, live slider mapping, auto-exposure and white balance, color gain, period changes, settings persistence and transfer-boundary timing.
+
+## E35 · 2026-12-14 · Idle fan response
+
+Windows SuperSpeed USB, EXStar and services absent, cameras and emitters idle. Used the installed TX2 setter format with the owner listening. Three individual 102 → 127 requests received valid acknowledgments. Each target reverted to 102 before cleanup without a second write. Times below are elapsed host milliseconds from first 127 readback, bounded by last 127 and first following 102. These intervals describe target readback, not motor spin time.
+
+| Trial | Last 127 | First 102 | Physical observation |
+|---|---:|---:|---|
+| 1 | 507 | 1013 | Brief pitch rise and fall |
+| 2 | 212 | 318 | One rise lasting roughly a second across trials 2 and 3 combined |
+| 3 | 850 | 956 | Consistent with the longer change, attribution uncertain |
+
+Trial 1 sampled every 500 ms and initially flagged early return as unexpected. Updated the diagnostic to recognize early reversion, sample at 100 ms plus I/O and reject a missing rise. The last rejection check was added after the trials. A retry four seconds after trial 2 exited on non-idle state before writing. Wait for idle between runs. All 29 samples showed actual 255, blockage 0, CPU 35, girder 28–29 and mono 34/33. Final target 102 and independent channel/state 0/0. No sustained override, RPM, airflow, automatic control algorithm or thermal performance established.
