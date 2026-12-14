@@ -1,7 +1,11 @@
 //! Accept only observed strides. Skip the unconfirmed final packet.
-//! Exclude the last mono row, which overlaps metadata or framing.
+//! Mono headers occupy the start of the first row. Skip that incomplete row.
 use crate::trace::Header;
+pub(crate) fn pixel_start(texture: bool) -> usize {
+    if texture { 64 } else { 1536 }
+}
 pub struct Plane<'a> {
+    pub packet_offset: usize,
     pub chroma: Option<&'a [u8]>,
     pub id: u32,
     pub channel: &'static str,
@@ -26,11 +30,13 @@ pub fn planes(data: &[u8]) -> Vec<Plane<'_>> {
                 _ => None,
             };
             if let Some((channel, width, height)) = layout {
+                let start = p + pixel_start(channel == "luma");
                 result.push(Plane {
+                    packet_offset: p,
                     chroma: (channel == "luma").then(|| &data[p + 64 + 2304000..i - 1]),
                     id: header.frame,
                     channel,
-                    pixels: &data[p + 64..p + 64 + (width * height) as usize],
+                    pixels: &data[start..start + (width * height) as usize],
                     width,
                     height,
                     counter: u32::from_be_bytes(data[p + 12..p + 16].try_into().unwrap()),
@@ -47,6 +53,11 @@ fn exact_stride() {
         b[p..p + 12].copy_from_slice(&[61, 64, 0, 0, 0, 0, 0, 9, 0, 29, 159, 193]);
         b[p + 56..p + 64].copy_from_slice(&[254, 1, 254, 1, 254, 1, 254, 1]);
     }
+    b[64] = 99;
+    b[1536] = 42;
+    b[1941503] = 123;
+    assert_eq!(planes(&b)[0].pixels[0], 42);
+    assert_eq!(planes(&b)[0].pixels.last(), Some(&123));
     assert_eq!(planes(&b)[0].pixels.len(), 1536 * 1263);
     b.remove(70);
     assert!(planes(&b).is_empty());

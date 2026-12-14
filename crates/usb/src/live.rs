@@ -213,7 +213,10 @@ fn run(
     send(&h, &[48, 3, 16, 30, 8, 1, 0, 0, 58])?;
     use crate::steps::Plan;
     let settings = plan.map_or(Some(profile.settings()), |p| p.initial());
-    let split = matches!(plan, Some(Plan::Split | Plan::SplitReset));
+    let split = matches!(
+        plan,
+        Some(Plan::Split | Plan::SplitReset | Plan::BrightGain)
+    );
     let pre = plan == Some(Plan::Pre) || split;
     if !pre {
         send(&h, START)?;

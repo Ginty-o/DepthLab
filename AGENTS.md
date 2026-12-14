@@ -44,3 +44,5 @@ Use scripts/Test-Camera.ps1 for the supervised stream15, stream30 and stream60 a
 The usb --optics-test command and Test-MonitoredOptics.ps1 activate illumination. Follow docs/camera.md B1.5, require explicit scope, operator present, usual cooling, clear matte scene and separate shutdown verification for each pulse.
 
 Treat Test-CameraSteps.ps1 and usb --camera-steps as active ambient camera tests. See docs/camera.md B2 for profiles, intentional timing changes and split-reset recovery.
+
+Treat usb --chart as supervised ambient acquisition with private raw output in local. See docs/camera.md. Re-decode pre-E45 mono frames before pixel-coordinate comparisons.

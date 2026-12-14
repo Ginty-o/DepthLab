@@ -112,3 +112,7 @@ The wrapper checks vendor processes and SuperSpeed. Each capture verifies idle, 
 | fast | Two seconds with vendor period request 25000, then request 50000 again after drain on normal stop |
 
 All except fast run five seconds at period request 50000. Mid-run changes start around 775 ms then every 700 ms. Byte offset is received payload length at command submission. The offline report attaches the most recent write at or before each packet start. This is a host observation. Queued transfers, exposure time and device latency prevent using that as a physical trigger timestamp. Spatial SD includes scene structure. No calibrated radiometric or noise interpretation. Counter deltas wrap at 32 bits. Tests retain strict timing and stream count checks, including across deliberate changes. The mono and fast plans can return errors when timing or texture cadence changes. Do not silently accept these as ordinary full-frame streams.
+
+## Chart evidence
+
+The explicit usb --chart PLAN --monitor-fan NEW_DIR variant saves a private ep83.bin after shutdown and before frame validation. Use a fresh gitignored local path, guard with Assert-DepthLabLink first and review cooling, exit status and idle. Reserve about 0.8 GB per trial. Never enable optics with this command. Ordinary camera-steps remains statistics only. Added bracket (mono exposures 650/2000/4000/8000/2000 at gain 400) and bright-gain (mono exposure 8000, gain 0/400/1200/2000/400). Both use the same step schedule. Finish with split-reset. See E45 for decoder coordinate changes.

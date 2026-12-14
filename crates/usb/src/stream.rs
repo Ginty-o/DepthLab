@@ -62,8 +62,9 @@ impl Stream {
             }
             layout(&self.buf[stride..])?;
             let tick = u32::from_be_bytes(self.buf[12..16].try_into()?);
+            let start = crate::planes::pixel_start(i == 2);
             self.channels[i]
-                .accept(h.frame, tick, &self.buf[64..64 + len])
+                .accept(h.frame, tick, &self.buf[start..start + len])
                 .map_err(|e| format!("Stream {i}: {e}"))?;
             if i == 0 {
                 if self.pending.replace((h.frame, tick)).is_some() {
@@ -128,7 +129,7 @@ mod tests {
         p[8..12].copy_from_slice(&decl.to_be_bytes());
         p[12..16].copy_from_slice(&(id * 500).to_be_bytes());
         p[56..64].copy_from_slice(&[254, 1, 254, 1, 254, 1, 254, 1]);
-        p[64] = id as u8;
+        p[if i == 2 { 64 } else { 1536 }] = id as u8;
         p
     }
     fn feed(s: &mut Stream, p: &[u8]) -> Result<()> {

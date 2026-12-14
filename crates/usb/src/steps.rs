@@ -21,17 +21,22 @@ pub(crate) enum Plan {
     Fast,
     Split,
     SplitReset,
+    Bracket,
+    BrightGain,
 }
 impl Plan {
     pub(crate) fn initial(self) -> Option<(u16, u16, u16)> {
         match self {
             Self::Pre | Self::Short | Self::Split => Some((650, 400, 1000)),
             Self::Inherit => None,
+            Self::BrightGain => Some((8000, 400, 3000)),
             _ => Some((2000, 400, 3000)),
         }
     }
     fn changes(self) -> (u8, u8, &'static [u16]) {
         match self {
+            Self::Bracket => (18, 8, &[650, 2000, 4000, 8000, 2000]),
+            Self::BrightGain => (19, 8, &[0, 400, 1200, 2000, 400]),
             Self::Mono => (18, 8, &[650, 4000, 2000, 650]),
             Self::Gain => (19, 8, &[0, 1200, 0, 1200, 400]),
             Self::Color => (18, 16, &[1000, 2000, 3000, 1000, 3000]),
@@ -57,7 +62,12 @@ impl Plan {
     }
 }
 pub fn trial(name: &str) -> Result<()> {
+    capture(name, None)
+}
+pub fn capture(name: &str, dir: Option<&std::path::Path>) -> Result<()> {
     let plan = match name {
+        "bracket"=>Plan::Bracket,
+        "bright-gain"=>Plan::BrightGain,
         "pre" => Plan::Pre,
         "inherit" => Plan::Inherit,
         "mono" => Plan::Mono,
@@ -69,10 +79,13 @@ pub fn trial(name: &str) -> Result<()> {
         "split" => Plan::Split,
         "split-reset" => Plan::SplitReset,
         _ => return Err(
-            "Expected pre, inherit, mono, gain, color, short, fast, split, split-reset or reset"
+            "Expected bracket, bright-gain, pre, inherit, mono, gain, color, short, fast, split, split-reset or reset"
                 .into(),
         ),
     };
+    if let Some(path) = dir {
+        std::fs::create_dir(path)?;
+    }
     initialization::idle()?;
     cooling(&open_hid()?, "before")?;
     initialization::idle()?;
@@ -86,9 +99,13 @@ pub fn trial(name: &str) -> Result<()> {
         return Err("Unexpected secondary input".into());
     }
     let data = &burst.data[0];
+    if let Some(path) = dir {
+        use std::io::Write;
+        std::fs::File::create_new(path.join("ep83.bin"))?.write_all(data)?;
+    }
     let frames = planes(data);
     for f in &frames {
-        let offset = f.pixels.as_ptr() as usize - data.as_ptr() as usize - 64;
+        let offset = f.packet_offset;
         let (sum, sq) = f.pixels.iter().fold((0u64, 0u64), |(s, q), &x| {
             let v = u64::from(x);
             (s + v, q + v * v)
@@ -112,6 +129,8 @@ pub fn trial(name: &str) -> Result<()> {
 }
 #[test]
 fn fixed_profiles() {
+    assert_eq!(Plan::Bracket.changes().2.last(), Some(&2000));
+    assert_eq!(Plan::BrightGain.changes().2.last(), Some(&400));
     assert_eq!(Plan::Pre.initial(), Some((650, 400, 1000)));
     assert_eq!(Plan::Inherit.initial(), None);
     assert_eq!(Plan::Gain.changes().2.last(), Some(&400));

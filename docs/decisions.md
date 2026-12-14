@@ -59,3 +59,7 @@ Use a single monitored pulse bracketed by ambient frames. Comparing one continuo
 ## D14 · 2026-12-14 · Test startup order without changing legacy acquisition
 
 Keep split sequencing explicit in the B2 test harness until replicated across power and mode transitions. Prefer period 50000 when every stereo pair needs texture. Preserve strict checks during intentional setting changes. The phase jump explains the observed interval error and does not imply a skipped ID. Do not silently drop or retime affected frames. Validate the observed mixed-rate case separately before offering it as a supported profile.
+
+## D15 · 2026-12-14 · Preserve complete mono rows
+
+Use packet-relative row alignment after E45 exposed the seam. Drop the first incomplete row, share the pixel origin between buffered and streaming decoders, retain packet offsets separately and preserve original captures for reanalysis. Keep user-facing orientation separate from native coordinates.

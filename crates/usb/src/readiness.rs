@@ -93,6 +93,7 @@ mod tests {
         for id in 0..6u32 {
             for channel in ["mono0", "mono16", "luma"] {
                 f.push(Plane {
+                    packet_offset: 0,
                     id,
                     channel,
                     counter: id * 500,
