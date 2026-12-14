@@ -50,3 +50,11 @@ Include ID, date, question, setup, versions, repeatable procedure, result, limit
 **Method and results** — Repeated E04 on the release executable. Three independent processes claimed and released interface 2 successfully. Both descriptor reads showed 2207:2001, class ff, bulk inputs 0x83 and 0x84 and outputs 0x02 and 0x03. All four reported 512-byte maximum packets compared with 1024 in E04. Added nusb link-speed reporting and rebuilt. The current connection reported High (480 Mbit/s nominal). E04 did not directly measure link speed.
 
 **Interpretation** — Interface access survived a power cycle without opening EXStar. No vendor commands, image transfers or throughput tests. The cause of the link change is unknown. Compare with the supplied cable directly on a USB 3 port before acquisition benchmarks.
+
+## E06 · 2026-12-14 · Same cable and port recheck
+
+The user confirmed the same cable and port. At 15:51 local, the composite device and its interfaces still showed the E05 arrival timestamp (15:45:17). Count this as a follow-up observation, not an independently verified new enumeration.
+
+Repeated E04 with no matching vendor processes or services detected. Three claims and releases succeeded. All descriptor checks reported High and 512-byte bulk packets. WinUSB status OK. The same composite device also exposed a USB NCM adapter reporting Up. Its role is unconfirmed. No scanner commands or throughput tests.
+
+For a distinct trial, verify a newer arrival timestamp before comparing speeds. Record connector orientation and whether the scanner was powered throughout.
