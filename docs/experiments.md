@@ -74,3 +74,13 @@ User kept power on and reconnected the same cable to the same port. EXStar still
 Three release CLI usb inspections showed Super (nominal 5 Gbit/s) and 1024-byte bulk endpoints. The USB NCM adapter reported 3.8 Gbit/s versus 426 Mbit/s in E07. No established TCP connection on that adapter was observed. Wi-Fi was disconnected. No throughput measurement.
 
 The last explicit scanservice USB 2.0 query seen was at 15:53:26, before reconnect. The UI log continued to report "not wired" after reconnect. A stale warning is plausible. Vendor scan readiness and transport remain unverified. Preserve this connection and check IR Rapid preview next. One successful reconnect cannot isolate whether launch order mattered.
+
+## E09 · 2026-12-14 · IR Rapid preview on SuperSpeed
+
+User reported live preview. EXStar scanservice logged capturePreview at 15:58:26 and a successful USB type query identifying USB 3.0 at 15:58:30. Same Windows arrival as E08. DepthLab reported Super and four 1024-byte bulk endpoints before and after sampling. Eight vendor processes running. Descriptor reads only, no claims or vendor commands from DepthLab.
+
+**Method** — Compare per-adapter byte deltas over five intervals totaling 10.16 seconds, then repeat during five one-second Windows performance counter samples. Check EXStar-owned connections and loaded USB libraries.
+
+**Results** — USB NCM received 342 bytes and sent zero in the first window, then zero both ways. Wi-Fi was up but received only 592 bytes and sent 157, then received 150 and sent zero. No scanner-network TCP session observed. Earlier E03 Wi-Fi preview was about 169 Mbit/s inbound. Both SnSyncService and scanservice loaded WinUSB. SnSyncService averaged 145.5 MB/s of process-wide IO Other Bytes/sec (141.8–148.5 MB/s). The USB bulk counter yielded no samples.
+
+**Interpretation** — Neither network adapter carried a sustained preview stream. Direct USB is strongly favored. The process counter includes other operations and cannot establish wire throughput, endpoint roles or frame encoding. Compare SnSyncService idle versus preview on this same link, then verify independent acquisition separately.
