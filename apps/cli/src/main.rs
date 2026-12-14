@@ -5,6 +5,16 @@ type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 fn main() -> Result<()> {
     let a: Vec<_> = env::args_os().collect();
     match (a.get(1).and_then(|x| x.to_str()), a.len()) {
+        #[cfg(windows)]
+        (Some("usb"), 3) if a[2] == "--check-button" => {
+            println!("{}", depthlab_usb::check_button()?)
+        }
+        (Some("usb"), 4) if a[2] == "--listen" => {
+            let seconds = a[3].to_str().ok_or("Invalid duration")?.parse()?;
+            for line in depthlab_usb::listen(seconds)? {
+                println!("{line}");
+            }
+        }
         (Some("usb"), 3) if a[2] == "--check-claim" => {
             depthlab_usb::check_claim()?;
             println!("Claimed and released EINSTAR 2 interface 2.");
@@ -29,7 +39,7 @@ fn main() -> Result<()> {
         }
         _ => {
             return Err(
-                "Usage: depthlab usb [--check-claim] | audit PROJECT | frame PROJECT INDEX NEW.png"
+                "Usage: depthlab usb [--check-claim | --listen SECONDS | --check-button] | audit PROJECT | frame PROJECT INDEX NEW.png"
                     .into(),
             );
         }

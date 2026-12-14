@@ -26,6 +26,10 @@ $project = Join-Path ([Environment]::GetFolderPath('MyDocuments')) 'EXStar Hub\G
 
 Indices start at zero. Near values appear pale, far values blue, missing values nearly black. Each frame has its own percentile scale.
 
+## Track A
+
+See [standalone acquisition](docs/acquisition.md) for bounded USB input checks, device requirements and the unsent manufacturer inquiry. E11 found no spontaneous stream in the tested state.
+
 ## Continue development
 
 - [Status and next tests](docs/STATUS.md)

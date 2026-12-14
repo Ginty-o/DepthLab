@@ -6,7 +6,7 @@ Arrows point to dependencies. The CLI composes libraries.
 apps/cli (depthlab)
   ├── depthlab-exstar ──► depthlab-core
   ├── depthlab-render ──► depthlab-core
-  └── depthlab-usb ─────► nusb
+  └── depthlab-usb ─────► nusb + hidapi (Windows)
 ~~~
 
 | Path | Responsibility | Verification |
@@ -15,7 +15,7 @@ apps/cli (depthlab)
 | crates/core | Frame dimensions, row-major f32 samples, validity | Frame shape invariants |
 | crates/exstar | Metadata checks, segment offsets, sample decoding and audit | Partial final chunk, invalid values, E01 |
 | crates/render | Percentile palette and create-new PNG output | CLI replay and E01 |
-| crates/usb | Candidate selection, active configuration and endpoint inventory plus explicit claim check | Manual E02, E04 and E05 |
+| crates/usb | Candidate selection, active configuration and endpoint inventory, explicit claim, bulk input counts (listen.rs) and Windows scanner HID counts (button.rs via hidapi) | Manual E02, E04, E05, E11 and offline bounds and selection tests |
 
 The audit reuses a single raw buffer. Random access seeks directly to the requested frame. The XML reader is specialized for one observed layout. Keep file dimensions out of new source interfaces.
 

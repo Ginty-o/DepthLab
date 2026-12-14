@@ -12,7 +12,7 @@
 - Prefer a focused module until a new hardware, dependency or data boundary warrants another crate. Avoid empty scaffolding and global device state.
 - Keep ordinary tests deterministic and hardware-free. Use synthetic fixtures. Preserve native units until calibrated.
 - Treat recordings as read-only. Store captures in local/ or outside Git. Keep private scans, serials, credentials, vendor binaries and machine-specific paths out of commits.
-- Plain usb reads descriptors. The explicit --check-claim option briefly claims and releases interface 2 on an idle scanner. Keep hardware operations explicit and separate from tests. Preserve stock firmware, calibration, drivers and vendor installations during development.
+- Plain usb reads descriptors. The explicit --check-claim option briefly claims and releases interface 2 on an idle scanner. The --listen and --check-button diagnostics consume scanner input and must run separately from EXStar. See docs/acquisition.md. Keep hardware operations explicit and separate from tests. Preserve stock firmware, calibration, drivers and vendor installations during development.
 - Standalone capture is the goal. Record vendor dependencies for comparison experiments.
 
 ## Verify and hand off

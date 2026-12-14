@@ -1,4 +1,6 @@
-//! Descriptor inspection and explicit claim check. No vendor commands.
+//! Descriptor inspection, explicit claim and bounded input checks. No vendor commands.
+mod listen;
+pub use listen::listen;
 use nusb::MaybeFuture;
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 
@@ -27,9 +29,16 @@ pub fn inspect() -> Result<Vec<String>> {
             .map_or_else(|| "unknown".to_owned(), |s| format!("{s:?}"));
         lines.push(format!("USB link speed: {speed}"));
         let config = handle.active_configuration()?;
-        for iface in config.interfaces().filter(|i| i.interface_number() == 2) {
+        for iface in config.interfaces() {
             for alt in iface.alt_settings() {
-                lines.push(format!("Interface 2 class {:02x}", alt.class()));
+                lines.push(format!(
+                    "Interface {} alt {} class/subclass/protocol {:02x}/{:02x}/{:02x}",
+                    alt.interface_number(),
+                    alt.alternate_setting(),
+                    alt.class(),
+                    alt.subclass(),
+                    alt.protocol()
+                ));
                 for ep in alt.endpoints() {
                     lines.push(format!(
                         "  0x{:02x} {:?} {:?}, max packet {} bytes",
@@ -50,6 +59,11 @@ pub fn inspect() -> Result<Vec<String>> {
 
 /// Only run on an idle scanner. Drop both handles before returning.
 pub fn check_claim() -> Result<()> {
+    drop(open_scanner()?.claim_interface(2).wait()?);
+    Ok(())
+}
+
+fn open_scanner() -> Result<nusb::Device> {
     let mut matches = nusb::list_devices().wait()?.filter(|d| {
         d.vendor_id() == 0x2207
             && d.product_id() == 0x2001
@@ -61,12 +75,10 @@ pub fn check_claim() -> Result<()> {
     if matches.next().is_some() {
         return Err("Multiple scanners detected. Connect just one.".into());
     }
-    let device = dev.open().wait()?;
-    let interface = device.claim_interface(2).wait()?;
-    if interface.interface_number() != 2 {
-        return Err("Unexpected interface".into());
-    }
-    drop(interface);
-    drop(device);
-    Ok(())
+    Ok(dev.open().wait()?)
 }
+
+#[cfg(windows)]
+mod button;
+#[cfg(windows)]
+pub use button::check_button;

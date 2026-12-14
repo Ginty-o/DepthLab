@@ -92,3 +92,11 @@ User reported live preview. EXStar scanservice logged capturePreview at 15:58:26
 **Method and results** — Repeated E09 on the idle device. In 10.15 seconds USB NCM received 0 B and sent 167 B. Wi-Fi received 300 B and sent 56 B. CPU time deltas as a percentage of 24 logical processors rounded to 0.00% for scanservice and SnSyncService versus 12.24% and 0.73% in E09. In the following five one-second Windows IO Other Bytes/sec samples, SnSyncService averaged 453.3 B/s (452.6 to 454.3), down from 145.5 MB/s, and scanservice averaged 372.2 B/s. USB NCM was silent, Wi-Fi received 442 B and sent zero.
 
 **Conclusion** — SnSyncService process I/O was about 321,000 times higher during preview on the same connection. Strong association with acquisition, consistent with direct USB. This counter cannot identify the endpoint, payload, wire rate or where depth is computed. No new scanner frames acquired by DepthLab.
+
+## E11 · 2026-12-14 · Standalone USB input and button check
+
+EXStar closed, no matching vendor processes or services at pre/post checks, SuperSpeed throughout. Active interfaces and procedure in [Track A](acquisition.md). The five-second idle check and follow-up 30-second reads returned no data. User reported flashing blue and no visible reaction. An initial HID attempt refused duplicate entries caused by double enumeration. Discard that HID trial.
+
+After removing duplicate enumeration, the scanner-specific HID collection was confirmed open from 16:10:07 for 60.06 seconds alongside two consecutive 30-second bulk checks starting 16:10:08. User confirmed one brief button press during the window. Zero HID reports, zero completions or bytes on either bulk input, including shutdown. Device status OK and interface 2 could be reclaimed afterward. No vendor commands or payload storage.
+
+The tested state does not provide a free-running or simple button-started stream on these inputs. A host startup exchange is plausible. No conclusion about command format, firmware capabilities in other states, or SDK availability follows from silence alone.
