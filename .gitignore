@@ -1,0 +1,11 @@
+/target/
+/depthlab.exe
+/sample.png
+/local/
+/recordings/
+*.dat
+*.proj
+*.ply
+*.asc
+*.bin
+.env
