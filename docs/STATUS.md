@@ -2,11 +2,11 @@
 
 ## Verified
 
-Rust 1.95 on Windows 10 Pro x64. Four offline tests passed. The saved keyboard scan audit matches EXStar metadata. USB configuration was readable with vendor apps running. See [E01 and E02](experiments.md). Direct acquisition is still unproven.
+Rust 1.95 on Windows 10 Pro x64. Four offline tests passed. The saved keyboard scan audit matches EXStar metadata. USB configuration was readable with vendor apps running. Rust also claimed and released interface 2 three times with EXStar closed. See [E01, E02 and E04](experiments.md). Direct acquisition is still unproven.
 
 ## Next experiments in order
 
-1. Repeat `cargo run --locked -- usb` with vendor apps exited normally and scanner reconnected. Record service state and compare to E02. No need to uninstall anything.
+1. Repeat E04 after a scanner power cycle with vendor apps closed. Record service state. No need to uninstall anything.
 2. Determine whether a documented standalone interface provides depth and calibration for EINSTAR 2. The [manufacturer SDK list](https://support.einscan.com/en/support/solutions/articles/60001009796-einscan-scanners-sdk) lists the original EINSTAR. Compatibility is unverified. First acquisition success means fresh frames that change with the target while vendor host components are absent.
 3. Independently validate depth units, camera projection, crop and distortion against a measured object. Check withheld distances before claiming metric accuracy. A viewer can use the same core frame.
 4. Verify start, stop, reconnect and replay. Add indexed recording with timestamps. Preserve observations even when tracking fails.

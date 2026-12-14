@@ -5,6 +5,10 @@ type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 fn main() -> Result<()> {
     let a: Vec<_> = env::args_os().collect();
     match (a.get(1).and_then(|x| x.to_str()), a.len()) {
+        (Some("usb"), 3) if a[2] == "--check-claim" => {
+            depthlab_usb::check_claim()?;
+            println!("Claimed and released EINSTAR 2 interface 2.");
+        }
         (Some("usb"), 2) => {
             for line in depthlab_usb::inspect()? {
                 println!("{line}")
@@ -24,7 +28,10 @@ fn main() -> Result<()> {
             println!("Frame {idx}, positive depth p01..p99 {lo:.2}..{hi:.2} (native units)");
         }
         _ => {
-            return Err("Usage: depthlab usb | audit PROJECT | frame PROJECT INDEX NEW.png".into());
+            return Err(
+                "Usage: depthlab usb [--check-claim] | audit PROJECT | frame PROJECT INDEX NEW.png"
+                    .into(),
+            );
         }
     }
     Ok(())

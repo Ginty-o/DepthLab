@@ -1,4 +1,4 @@
-//! Descriptor inspection only. No interface claims or vendor commands.
+//! Descriptor inspection and explicit claim check. No vendor commands.
 use nusb::MaybeFuture;
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 
@@ -42,4 +42,27 @@ pub fn inspect() -> Result<Vec<String>> {
         lines.push("No USB 2207:2001 device present. Wi-Fi connections are separate.".into());
     }
     Ok(lines)
+}
+
+/// Only run on an idle scanner. Drop both handles before returning.
+pub fn check_claim() -> Result<()> {
+    let mut matches = nusb::list_devices().wait()?.filter(|d| {
+        d.vendor_id() == 0x2207
+            && d.product_id() == 0x2001
+            && d.product_string() == Some("Einstar2")
+            && d.interfaces()
+                .any(|i| i.interface_number() == 2 && i.class() == 0xff)
+    });
+    let dev = matches.next().ok_or("No matching EINSTAR 2 interface")?;
+    if matches.next().is_some() {
+        return Err("Multiple scanners detected. Connect just one.".into());
+    }
+    let device = dev.open().wait()?;
+    let interface = device.claim_interface(2).wait()?;
+    if interface.interface_number() != 2 {
+        return Err("Unexpected interface".into());
+    }
+    drop(interface);
+    drop(device);
+    Ok(())
 }

@@ -34,3 +34,11 @@ Windows showed two TCP connections owned by SnSyncService. Short adapter-wide sa
 ## New entries
 
 Include ID, date, question, setup, versions, repeatable procedure, result, limitations and next check. Keep personal data outside Git.
+
+## E04 · 2026-12-14 · Claim interface with EXStar closed
+
+**Setup** — Same Windows PC and connected scanner as E02. EXStar closed without a power cycle. Windows process and service names, service display names and executable paths showed no matches for SHINING 3D, EINSTAR, EinScan, EXStar or known scanner helpers. Microsoft WinUSB reported OK.
+
+**Method** — Run the release binary with `usb`, then `usb --check-claim` in three separate processes, then `usb` again. The explicit check matches one Einstar2 device, VID/PID 2207:2001 and vendor class interface 2. It opens the device, claims that interface and drops both handles. No endpoint transfers or proprietary commands.
+
+**Result** — Three successes. All four descriptors matched E02 before and after. Windows still reported OK. This establishes repeatable host access in the current session. It does not show independent initialization or frame delivery. Repeat after a device power cycle with EXStar closed.
