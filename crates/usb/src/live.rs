@@ -92,6 +92,18 @@ fn drain(ep: &mut nusb::Endpoint<Bulk, In>) -> Result<usize> {
     }
 }
 pub fn capture(dir: &Path, light: Light) -> Result<Vec<String>> {
+    Ok(run(Some(dir), light, false)?.out)
+}
+pub(crate) struct Burst {
+    pub data: [Vec<u8>; 2],
+    pub before: usize,
+    pub after: usize,
+    out: Vec<String>,
+}
+pub(crate) fn probe(interrupt: bool) -> Result<Burst> {
+    run(None, Light::Ambient, interrupt)
+}
+fn run(dir: Option<&Path>, light: Light, interrupt: bool) -> Result<Burst> {
     let state = crate::status::StatusClient::open()?.connection()?.0;
     if state.channel != 0 || state.state != 0 {
         return Err("Scanner is not idle".into());
@@ -103,8 +115,13 @@ pub fn capture(dir: &Path, light: Light) -> Result<Vec<String>> {
         iface.endpoint::<Bulk, In>(0x84)?,
     ];
     let h = open_hid()?;
-    std::fs::create_dir(dir)?;
-    send(&h, &[48, 3, 16, 5, 7, 0, 0, 31])?;
+    if eps[0].max_packet_size() != 1024 {
+        return Err("Full-frame capture requires the tested SuperSpeed link".into());
+    }
+    if let Some(dir) = dir {
+        std::fs::create_dir(dir)?;
+    }
+    send(&h, crate::control::WIRED)?;
     send(&h, STOP)?;
     send(&h, &[48, 3, 16, 20, 6, 0, 45])?;
     send(&h, &[48, 3, 16, 17, 10, 8, 0, 0, 195, 80, 73])?;
@@ -137,6 +154,7 @@ pub fn capture(dir: &Path, light: Light) -> Result<Vec<String>> {
     let t = Instant::now();
     let mut sizes = [vec![], vec![]];
     while t.elapsed() < Duration::from_millis(if light == Light::Ambient { 2600 } else { 450 })
+        && (!interrupt || data[0].is_empty())
         && data.iter().all(|d| d.len() <= CAP - BLOCK)
     {
         for (i, ep) in eps.iter_mut().enumerate() {
@@ -160,6 +178,7 @@ pub fn capture(dir: &Path, light: Light) -> Result<Vec<String>> {
     )];
     for (i, ep) in eps.iter_mut().enumerate() {
         ep.cancel_all();
+        let Some(dir) = dir else { continue };
         let d = &data[i];
         let name = format!("ep{:02x}.bin", ep.endpoint_address());
         File::create_new(dir.join(&name))?.write_all(d)?;
@@ -177,7 +196,12 @@ pub fn capture(dir: &Path, light: Light) -> Result<Vec<String>> {
             out.push(format!("{off}: {h:?}"));
         }
     }
-    Ok(out)
+    Ok(Burst {
+        data,
+        before,
+        after,
+        out,
+    })
 }
 #[cfg(test)]
 mod tests {
@@ -185,7 +209,7 @@ mod tests {
     #[test]
     fn fixed_reports() {
         use crate::control::ack;
-        for m in DARK.into_iter().chain([STOP, START]) {
+        for m in DARK.into_iter().chain([STOP, START, crate::control::WIRED]) {
             assert_eq!(m.len(), m[4] as usize + 1);
             assert_eq!(
                 m[1..m.len() - 1]

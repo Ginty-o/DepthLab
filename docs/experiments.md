@@ -186,3 +186,33 @@ At 17:10:32 before the second vendor launch, DepthLab read level 54, girder 30, 
 Owner confirmed 54% and 30°C and observed laser on and off. Logged mode enabled 17:11:32.966 and disabled 17:11:36.986. 385 headers including 360 kind 4 sensor 4, 23 kind 1 sensor 4 and two kind 4 sensor 0. Main declared sizes 256–157436, mean 149892.36 vs 256 on the first target. Mode alone does not determine payload length. PointLine warnings at 17:11:34.654 and 17:11:36.966 correspond to 508 → 510 and 716 → 718 in kind 4 sensor 4. These are gaps in a logged sequence, not proof of where frames went missing. Two user-observed vendor sessions now logged. Blue laser verification remains vendor-dependent.
 
 After EXStar exited normally, repeated ambient capture on the new setup returned full mono packets immediately (ID 744) and texture (101), 100,601,691 bytes, nonflat final mono peaks 13 and 7. Idle and quiet verified. The earlier persistent flat signal is not an inevitable consequence of laser preview. Do not attribute it to a single cause.
+
+## E26–28 · 2026-12-14 · Ambient initialization and recovery
+
+See [procedure and acceptance criteria](initialization.md). Stock USB SuperSpeed, static target, no active vendor processes or services during Rust checks. Each normal run here delivered 100,601,691 bytes, 14 matched mono pairs and 13 textures. Each first texture was black. Pre-drain was empty, post-drain 9,484,419 bytes. All runs returned idle with both inputs quiet.
+
+- E26 warm after health query. Waited 4,169 ms for idle. First mono/texture IDs 779/116, then interrupted after 262,144 bytes, drained 7,076,930 and restarted at 835/132.
+- E27 owner power cycle, Windows arrival 17:22:15. First IDs 32/1, same controlled interruption and drain, restart 88/17.
+- E28 owner unplugged USB while idle at 17:23:23. Absent CLI check exited 1 with no matching interface. Same port and cable reappeared at 17:23:34, scanner still powered. Starts 123/32 and 158/47. Script separately refused to start while EXStar was open.
+
+Saved optics replay accepted 12 bursts from 02, 05 and 06. It rejected all eight flat mono bursts in 03 and 04 and the incompatible layout in 01. Earlier cold and post-laser files also passed. These tests measure stream integrity only.
+
+## E29 · Wired laser handoff
+
+EXStar reported successful preview start and stop. 929 trigger mode 1 headers, laser disable logged 17:25:48.700. No saved points required. After normal exit, two independent ambient checks passed without power cycling. First mono/texture IDs 1133/62 and 1168/77, same counts and drains as E26. This qualifies recovery from vendor preview only.
+
+## E30 · Wired IR Rapid handoff
+
+EXStar logged 238 trigger mode 2 headers (IDs 1203–1440), start and stop returned zero. It also reported a failed color exposure setting of 3000, seen in E09 too. First ambient check failed on texture IDs 92 to 93. Consecutive IDs imply a counter step outside 499–501. Cleanup checks passed before validation. The original diagnostic did not retain the delta. Two follow-up probes without reboot passed at 1497/107 and 1532/122. Added exact delta, stream start and count to discontinuity errors and first texture interval to success output. No attribution to the vendor warning.
+
+The computer-controlled repeat used the latest IR project. UI showed medium and large objects, markers, no texture, 0.50 mm, distance 160–450, quality indicator enabled and auto cutting plane disabled. Brightness was about a quarter of slider travel. Scanner read 54% and 30°C with a recalibration reminder. Live speckles and the case and pencil were visible, 38 fps at one sample, zero recorded frames. The square control was labeled Generate Point Clouds and did not stop preview. Exit confirmation ended the preview after 32.7 s (1,309 mode 2 headers). Avoid this route for timed tests unless the stop action is established.
+
+Vendor log again reported color exposure 3000 failed. Raw selector 08 period changed 50000 → 25000, exposure 2000 → 650 and gain request 400. These are requests, not independent sensor readbacks. No texture was selected, so the warning alone cannot diagnose a color fault. Two independent Rust starts passed with first texture steps of 500, initial IDs 2897/137 and 2932/152. The original anomaly remains unresolved and the threshold remains unchanged.
+
+## E31 · Wireless control session to USB
+
+With USB absent, Windows joined the previously saved scanner access point on 802.11ax channel 48 at 97% signal. Windows reported 1201 Mbps in both directions as link rates only. EXStar still showed disconnected until selecting the last device. Its network channel opened successfully at 17:32:06, connection type 1, error 0. Two established service TCP connections used the Wi-Fi adapter. No preview over Wi-Fi. Closed EXStar normally, waited for service exit and restored the originally disconnected adapter. No profile changes requested.
+
+USB returned at SuperSpeed at 17:32:55. Normal startup refused the retained channel before triggering. Status was channel 1 state 0 even though Wi-Fi was disconnected. A health query failed with device status 246 and temporarily raised state to 1. After idle returned, sending the existing wired selection request alone yielded channel 0 state 0 immediately. Health then passed. A 4,774 ms idle wait preceded the first capture. Both ambient checks passed with first IDs 2967/167 and 3002/182, 500 initial texture ticks. Independent final status 0/0 and quiet inputs. No EXStar or reboot required for USB recovery.
+
+Repeat at 17:35:31 confirmed a second wireless session with two TCP connections. USB reappeared at 17:36:02, again channel 1 state 0. The guarded -ReturnFromWifi -FromQuery run returned 0/0 without a preceding health failure. Health passed after selection. Waited 5,788 ms and then 128 ms for the two successful starts (3037/197 and 3072/212). Both showed 500 initial texture ticks. Final channel and state zero, one second with no completions or tail bytes on either input, Windows Wi-Fi disconnected. The two trials establish recovery after ending an idle vendor wireless control session. Streaming over wireless remains untested by DepthLab.

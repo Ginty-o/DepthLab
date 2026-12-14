@@ -48,7 +48,7 @@ Fixed reads use report ID 0x30, family 03 03, operation, length, optional select
 | Op | Reply data | Evidence |
 | --- | --- | --- |
 | 04 | 25 bytes below | TX2Plugin 2.4.1 health field assignments and E16 |
-| 05 | State then channel | E12 |
+| 05 | State then channel | E12, E31. State 0 can coexist with channel 1 after Wi-Fi. See [USB selection and verification](initialization.md) |
 | 07 | Scan, plus, minus | E17 |
 | 14 / 33 | One byte camera mode / IMU switch respectively | E09 logs and E17 |
 | 16 | Selector then two big-endian max/min pairs, USB and Wi-Fi | Both 100..100. E14 used 50000 in a different write. Relationship unresolved. Never use these as trigger bounds |

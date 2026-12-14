@@ -93,10 +93,13 @@ pub mod health;
 #[cfg(windows)]
 pub mod indicator;
 pub mod inertial;
+#[cfg(windows)]
+pub mod initialization;
 pub mod keys;
 #[cfg(windows)]
 pub mod live;
 #[cfg(windows)]
 pub mod motion;
 pub mod planes;
+pub mod readiness;
 pub mod texture;

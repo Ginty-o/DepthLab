@@ -23,3 +23,4 @@ pub(super) fn send(h: &HidDevice, msg: &[u8]) -> Result<()> {
     }
     Ok(())
 }
+pub(crate) const WIRED: &[u8] = &[48, 3, 16, 5, 7, 0, 0, 31];

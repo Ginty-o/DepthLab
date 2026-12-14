@@ -9,6 +9,17 @@ fn main() -> Result<()> {
     let a: Vec<_> = env::args_os().collect();
     match (a.get(1).and_then(|x| x.to_str()), a.len()) {
         #[cfg(windows)]
+        (Some("usb"), 3) if a[2] == "--select-usb" => depthlab_usb::initialization::select_usb()?,
+        #[cfg(windows)]
+        (Some("usb"), 3) if a[2] == "--init-check" || a[2] == "--early-stop" => println!(
+            "{}",
+            depthlab_usb::initialization::check(a[2] == "--early-stop")?
+        ),
+        (Some("verify-burst"), 3) => println!(
+            "{}",
+            depthlab_usb::readiness::verify(&std::fs::read(&a[2])?)?
+        ),
+        #[cfg(windows)]
         (Some("usb"), 4) if a[2] == "--imu-test" || a[2] == "--imu-motion" => {
             println!(
                 "{}",
@@ -181,7 +192,7 @@ fn main() -> Result<()> {
         }
         _ => {
             return Err(
-                "Usage: depthlab usb [--check-claim | --listen SECONDS | --check-button | --status | --health | --monitor | --ranges | --modes | --indicator-test | --keys | --watch-keys | --camera-limits | --ambient NEW_DIR | --ir-test NEW_DIR | --texture-light-test NEW_DIR | --imu-test NEW.bin | --imu-motion NEW.bin] | stack EP83.bin NEW.png | texture EP83.bin NEW.png | inspect EP83.bin [NEW_DIR] | imu-csv CAPTURE.bin | trace LOG | audit PROJECT | frame PROJECT INDEX NEW.png"
+                "Usage: depthlab usb [--select-usb | --init-check | --early-stop | --check-claim | --listen SECONDS | --check-button | --status | --health | --monitor | --ranges | --modes | --indicator-test | --keys | --watch-keys | --camera-limits | --ambient NEW_DIR | --ir-test NEW_DIR | --texture-light-test NEW_DIR | --imu-test NEW.bin | --imu-motion NEW.bin] | stack EP83.bin NEW.png | texture EP83.bin NEW.png | verify-burst EP83.bin | inspect EP83.bin [NEW_DIR] | imu-csv CAPTURE.bin | trace LOG | audit PROJECT | frame PROJECT INDEX NEW.png"
                     .into(),
             );
         }

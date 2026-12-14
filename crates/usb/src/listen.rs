@@ -10,6 +10,13 @@ const LIMIT: usize = 32;
 
 /// Both endpoints are polled concurrently. Keep only counts, never payloads.
 pub fn listen(seconds: u64) -> Result<Vec<String>> {
+    Ok(observe(seconds)?.0)
+}
+#[cfg(windows)]
+pub(crate) fn quiet() -> Result<bool> {
+    Ok(observe(1)?.1)
+}
+fn observe(seconds: u64) -> Result<(Vec<String>, bool)> {
     let duration = window(seconds)?;
     let device = open_scanner()?;
     let iface = device.claim_interface(2).wait()?;
@@ -39,6 +46,7 @@ pub fn listen(seconds: u64) -> Result<Vec<String>> {
             }
         }
     }
+    let mut quiet = true;
     let mut lines = vec![format!(
         "Input window {:.2}s, limit {LIMIT} completions per endpoint",
         start.elapsed().as_secs_f64()
@@ -55,12 +63,13 @@ pub fn listen(seconds: u64) -> Result<Vec<String>> {
                 Err(e) => return Err(e.into()),
             }
         }
+        quiet &= count == 0 && tail == 0;
         lines.push(format!(
             "0x{:02x}: {count} completions, {bytes} bytes, {tail} additional bytes during shutdown",
             ep.endpoint_address()
         ));
     }
-    Ok(lines)
+    Ok((lines, quiet))
 }
 fn window(seconds: u64) -> Result<Duration> {
     if !(1..=30).contains(&seconds) {

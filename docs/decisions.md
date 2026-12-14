@@ -29,3 +29,9 @@ Owner requires full host-side control and characterization first. Use a per-func
 ## D07 · 2026-12-14 · Require independent observables
 
 Successful commands coexisted with incorrect packet layouts and flat sensor data. Keep raw recordings and compare captured pixels, frame IDs and host counters with physical targets, Windows adapter state and independent EXStar observations. Unknown units remain raw. Bound supervised illumination windows and separate from passive tests. Do not infer blue laser control from speckle success. Use a seven-second idle window following E22 and check actual state and endpoints.
+
+## D08 · 2026-12-14 · Qualify startup by data and shutdown
+
+A control response can precede a busy interval. Wait for the observed transient state with a deadline, then check again before setup. Keep other channel states as errors. Require the tested SuperSpeed packet size before changing camera configuration. Reuse the capture path with an in-memory destination to avoid writing private images. Validate mono pair alignment, cadence and changes to all three streams after warmup. These conservative thresholds are scoped to the tested ambient mode and may reject other valid modes. Stop and check both inputs before accepting a run. Do not retrigger automatically or reset the device to hide a failure.
+
+E31 showed that channel 1 can persist while idle. Preserve the ordinary channel guard. Offer deliberate selection of channel 0 only after ending wireless ownership, with a fresh status check and no camera trigger in the selection command itself.
