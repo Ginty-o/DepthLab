@@ -104,4 +104,5 @@ pub mod live;
 pub mod motion;
 pub mod planes;
 pub mod readiness;
+pub mod stream;
 pub mod texture;

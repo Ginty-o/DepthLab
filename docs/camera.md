@@ -58,3 +58,17 @@ For ambient acquisition with the operator present and clear vents, use a fresh s
 The reference settings run for 1, 3 and 8 seconds with stock cooling. No fan setter is used. Budget about 1.5 GiB of free memory for the largest capture. No images are saved. Poll both fan fields and health about every 250 ms during transfer. The stopped sample follows the drain, the after sample follows idle and quiet checks. Keep battery fields raw. Camera tests now also reject CPU above 45, girder above 40 or either mono above 45 in raw units. These are bench limits, not validated device ratings. USB, frame and diagnostic failures stop progression. Inspect results before any repeat.
 
 For offline EXStar checks, run scripts/Measure-ExstarFan.ps1 -LogDirectory with a syncservice log folder. It counts TX2 HID, ordinary TCP and extended TCP sends throughout each file and within start/stop windows. The Frames column counts packet log entries. CameraWrites covers 0x11–13 throughout the file. Only the known 0x50/51 fan operations are counted. A zero count cannot exclude indirect control, other transports or unlogged activity.
+
+## B1.4b · Fixed-memory ambient streaming
+
+Use stock cooling and the same supervised setup as above. Leave EXStar closed, the scanner stationary and the vents clear. Allow the wrapper to finish shutdown. Keep an operator nearby and stop testing on unexpected sound, cooling concerns or diagnostic failures. Each fresh label creates a new text log in local. Run one profile at a time and review before progressing.
+
+~~~powershell
+./scripts/Test-Camera.ps1 -Scenario streamBench01 -Profiles stream15
+./scripts/Test-Camera.ps1 -Scenario streamBench02 -Profiles stream30
+./scripts/Test-Camera.ps1 -Scenario streamBench03 -Profiles stream60
+~~~
+
+These profiles select 15, 30 or 60 seconds of camera input. Include extra time for idle checks and drainage. The reference exposure and gain settings apply. No fan target writes, active illumination or image files. Progress reports show elapsed host milliseconds, cumulative bytes, matched mono pairs, complete texture frames, the latest three plane means and allocated decoder capacity in bytes. Capacity excludes the USB transfer queues and process overhead. The final stream line precedes the idle and quiet verdict. Require both lines and a successful process exit.
+
+Checks run during transfer. Require known packet sizes and a following header, sequential IDs per channel, 499–501 ticks, stereo ID and counter equality, nonflat changing images after each first plane and continued progress. Texture comparisons use luma only. Final counts allow one texture difference and ±2 left frames around 20 per second over the entire trial. A partial last packet is ignored. Only the observed full-frame mode is supported. A stalled driver, forced exit or loss of USB can interrupt diagnostics and cleanup. Retain device protections.

@@ -145,15 +145,27 @@ fn run(
     const BLOCK: usize = 256 * 1024;
     const CAP: usize = 384 * BLOCK;
     let seconds = monitor.unwrap_or(0);
-    let cap = if seconds > 0 {
+    let mut stream = (seconds >= 15).then(crate::stream::Stream::default);
+    let cap = if stream.is_some() {
+        BLOCK
+    } else if seconds > 0 {
         seconds as usize * 160 * 1024 * 1024
     } else {
         CAP
     };
-    let mut data = [Vec::with_capacity(cap), Vec::with_capacity(CAP)];
+    let mut data = [
+        Vec::with_capacity(cap),
+        Vec::with_capacity(if stream.is_some() { 0 } else { CAP }),
+    ];
     for ep in &mut eps {
         // Provide headroom while the same thread polls HID during longer trials.
-        for _ in 0..if seconds > 0 { 32 } else { 4 } {
+        for _ in 0..if stream.is_some() {
+            64
+        } else if seconds > 0 {
+            32
+        } else {
+            4
+        } {
             ep.submit(ep.allocate(BLOCK));
         }
     }
@@ -171,6 +183,8 @@ fn run(
     let t = Instant::now();
     let mut next_sample = Duration::from_millis(100);
     let mut sizes = [vec![], vec![]];
+    let mut next_progress = Duration::from_secs(1);
+    let mut last_pairs = 0;
     while t.elapsed()
         < Duration::from_millis(if seconds > 0 {
             seconds * 1000
@@ -186,6 +200,16 @@ fn run(
         if dir.is_none() && !interrupt && monitor.is_some() && t.elapsed() >= next_sample {
             crate::camera::cooling(&h, &format!("active_ms={}", t.elapsed().as_millis()))?;
             next_sample += Duration::from_millis(250);
+            if let Some(s) = &stream
+                && t.elapsed() >= next_progress
+            {
+                println!("progress_ms={} {}", t.elapsed().as_millis(), s.summary());
+                if s.pairs() == last_pairs {
+                    return Err("Stream stalled".into());
+                }
+                last_pairs = s.pairs();
+                next_progress += Duration::from_secs(1);
+            }
         }
         for (i, ep) in eps.iter_mut().enumerate() {
             let timeout = if seconds > 0 && i == 1 {
@@ -198,7 +222,14 @@ fn run(
                 if sizes[i].len() < 12 {
                     sizes[i].push(c.actual_len)
                 }
-                data[i].extend_from_slice(&c.buffer[..c.actual_len]);
+                if let Some(s) = &mut stream {
+                    if i == 1 && c.actual_len != 0 {
+                        return Err("Unexpected secondary input".into());
+                    }
+                    s.push(&c.buffer[..c.actual_len])?;
+                } else {
+                    data[i].extend_from_slice(&c.buffer[..c.actual_len]);
+                }
                 ep.submit(ep.allocate(BLOCK));
             }
         }
@@ -210,6 +241,10 @@ fn run(
     let after = drain(&mut eps[0])?;
     if seconds > 0 {
         crate::camera::cooling(&h, "stopped")?;
+        if let Some(s) = stream {
+            println!("stream_ms={} {}", elapsed.as_millis(), s.summary());
+            s.finish(seconds)?;
+        }
         if elapsed.as_secs() < seconds {
             return Err("Early buffer limit".into());
         }

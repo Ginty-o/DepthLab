@@ -286,3 +286,17 @@ Read existing logs, no new EXStar launch. The earlier wireless capture ran 14:28
 SuperSpeed, EXStar and helpers absent, stock cooling, emitters off. Six acquisitions. Initial one-second test passed with 18 pairs and 18 texture planes. Three seconds failed a texture gap 494 → 496 with 1000 ticks. Increasing queued reads from 4 to 32 per endpoint gave continuous frames but failed the expected count at three seconds (exact count unavailable). Added count to error output and polled the quiet second endpoint without waiting for load profiles. Same validation. Three seconds passed with 59 pairs and 59 texture planes. Eight seconds passed twice with 159 pairs each and 158 then 159 texture planes. Only complete planes counted. First texture black in all passing runs. All shutdown checks passed. Final state channel 0, idle 0.
 
 Across 122 samples including 104 active, target 102, feedback 255, blockage and MIPI zero. CPU 35–37, girder 28, mono 33–34 and 32–33, color 0, current raw 2–4 and voltage raw 3831–3832. CPU back to 35 at the last after sample. No demonstrated change in cooling demand or RPM. No long-duration or illuminated thermal result implied. No raw images saved.
+
+## E39 · 2026-12-14 · B1.4b ambient streaming
+
+Windows, SuperSpeed wired channel 0, EXStar and helpers absent. Monitored reference settings, stock cooling, no fan writes or emitters. One run per duration in ascending order. All three passed live continuity, stereo and image checks, final counts and idle/quiet shutdown. Data counted in decimal bytes. Peak working set from the Windows process counter includes queues and overhead.
+
+| Seconds | Bytes | Matched pairs | Complete texture | Peak working set bytes | CPU range |
+|---:|---:|---:|---:|---:|---:|
+| 15 | 2194383126 | 299 | 298 | 49909760 | 35–37 |
+| 30 | 4398988910 | 599 | 599 | 49922048 | 35–38 |
+| 60 | 8799549726 | 1199 | 1198 | 49926144 | 35–38 |
+
+Decoder buffer capacity 9902209 bytes after warmup. The last packet needs a following header for confirmation. Boundary differences of one texture plane were accepted, no interior discontinuity detected. No image files. Times exclude setup and recovery. See camera.md for profiles and tests.
+
+429 samples including 420 active, maximum interval between active sample starts 252 ms. Fan 102/255, blockage and MIPI 0 throughout. Girder 28–29, mono 33–34 and 33, color field 0, current raw 2–4, voltage raw 3831–3832. At the last after sample CPU 36, girder 28. Later standalone check CPU 35 and girder 28. Final idle channel/state 0/0. No fan curve, actual RPM, long-term thermal equilibrium or illuminated performance established.

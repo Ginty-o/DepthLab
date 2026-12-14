@@ -21,3 +21,5 @@ E32–34 cover [camera controls and cooling](camera.md). Fan target 102, actual 
 E35 · B1 [idle fan pulse](camera.md) gave three transient 102 → 127 → 102 readbacks and two reported pitch rises. Actual field remained 255. No sustained speed or airflow measurement. 29 offline tests passed. Continue monitoring stock cooling during ambient work.
 
 E36–38 · B1.3–4 [procedure](camera.md). Target reversion consistent with periodic refresh. No direct fan commands in seven logged EXStar capture windows. Ambient runs passed through 8 s twice after improving USB handling, no speed change observed. Preserve firmware cooling. Airflow, sustained load and illuminated behavior remain open. 30 offline tests passed.
+
+E39 · B1.4b [continuous streaming](camera.md) passed supervised ambient 15, 30 and 60 s profiles. Peak Windows working set below 48 MiB. 429 cooling samples, no fan target change or blockage. Final idle. 33 offline tests passed. No illuminated load characterization yet.

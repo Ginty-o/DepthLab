@@ -33,7 +33,7 @@ fn profile(name: &str) -> Result<Profile> {
         "color1000" => Profile::ShortColor,
         _ => {
             return Err(
-                "Expected reference, mono650, mono4000, gain0, gain1200, color1000, load1, load3 or load8".into(),
+                "Expected reference, mono650, mono4000, gain0, gain1200, color1000, load1, load3, load8, stream15, stream30 or stream60".into(),
             );
         }
     })
@@ -74,6 +74,9 @@ fn load_seconds(name: &str) -> Option<u64> {
         "load1" => Some(1),
         "load3" => Some(3),
         "load8" => Some(8),
+        "stream15" => Some(15),
+        "stream30" => Some(30),
+        "stream60" => Some(60),
         _ => None,
     }
 }
@@ -95,6 +98,10 @@ pub fn trial(name: &str) -> Result<()> {
     let burst = result?;
     if !burst.data[1].is_empty() {
         return Err("Unexpected secondary input".into());
+    }
+    if load.is_some_and(|n| n >= 15) {
+        println!("profile={name} idle=true quiet=true");
+        return Ok(());
     }
     let frames = planes(&burst.data[0]);
     if let Some(seconds) = load {
@@ -162,4 +169,10 @@ fn bounded_load_profiles() {
         );
     }
     assert_eq!(load_seconds("reference"), None);
+    for n in 0..=100 {
+        assert_eq!(
+            load_seconds(&format!("stream{n}")),
+            matches!(n, 15 | 30 | 60).then_some(n)
+        );
+    }
 }

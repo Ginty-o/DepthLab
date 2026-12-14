@@ -38,3 +38,5 @@ For decoder changes, repeat the README audit when the fixture is available. For 
 Update docs/STATUS.md after milestones. Append reproducible evidence in docs/experiments.md and decisions with reasons and tradeoffs in docs/decisions.md. Update docs/architecture.md when boundaries change. Keep commits focused, review staged files, and explain why the behavior changed.
 
 The active usb --fan-pulse probe requires an attending operator, vendor apps closed, idle USB and clear vents. See docs/camera.md B1. Keep it separate from imaging.
+
+Use scripts/Test-Camera.ps1 for the supervised stream15, stream30 and stream60 ambient profiles. Read docs/camera.md B1.4b before use. Monitor stock cooling and confirm idle and quiet after each trial.
