@@ -1,4 +1,4 @@
-//! Descriptor inspection, explicit claim and bounded input checks. No vendor commands.
+//! Descriptor inspection, explicit claim and bounded input checks. Fixed HID status requests are isolated in status.rs.
 mod listen;
 pub use listen::listen;
 use nusb::MaybeFuture;
@@ -82,3 +82,7 @@ fn open_scanner() -> Result<nusb::Device> {
 mod button;
 #[cfg(windows)]
 pub use button::check_button;
+
+#[cfg(windows)]
+pub mod status;
+pub mod trace;

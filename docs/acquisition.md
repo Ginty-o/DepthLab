@@ -38,3 +38,23 @@ Is there a documented startup and shutdown sequence, device protocol or SDK for 
 ## Decision
 
 A documented firmware interface with no host runtime would meet the dependency goal if fresh capture passes. An SDK requiring proprietary host components could be a comparison tool only. If the manufacturer has no such interface, keep standalone status unresolved and assess further research separately.
+
+## E12 · Rust host interface
+
+The TX2 hardware plugin records HID messages and labels in the syncservice log. DepthLab implements only two query types from that evidence. Run with EXStar closed, one idle scanner and its normal USB driver.
+
+~~~powershell
+.\target\release\depthlab.exe usb --status
+.\target\release\depthlab.exe usb --camera-limits
+.\target\release\depthlab.exe usb --status
+Start-Sleep -Seconds 5
+.\target\release\depthlab.exe usb --status
+~~~
+
+The status client owns a HID handle. Requests use Windows HID report ID 0x30. Replies are checked for operation, declared length, wrapping byte sum, result, shape and sensor selector. The observed device returned connection status before channel. The two sensor dimensions are big-endian. A query can affect session bookkeeping even without sending a setter. Let state settle before opening EXStar. No arbitrary command interface.
+
+Observed startup order in vendor logs was HID connect-status query, channel open, device properties, state machine and connected callback. The service created a heartbeat thread and a separate device-online thread. Disconnect logs show failed heartbeat reads about 200 ms apart. That may be retry timing. ScanIndication was sent once per second during idle and preview. Its necessity for maintaining a session remains unknown. Preview has its own capture thread and trigger sequence.
+
+## E13 · Offline header audit
+
+Use `depthlab trace LOG` on a saved SnSyncService text log containing wired preview records. Only summary counts are printed. The parser cross-checks the 64-byte header against the plugin labels. One camera maximum is 1536 × 1264, or 1,941,504 positions. Logged type 0 declares 1,941,441, a difference of 63. Do not assume a byte per pixel or add 63 without a captured payload to verify the framing. Type 7 has an unknown purpose. No direct depth interpretation follows from header size.

@@ -15,7 +15,7 @@ apps/cli (depthlab)
 | crates/core | Frame dimensions, row-major f32 samples, validity | Frame shape invariants |
 | crates/exstar | Metadata checks, segment offsets, sample decoding and audit | Partial final chunk, invalid values, E01 |
 | crates/render | Percentile palette and create-new PNG output | CLI replay and E01 |
-| crates/usb | Candidate selection, active configuration and endpoint inventory, explicit claim, bulk input counts (listen.rs) and Windows scanner HID counts (button.rs via hidapi) | Manual E02, E04, E05, E11 and offline bounds and selection tests |
+| crates/usb | Candidate selection, active configuration and endpoint inventory, explicit claim, bulk input counts (listen.rs) and Windows scanner HID counts (button.rs via hidapi), Windows status client (status.rs) and offline TX2 header audit (trace.rs) | E02, E04, E05, E11–E13, report and header fixtures |
 
 The audit reuses a single raw buffer. Random access seeks directly to the requested frame. The XML reader is specialized for one observed layout. Keep file dimensions out of new source interfaces.
 

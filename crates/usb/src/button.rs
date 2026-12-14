@@ -9,6 +9,10 @@ fn matches_scanner(vid: u16, pid: u16, interface: i32, page: u16, usage: u16) ->
 pub fn check_button() -> Result<String> {
     let _scanner = open_scanner()?;
 
+    let device = open_hid()?;
+    count_reports(device)
+}
+pub(crate) fn open_hid() -> Result<hidapi::HidDevice> {
     let api = hidapi::HidApi::new()?;
 
     let mut candidates = api.device_list().filter(|d| {
@@ -26,7 +30,9 @@ pub fn check_button() -> Result<String> {
     if candidates.next().is_some() {
         return Err("Ambiguous scanner HID collection".into());
     }
-    let device = d.open_device(&api)?;
+    Ok(d.open_device(&api)?)
+}
+fn count_reports(device: hidapi::HidDevice) -> Result<String> {
     eprintln!("Scanner HID open. Counting reports for up to 60 seconds.");
     let mut buffer = [0u8; 1024];
     let mut reports = 0;

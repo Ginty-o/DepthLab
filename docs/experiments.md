@@ -100,3 +100,15 @@ EXStar closed, no matching vendor processes or services at pre/post checks, Supe
 After removing duplicate enumeration, the scanner-specific HID collection was confirmed open from 16:10:07 for 60.06 seconds alongside two consecutive 30-second bulk checks starting 16:10:08. User confirmed one brief button press during the window. Zero HID reports, zero completions or bytes on either bulk input, including shutdown. Device status OK and interface 2 could be reclaimed afterward. No vendor commands or payload storage.
 
 The tested state does not provide a free-running or simple button-started stream on these inputs. A host startup exchange is plausible. No conclusion about command format, firmware capabilities in other states, or SDK availability follows from silence alone.
+
+## E12 · 2026-12-14 · Vendor startup and direct Rust status
+
+Launched EXStar normally over SuperSpeed. TX2 log showed HID open at 16:15:12.488, status query, channel open, camera properties, heartbeat thread, state machine and successful callback by 16:15:12.883. The user closed the app and restricted direct work to status. Zero vendor processes/services detected at test start. No camera trigger, illumination, channel setter or firmware actions.
+
+The native Windows HID write completed with 255 bytes despite the vendor log showing 256 padded bytes. Adapted the buffer and required validated replies. Both camera maxima matched the vendor log (1536 × 1264 and 1920 × 1200). Paired TX2 log labels resolved field order before the final timing test.
+
+Method in acquisition.md. Initial channel/state 0/0. Camera size queries followed by status samples at about 0, 0.5, 1, 2 and 3 seconds gave 0/1. At 4, 5, 6, 8, 10 and 12 seconds the values were 0/0. Reply times 1.4–3.7 ms in this run. Status polling alone did not sustain state 1. This is evidence of transient device state, not proof of readiness. No cold boot between vendor and Rust sessions.
+
+## E13 · 2026-12-14 · Offline validation of earlier E09 TX2 headers
+
+Run the release trace command against the 15:53:17 SnSyncService log. All 6,477 logged headers matched the type, sensor field, frame index and declared size labels. Type 0 accounted for 3,231 entries and type 7 for 3,246. No live frames were read. Healthy EXStar sessions showed 30 ScanIndication requests in a 30-second idle sample and 60 in a 60-second preview sample. These observations do not prove the heartbeat mechanism.

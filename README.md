@@ -28,7 +28,7 @@ Indices start at zero. Near values appear pale, far values blue, missing values 
 
 ## Track A
 
-See [standalone acquisition](docs/acquisition.md) for bounded USB input checks, device requirements and the unsent manufacturer inquiry. E11 found no spontaneous stream in the tested state.
+See [standalone acquisition](docs/acquisition.md) for bounded USB input checks, device requirements and the unsent manufacturer inquiry. E12 verified direct status replies with EXStar closed. On Windows run `depthlab usb --status` or `depthlab usb --camera-limits` with EXStar closed. The latter temporarily changes the reported connection state. Neither requests images. Use `depthlab trace LOG` offline to verify TX2 frame headers in a prior SnSyncService log.
 
 ## Continue development
 
