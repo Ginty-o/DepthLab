@@ -1,0 +1,10 @@
+[package]
+name = "depthlab"
+edition.workspace = true
+version.workspace = true
+publish.workspace = true
+
+[dependencies]
+depthlab-usb = { path = "../../crates/usb" }
+depthlab-exstar = { path = "../../crates/exstar" }
+depthlab-render = { path = "../../crates/render" }

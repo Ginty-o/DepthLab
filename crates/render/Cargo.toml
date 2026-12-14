@@ -1,0 +1,9 @@
+[package]
+name = "depthlab-render"
+edition.workspace = true
+version.workspace = true
+publish.workspace = true
+
+[dependencies]
+depthlab-core = { path = "../core" }
+png = "0.18.1"

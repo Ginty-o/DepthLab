@@ -55,8 +55,35 @@ dependencies = [
 name = "depthlab"
 version = "0.1.0"
 dependencies = [
- "nusb",
+ "depthlab-exstar",
+ "depthlab-render",
+ "depthlab-usb",
+]
+
+[[package]]
+name = "depthlab-core"
+version = "0.1.0"
+
+[[package]]
+name = "depthlab-exstar"
+version = "0.1.0"
+dependencies = [
+ "depthlab-core",
+]
+
+[[package]]
+name = "depthlab-render"
+version = "0.1.0"
+dependencies = [
+ "depthlab-core",
  "png",
+]
+
+[[package]]
+name = "depthlab-usb"
+version = "0.1.0"
+dependencies = [
+ "nusb",
 ]
 
 [[package]]

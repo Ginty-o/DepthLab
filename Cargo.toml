@@ -1,8 +1,9 @@
-[package]
-name = "depthlab"
-version = "0.1.0"
-edition = "2024"
+[workspace]
+members = ["apps/cli", "crates/*"]
+default-members = ["apps/cli"]
+resolver = "3"
 
-[dependencies]
-png = "0.18.1"
-nusb = "0.2"
+[workspace.package]
+edition = "2024"
+version = "0.1.0"
+publish = false

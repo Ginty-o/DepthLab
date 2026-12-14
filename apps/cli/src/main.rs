@@ -1,0 +1,31 @@
+use depthlab_exstar::Recording;
+use std::{env, path::Path};
+type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
+
+fn main() -> Result<()> {
+    let a: Vec<_> = env::args_os().collect();
+    match (a.get(1).and_then(|x| x.to_str()), a.len()) {
+        (Some("usb"), 2) => {
+            for line in depthlab_usb::inspect()? {
+                println!("{line}")
+            }
+        }
+        (Some("audit"), 3) => {
+            let r = Recording::open(Path::new(&a[2]))?.audit()?;
+            println!(
+                "{} frames, {} chunks, {}x{}, {} positive finite samples, {} empty frames",
+                r.frames, r.chunks, r.width, r.height, r.positive, r.empty
+            );
+        }
+        (Some("frame"), 5) => {
+            let idx = a[3].to_str().ok_or("Invalid index")?.parse()?;
+            let frame = Recording::open(Path::new(&a[2]))?.frame(idx)?;
+            let (lo, hi) = depthlab_render::save_png(&frame, Path::new(&a[4]))?;
+            println!("Frame {idx}, positive depth p01..p99 {lo:.2}..{hi:.2} (native units)");
+        }
+        _ => {
+            return Err("Usage: depthlab usb | audit PROJECT | frame PROJECT INDEX NEW.png".into());
+        }
+    }
+    Ok(())
+}
