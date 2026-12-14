@@ -43,3 +43,7 @@ Keep camera test profiles fixed and ambient. Compare final frames to a repeated 
 ## D10 · 2026-12-14 · Keep fan pulses separate from imaging
 
 E35 demonstrates a short-lived target change and audible response. A single request cannot guarantee sustained cooling. Preserve firmware control in acquisition, avoid repeated writes to counter automatic changes, and keep 0x51 raw. The isolated supervised probe only requests a fixed increase from the observed baseline and checks recovery.
+
+## D11 · 2026-12-14 · Separate load testing from active optics
+
+Use fixed 1, 3 and 8 second reference captures with stock cooling. Bound RAM and verify all complete frames after shutdown. For load profiles only, queue 32 transfers per input and poll the secondary input without waiting. The original wait on each secondary poll consumes time even when that input is quiet. Keep all stream checks including 20 frames per second ±2 frames over the whole trial. The timeout change improved results in E38, though the earlier losses cannot be attributed to a single cause.

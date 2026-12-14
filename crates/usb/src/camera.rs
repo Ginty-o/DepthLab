@@ -33,7 +33,7 @@ fn profile(name: &str) -> Result<Profile> {
         "color1000" => Profile::ShortColor,
         _ => {
             return Err(
-                "Expected reference, mono650, mono4000, gain0, gain1200 or color1000".into(),
+                "Expected reference, mono650, mono4000, gain0, gain1200, color1000, load1, load3 or load8".into(),
             );
         }
     })
@@ -47,20 +47,47 @@ pub(crate) fn report(op: u8, sensor: u8, value: u16) -> [u8; 9] {
 pub(crate) fn cooling(hid: &hidapi::HidDevice, stage: &str) -> Result<()> {
     let (target, actual, h) = crate::status::cooling_snapshot(hid)?;
     println!(
-        "{stage} target={target} actual_raw={actual} blocked={} cpu={} girder={} mono={:?} color={}",
-        h.fan_blocked, h.cpu_temp, h.girder_temp, h.mono_temp, h.color_temp
+        "{stage} target={target} actual_raw={actual} blocked={} cpu={} girder={} mono={:?} color={} current_raw={} voltage_raw={} mipi={}",
+        h.fan_blocked,
+        h.cpu_temp,
+        h.girder_temp,
+        h.mono_temp,
+        h.color_temp,
+        h.battery_current_raw,
+        h.battery_voltage_raw,
+        h.mipi_error
     );
-    if target == 0 || actual == 0 || h.fan_blocked != 0 || h.mipi_error != 0 {
+    if h.cpu_temp > 45
+        || h.girder_temp > 40
+        || h.mono_temp.iter().any(|t| *t > 45)
+        || target == 0
+        || actual == 0
+        || h.fan_blocked != 0
+        || h.mipi_error != 0
+    {
         return Err("Check cooling or sensor diagnostics".into());
     }
     Ok(())
 }
+fn load_seconds(name: &str) -> Option<u64> {
+    match name {
+        "load1" => Some(1),
+        "load3" => Some(3),
+        "load8" => Some(8),
+        _ => None,
+    }
+}
 pub fn trial(name: &str) -> Result<()> {
-    let p = profile(name)?;
+    let load = load_seconds(name);
+    let p = if load.is_some() {
+        Profile::Reference
+    } else {
+        profile(name)?
+    };
     initialization::idle()?;
     cooling(&open_hid()?, "before")?;
     initialization::idle()?;
-    let result = live::camera_probe(p);
+    let result = live::camera_probe(p, load);
     let cleanup = initialization::shutdown();
     cleanup?;
     cooling(&open_hid()?, "after")?;
@@ -70,6 +97,17 @@ pub fn trial(name: &str) -> Result<()> {
         return Err("Unexpected secondary input".into());
     }
     let frames = planes(&burst.data[0]);
+    if let Some(seconds) = load {
+        let verdict = crate::readiness::validate(&frames)?;
+        let n = frames.iter().filter(|f| f.channel == "mono0").count() as u64;
+        if n.abs_diff(seconds * 20) > 2 {
+            return Err(
+                format!("Unexpected load frame count {n} over {seconds}s {verdict}").into(),
+            );
+        }
+        println!("profile={name} idle=true quiet=true {verdict}");
+        return Ok(());
+    }
     println!(
         "profile={name} settings={:?} idle=true quiet=true",
         p.settings()
@@ -113,4 +151,15 @@ fn known_commands() {
     assert_eq!(report(19, 8, 400), [48, 3, 16, 19, 8, 8, 1, 144, 199]);
     assert_eq!(report(18, 16, 3000), [48, 3, 16, 18, 8, 16, 11, 184, 0]);
     assert!(profile("unknown").is_err());
+}
+
+#[test]
+fn bounded_load_profiles() {
+    for n in 0..=100 {
+        assert_eq!(
+            load_seconds(&format!("load{n}")),
+            matches!(n, 1 | 3 | 8).then_some(n)
+        );
+    }
+    assert_eq!(load_seconds("reference"), None);
 }

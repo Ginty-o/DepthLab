@@ -51,6 +51,9 @@ pub fn pulse() -> Result<()> {
     }
     let start = Instant::now();
     let mut log = Vec::new();
+    let epoch = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)?
+        .as_millis();
     sample(&mut c, start, BASE, &mut log)?;
     std::thread::sleep(Duration::from_secs(3));
     sample(&mut c, start, BASE, &mut log)?;
@@ -75,6 +78,7 @@ pub fn pulse() -> Result<()> {
     let check = sample(&mut c, start, BASE, &mut log);
     std::thread::sleep(Duration::from_secs(3));
     let later = sample(&mut c, start, BASE, &mut log);
+    eprintln!("start_epoch_ms={epoch}");
     println!(
         "ms,target,actual,blocked,cpu,girder,mono0,mono1\n{}",
         log.join("\n")

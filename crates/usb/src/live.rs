@@ -92,7 +92,7 @@ fn drain(ep: &mut nusb::Endpoint<Bulk, In>) -> Result<usize> {
     }
 }
 pub fn capture(dir: &Path, light: Light) -> Result<Vec<String>> {
-    Ok(run(Some(dir), light, false, Default::default(), false)?.out)
+    Ok(run(Some(dir), light, false, Default::default(), None)?.out)
 }
 pub(crate) struct Burst {
     pub data: [Vec<u8>; 2],
@@ -101,17 +101,17 @@ pub(crate) struct Burst {
     out: Vec<String>,
 }
 pub(crate) fn probe(interrupt: bool) -> Result<Burst> {
-    run(None, Light::Ambient, interrupt, Default::default(), false)
+    run(None, Light::Ambient, interrupt, Default::default(), None)
 }
-pub(crate) fn camera_probe(p: crate::camera::Profile) -> Result<Burst> {
-    run(None, Light::Ambient, false, p, true)
+pub(crate) fn camera_probe(p: crate::camera::Profile, load: Option<u64>) -> Result<Burst> {
+    run(None, Light::Ambient, false, p, Some(load.unwrap_or(0)))
 }
 fn run(
     dir: Option<&Path>,
     light: Light,
     interrupt: bool,
     profile: crate::camera::Profile,
-    monitor: bool,
+    monitor: Option<u64>,
 ) -> Result<Burst> {
     let state = crate::status::StatusClient::open()?.connection()?.0;
     if state.channel != 0 || state.state != 0 {
@@ -144,9 +144,16 @@ fn run(
     pipe.set(true)?;
     const BLOCK: usize = 256 * 1024;
     const CAP: usize = 384 * BLOCK;
-    let mut data = [Vec::with_capacity(CAP), Vec::with_capacity(CAP)];
+    let seconds = monitor.unwrap_or(0);
+    let cap = if seconds > 0 {
+        seconds as usize * 160 * 1024 * 1024
+    } else {
+        CAP
+    };
+    let mut data = [Vec::with_capacity(cap), Vec::with_capacity(CAP)];
     for ep in &mut eps {
-        for _ in 0..4 {
+        // Provide headroom while the same thread polls HID during longer trials.
+        for _ in 0..if seconds > 0 { 32 } else { 4 } {
             ep.submit(ep.allocate(BLOCK));
         }
     }
@@ -164,16 +171,29 @@ fn run(
     let t = Instant::now();
     let mut next_sample = Duration::from_millis(100);
     let mut sizes = [vec![], vec![]];
-    while t.elapsed() < Duration::from_millis(if light == Light::Ambient { 2600 } else { 450 })
+    while t.elapsed()
+        < Duration::from_millis(if seconds > 0 {
+            seconds * 1000
+        } else if light == Light::Ambient {
+            2600
+        } else {
+            450
+        })
         && (!interrupt || data[0].is_empty())
-        && data.iter().all(|d| d.len() <= CAP - BLOCK)
+        && data[0].len() <= cap - BLOCK
+        && data[1].len() <= CAP - BLOCK
     {
-        if dir.is_none() && !interrupt && monitor && t.elapsed() >= next_sample {
+        if dir.is_none() && !interrupt && monitor.is_some() && t.elapsed() >= next_sample {
             crate::camera::cooling(&h, &format!("active_ms={}", t.elapsed().as_millis()))?;
             next_sample += Duration::from_millis(250);
         }
         for (i, ep) in eps.iter_mut().enumerate() {
-            if let Some(c) = ep.wait_next_complete(Duration::from_millis(1)) {
+            let timeout = if seconds > 0 && i == 1 {
+                Duration::ZERO
+            } else {
+                Duration::from_millis(1)
+            };
+            if let Some(c) = ep.wait_next_complete(timeout) {
                 c.status?;
                 if sizes[i].len() < 12 {
                     sizes[i].push(c.actual_len)
@@ -188,6 +208,12 @@ fn run(
     stop.finish()?;
     pipe.set(false)?;
     let after = drain(&mut eps[0])?;
+    if seconds > 0 {
+        crate::camera::cooling(&h, "stopped")?;
+        if elapsed.as_secs() < seconds {
+            return Err("Early buffer limit".into());
+        }
+    }
     let mut out = vec![format!(
         "Camera trigger and stop acknowledged, read window {elapsed:?}, drained before/after {before}/{after} bytes"
     )];

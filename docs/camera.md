@@ -44,3 +44,17 @@ Start-Sleep -Seconds 10
 This is an active test on the E35 unit. Keep cameras and lights off. The CLI checks channel and state 0 and two baseline samples at target 102. It requests 127 once after three seconds and samples approximately every 106 ms until baseline returns or six seconds elapse. It checks the target again on command or sampling errors and at normal exit. If still 127 it requests 102. It leaves other targets alone. Two final reads check baseline. USB loss, a hang or forced termination can prevent cleanup. If uncertain, stop testing, power cycle and verify baseline. Health cutoffs are conservative bench conditions chosen for this test, not manufacturer limits.
 
 The TX2 plugin fan setter uses report ID 48, body 03 10 50 06 VV and additive checksum modulo 256. The expected reply body is 03 10 50 06 00 69 in hex. 0x50 is a transient target. 0x51 stayed 255 even during audible changes. Neither measures verified RPM. A successful command requires observed raised target and return, with physical observations recorded separately. See E35.
+
+## B1.3–4 · Timing and ambient loads
+
+The idle pulse emits host epoch milliseconds on stderr. Add the elapsed sample times to compare separate runs on one host. Sample timestamps are approximate and include USB latency. Use separate supervised runs after idle recovery. Never fight a spontaneous return by reasserting a target.
+
+For ambient acquisition with the operator present and clear vents, use a fresh scenario label and the same preparation as above.
+
+~~~powershell
+./scripts/Test-Camera.ps1 -Scenario thermalExample -Profiles load1,load3,load8
+~~~
+
+The reference settings run for 1, 3 and 8 seconds with stock cooling. No fan setter is used. Budget about 1.5 GiB of free memory for the largest capture. No images are saved. Poll both fan fields and health about every 250 ms during transfer. The stopped sample follows the drain, the after sample follows idle and quiet checks. Keep battery fields raw. Camera tests now also reject CPU above 45, girder above 40 or either mono above 45 in raw units. These are bench limits, not validated device ratings. USB, frame and diagnostic failures stop progression. Inspect results before any repeat.
+
+For offline EXStar checks, run scripts/Measure-ExstarFan.ps1 -LogDirectory with a syncservice log folder. It counts TX2 HID, ordinary TCP and extended TCP sends throughout each file and within start/stop windows. The Frames column counts packet log entries. CameraWrites covers 0x11–13 throughout the file. Only the known 0x50/51 fan operations are counted. A zero count cannot exclude indirect control, other transports or unlogged activity.

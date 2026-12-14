@@ -270,3 +270,19 @@ Windows SuperSpeed USB, EXStar and services absent, cameras and emitters idle. U
 | 3 | 850 | 956 | Consistent with the longer change, attribution uncertain |
 
 Trial 1 sampled every 500 ms and initially flagged early return as unexpected. Updated the diagnostic to recognize early reversion, sample at 100 ms plus I/O and reject a missing rise. The last rejection check was added after the trials. A retry four seconds after trial 2 exited on non-idle state before writing. Wait for idle between runs. All 29 samples showed actual 255, blockage 0, CPU 35, girder 28–29 and mono 34/33. Final target 102 and independent channel/state 0/0. No sustained override, RPM, airflow, automatic control algorithm or thermal performance established.
+
+## E36 · 2026-12-14 · Fan reset timing
+
+Operator present, clear vents, vendor software absent, SuperSpeed and idle. Five isolated 102 → 127 requests, one per invocation. Four observed increases followed by spontaneous return. Bounds in ms from first high read to last high and first baseline were 212–319, 850–956, 531–638 and 318–425. Request two was acknowledged but 102 was already back on the first sample, so the probe correctly failed. Verified idle before continuing. All ended at 102, feedback 255, blockage 0. No explicit restoration needed.
+
+On a shared host clock with arbitrary origin, four returns fell in 3551–3658, 51757–51863, 67823–67930 and 83825–83932 ms. One possible periodic fit is 3640 + 1003 × k ms for k = 0, 48, 64, 80. Variable persistence favors a periodic refresh over a fixed hold. Sparse observations cannot identify the timer or prove the firmware algorithm.
+
+## E37 · 2026-12-14 · EXStar fan command audit
+
+Read existing logs, no new EXStar launch. The earlier wireless capture ran 14:28:29–14:32:42 with scanservice startScan at 14:31:11. Matched extended TCP commands during actual recording. Repeated 0x30 writes match the E22-style indicator payload. Across 13 service files there were 5251 HID and 5679 TCP sends including 781 in seven paired capture windows (313 wireless, 468 wired). Recognized 34 camera writes file-wide. No logged direct 0x50/51 reads or writes. A synthetic fixture with both TCP variants, HID, an unrelated indicator command and a write after endScan yielded three fan writes, two during capture, and one read. See camera.md for scope.
+
+## E38 · 2026-12-14 · Supervised ambient load
+
+SuperSpeed, EXStar and helpers absent, stock cooling, emitters off. Six acquisitions. Initial one-second test passed with 18 pairs and 18 texture planes. Three seconds failed a texture gap 494 → 496 with 1000 ticks. Increasing queued reads from 4 to 32 per endpoint gave continuous frames but failed the expected count at three seconds (exact count unavailable). Added count to error output and polled the quiet second endpoint without waiting for load profiles. Same validation. Three seconds passed with 59 pairs and 59 texture planes. Eight seconds passed twice with 159 pairs each and 158 then 159 texture planes. Only complete planes counted. First texture black in all passing runs. All shutdown checks passed. Final state channel 0, idle 0.
+
+Across 122 samples including 104 active, target 102, feedback 255, blockage and MIPI zero. CPU 35–37, girder 28, mono 33–34 and 32–33, color 0, current raw 2–4 and voltage raw 3831–3832. CPU back to 35 at the last after sample. No demonstrated change in cooling demand or RPM. No long-duration or illuminated thermal result implied. No raw images saved.
