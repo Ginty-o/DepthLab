@@ -112,3 +112,12 @@ Method in acquisition.md. Initial channel/state 0/0. Camera size queries followe
 ## E13 · 2026-12-14 · Offline validation of earlier E09 TX2 headers
 
 Run the release trace command against the 15:53:17 SnSyncService log. All 6,477 logged headers matched the type, sensor field, frame index and declared size labels. Type 0 accounted for 3,231 entries and type 7 for 3,246. No live frames were read. Healthy EXStar sessions showed 30 ScanIndication requests in a 30-second idle sample and 60 in a 60-second preview sample. These observations do not prove the heartbeat mechanism.
+
+## E14 · 2026-12-14 · Direct ambient images
+
+User authorized physical image trials aimed at a wall with a ledge. WinUSB SuperSpeed, zero vendor processes/services at checks. No power cycle between EXStar and these tests. No illumination enable, firmware, calibration or driver changes requested. Local trial directories wall01 through wall07 are ignored.
+
+1. TX2 HID stop preflight, off requests, trigger ratio 1/1 and stop 0/0 acknowledged. No bulk completions at 850 ms or 2.6 s. Adding channel open, camera mode and period still yielded zero.
+2. Local inspection of the installed TX2Plugin 2.4.1 wired connect and disconnect paths identified the paired 10-byte camera pipe operations on OUT 0x02 with a 100 ms pause after initial close. Adding them yielded 12,532,803 bytes on IN 0x83 in 88 ms. First pair ID 3298. No vendor binary loaded into DepthLab.
+3. Set the two exposures observed in E09 (3000 and 2000). Trial 05 began with 1,096,769 fragment bytes before pair 3300. Later texture 3374 revealed the diagonal ledge. Trial 06 yielded 100,601,691 bytes in 698 ms. Even with state 0, subsequent reads drained queued bytes. The two type 0 planes were very dim.
+4. Added bounded pre/post drains. Trial 07 drained zero before, recorded 100,601,691 bytes on 0x83 in 730.764 ms and zero on 0x84. Stop acknowledged. Drained 9,484,419 additional bytes, then observed state 0/0 and zero completions on both inputs over 2.02 s. Rendered texture 3405 and mean of 3400–3405. Distinct diagonal edges visible. No scene change test, depth, cold start, long session or clean-machine proof yet.

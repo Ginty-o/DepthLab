@@ -39,3 +39,57 @@ pub fn save_png(frame: &DepthFrame, out: &Path) -> Result<(f32, f32)> {
 
     Ok((lo, hi))
 }
+
+/// Stretch the dim ambient texture for inspection. Preserve the original bytes separately.
+pub fn save_luma(y: &[u8], width: u32, height: u32, out: &Path) -> Result<u8> {
+    if y.is_empty() || u64::from(width) * u64::from(height) != y.len() as u64 {
+        return Err("Invalid luma dimensions".into());
+    }
+    let mut hist = [0usize; 256];
+    for &v in y {
+        hist[v as usize] += 1
+    }
+    let mut count = 0;
+    let hi = hist
+        .iter()
+        .position(|n| {
+            count += n;
+            count >= y.len() - y.len() / 1000
+        })
+        .unwrap()
+        .max(1);
+    let pixels: Vec<u8> = y
+        .iter()
+        .map(|&v| ((v as usize * 255 / hi).min(255)) as u8)
+        .collect();
+    let mut enc = png::Encoder::new(File::create_new(out)?, width, height);
+    enc.set_color(png::ColorType::Grayscale);
+    enc.set_depth(png::BitDepth::Eight);
+    let mut w = enc.write_header()?;
+    w.write_image_data(&pixels)?;
+    w.finish()?;
+    Ok(hi as u8)
+}
+
+/// Fixed six-frame average for a static scene only.
+pub fn average_six(frames: [&[u8]; 6]) -> Result<Vec<u8>> {
+    let mut acc = vec![0u16; frames[0].len()];
+    for frame in frames {
+        if frame.len() != acc.len() || frame.iter().all(|v| *v == 0) {
+            return Err("Missing or mismatched luma plane".into());
+        }
+        for (sum, v) in acc.iter_mut().zip(frame) {
+            *sum += u16::from(*v);
+        }
+    }
+    Ok(acc.into_iter().map(|s| ((s + 3) / 6) as u8).collect())
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn mean() {
+        assert_eq!(average_six([&[255, 1]; 6]).unwrap(), [255, 1]);
+        assert!(average_six([&[0]; 6]).is_err());
+    }
+}

@@ -2,7 +2,7 @@
 
 An independent Rust scanner application for the EINSTAR 2. The goal is fresh capture and 3D reconstruction on clean Windows without SHINING 3D host software. Keep stock firmware and factory calibration. The first application is mapping a basement with structural beams, stairs and utilities.
 
-Today the CLI audits saved IR Rapid data, renders individual frames and inspects USB descriptors. Live acquisition and calibrated geometry are open research tasks.
+Today the CLI audits saved IR Rapid data, renders individual frames and inspects USB descriptors. On Windows, E14 obtained live ambient camera images directly over USB. See [capture instructions](docs/acquisition.md#e14--ambient-usb-burst). Depth and calibrated geometry remain open.
 
 ## PowerShell quick start
 

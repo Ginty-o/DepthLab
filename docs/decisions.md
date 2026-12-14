@@ -17,3 +17,7 @@ The prototype mixed parsing, presentation and hardware in main.rs. Extra manifes
 The observed FAST left camera principal point lies outside the smaller stored depth image. Scaling, cropping, rectification and radial versus axial depth remain unresolved. Validate with measured distances before reporting millimeters.
 
 For each new decision record an ID, date, reason, alternatives, consequences and what evidence could change it.
+
+## D05 · 2026-12-14 · Separate ambient camera acquisition from depth
+
+E14 needed both a camera pipe and HID controls. Keep fixed operations in live.rs, with stop and close guards and no arbitrary command interface. Drain queued input because status alone did not establish freshness. Preserve bursts unchanged and decode offline so packet interpretations can be revised without triggering hardware. This costs disk space and does not address continuous streaming.

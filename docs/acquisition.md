@@ -6,7 +6,7 @@ Success requires fresh, target-dependent IR Rapid frames with stock firmware on 
 
 The [official SDK table](https://support.einscan.com/en/support/solutions/articles/60001009796-einscan-scanners-sdk) lists the original EINSTAR alongside EXStar v1.0.6.0 and directs developers to request SDK access through an account manager. The [EINSTAR 2 download center](https://www.einstar.com/pages/download-center-einstar-2) does not confirm a standalone SDK for this model. The [button instructions](https://docs.shining3d.com/exstar-hub/1.2.0/einstar2/en-us/device/) document preview in a scanning workflow. They do not establish that a button press starts autonomous streaming.
 
-The observed active configuration contains USB networking (0 and 1), a vendor-specific bulk interface (2) and HID (3). No USB Video Class interface was advertised. No endpoint payload format is established.
+The observed active configuration contains USB networking (0 and 1), a vendor-specific bulk interface (2) and HID (3). No USB Video Class interface was advertised. See E14 below for partial framing of endpoint 0x83.
 
 ## Repeatable checks
 
@@ -58,3 +58,22 @@ Observed startup order in vendor logs was HID connect-status query, channel open
 ## E13 · Offline header audit
 
 Use `depthlab trace LOG` on a saved SnSyncService text log containing wired preview records. Only summary counts are printed. The parser cross-checks the 64-byte header against the plugin labels. One camera maximum is 1536 × 1264, or 1,941,504 positions. Logged type 0 declares 1,941,441, a difference of 63. Do not assume a byte per pixel or add 63 without a captured payload to verify the framing. Type 7 has an unknown purpose. No direct depth interpretation follows from header size.
+
+## E14 · Ambient USB burst
+
+Windows only. Close EXStar and check for vendor processes before the active command. Use one idle scanner aimed at a stationary object. The CLI checks the device and connection state but cannot detect another app reliably. Choose a new folder and new output filenames.
+
+~~~powershell
+New-Item -ItemType Directory -Force local | Out-Null
+$cli = '.\target\release\depthlab.exe'
+& $cli usb --ambient local\trial
+Start-Sleep -Seconds 5
+& $cli usb --status
+& $cli usb --listen 2
+& $cli texture local\trial\ep83.bin local\one.png
+& $cli stack local\trial\ep83.bin local\mean.png
+~~~
+
+This changes the camera mode, period and exposures, requests illumination off and triggers cameras. No prior settings are saved. The read loop ends by 2.6 seconds or 96 MiB per input, plus separate setup, HID reply and shutdown time. The program attempts stop and pipe close on ordinary errors. Forced termination or disconnect can interrupt cleanup. If stop is unconfirmed, power off the scanner. Confirm state 0 and quiet inputs before switching applications. Raw data stays private under local/. Only the first ten headers print. A successful control exchange alone does not imply usable images.
+
+The texture and stack commands are offline. Search for validated type 7 headers followed by another header exactly 3,456,065 bytes later. Interpret the 2,304,000 bytes after the 64-byte header as 1920 × 1200 brightness. The remaining 1,152,001 bytes are unresolved. The final incomplete or unconfirmed packet is skipped. Stack requires six consecutive nonblack frames at the end. Both previews stretch contrast to the 99.9th percentile. Type 0 sensor 0 and 16 often pair by frame ID. Their observed strides are 1,941,504 and 1,941,505 bytes. Do not assume the declared length is the payload length.
