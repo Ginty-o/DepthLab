@@ -42,3 +42,11 @@ Include ID, date, question, setup, versions, repeatable procedure, result, limit
 **Method** — Run the release binary with `usb`, then `usb --check-claim` in three separate processes, then `usb` again. The explicit check matches one Einstar2 device, VID/PID 2207:2001 and vendor class interface 2. It opens the device, claims that interface and drops both handles. No endpoint transfers or proprietary commands.
 
 **Result** — Three successes. All four descriptors matched E02 before and after. Windows still reported OK. This establishes repeatable host access in the current session. It does not show independent initialization or frame delivery. Repeat after a device power cycle with EXStar closed.
+
+## E05 · 2026-12-14 · Cold-start USB access
+
+**Setup** — User power cycled the scanner with EXStar closed. Windows reported a recent USB arrival, WinUSB healthy, and zero matching vendor processes or services in the E04 checks before and after testing. Vendor applications remain installed.
+
+**Method and results** — Repeated E04 on the release executable. Three independent processes claimed and released interface 2 successfully. Both descriptor reads showed 2207:2001, class ff, bulk inputs 0x83 and 0x84 and outputs 0x02 and 0x03. All four reported 512-byte maximum packets compared with 1024 in E04. Added nusb link-speed reporting and rebuilt. The current connection reported High (480 Mbit/s nominal). E04 did not directly measure link speed.
+
+**Interpretation** — Interface access survived a power cycle without opening EXStar. No vendor commands, image transfers or throughput tests. The cause of the link change is unknown. Compare with the supplied cable directly on a USB 3 port before acquisition benchmarks.

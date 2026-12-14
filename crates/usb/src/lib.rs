@@ -22,6 +22,10 @@ pub fn inspect() -> Result<Vec<String>> {
             continue;
         }
         let handle = dev.open().wait()?;
+        let speed = handle
+            .speed()
+            .map_or_else(|| "unknown".to_owned(), |s| format!("{s:?}"));
+        lines.push(format!("USB link speed: {speed}"));
         let config = handle.active_configuration()?;
         for iface in config.interfaces().filter(|i| i.interface_number() == 2) {
             for alt in iface.alt_settings() {

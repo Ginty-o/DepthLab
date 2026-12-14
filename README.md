@@ -14,7 +14,7 @@ cargo run --locked -- usb
 cargo build --release --locked
 ~~~
 
-Close scanner software and connect one idle EINSTAR 2 for the optional manual check. Run `cargo run --locked -- usb --check-claim` to claim and release interface 2 without vendor commands. Plain `usb` only inspects descriptors.
+Close scanner software and connect one idle EINSTAR 2 for the optional manual check. Run `cargo run --locked -- usb --check-claim` to claim and release interface 2 without vendor commands. Plain `usb` reports link speed and descriptors. High means 480 Mbit/s and Super means 5 Gbit/s. These are nominal rates.
 
 For the original local keyboard test or another finalized project containing scan.proj, choose an unused output filename.
 
