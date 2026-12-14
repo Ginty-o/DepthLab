@@ -66,3 +66,11 @@ For a distinct trial, verify a newer arrival timestamp before comparing speeds. 
 **Evidence** — Windows last arrival remained 15:45:17. DepthLab still reported High and four 512-byte bulk endpoints. At 15:53:26 the vendor scanservice log explicitly identified USB 2.0. Later UI log entries reported "not wired". Wi-Fi was disconnected. No established EXStar TCP session was visible on the USB NCM adapter and its byte counters did not change across three observations. No preview or scan was tested.
 
 **Conclusion** — Launching EXStar alone did not renegotiate this link. USB device detection succeeded but scan readiness was unconfirmed. No evidence here establishes the transport used during healthy wired capture. Next repeat after a cable reconnect with EXStar open as described in the [wired connection guide](https://docs.shining3d.com/exstar-hub/latest/einstar2/en-us/pc-match/).
+
+## E08 · 2026-12-14 · Same-port reconnect while EXStar stayed open
+
+User kept power on and reconnected the same cable to the same port. EXStar still displayed a USB 2.0 warning. The vendor service logged Disconnect at 15:56:07 and Connected at 15:56:13, bracketing Windows arrival at 15:56:12. Eight vendor processes were present. No interface claims or scanner commands from DepthLab.
+
+Three release CLI usb inspections showed Super (nominal 5 Gbit/s) and 1024-byte bulk endpoints. The USB NCM adapter reported 3.8 Gbit/s versus 426 Mbit/s in E07. No established TCP connection on that adapter was observed. Wi-Fi was disconnected. No throughput measurement.
+
+The last explicit scanservice USB 2.0 query seen was at 15:53:26, before reconnect. The UI log continued to report "not wired" after reconnect. A stale warning is plausible. Vendor scan readiness and transport remain unverified. Preserve this connection and check IR Rapid preview next. One successful reconnect cannot isolate whether launch order mattered.
