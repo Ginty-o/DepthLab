@@ -1,0 +1,36 @@
+# Experiment log
+
+## E01 · 2026-12-14 · Saved scan replay
+
+**Question** — Can Rust recover all depth observations without a vendor library?
+
+**Method** — Run the README audit and frame commands on the keyboard and desk recording from EXStar Hub 2.1.0-14. Compare XML Count and AllFrameVaildPointCount with the audit. Compare PNG hashes for frame 240 from the prototype and workspace builds.
+
+**Results** — 1,626 frames. 179,910,244 positive finite samples, zero empty frames. Counts matched the saved metadata. PNG output was byte-identical. The prototype also read the last frame at index 1625.
+
+**Observed format** — Single frame0 group, far mode. DepthImg_N.dat stores up to 500 frames each, 640 × 512 little-endian f32 samples per frame. Four chunks contained 500, 500, 500 and 126 frames. Finalized size is 1,310,720 bytes per frame. File preallocation during capture makes live file length unreliable.
+
+**Limit** — One recording. The match establishes consistency. Units, pose availability, projection and tracking loss behavior remain unverified.
+
+## E02 · 2026-12-14 · USB descriptor baseline
+
+**Method** — Windows reported WinUSB present and healthy. EXStar Hub and scanservice were running. Ran the original and workspace release binaries with the usb command. No interface claims or vendor commands.
+
+**Result** — Both reported product Einstar2, VID/PID 2207:2001, interface 2, class 0xff.
+
+| Endpoint | Host direction | Transfer | Max packet |
+| --- | --- | --- | --- |
+| 0x83 | In | Bulk | 1024 bytes |
+| 0x02 | Out | Bulk | 1024 bytes |
+| 0x84 | In | Bulk | 1024 bytes |
+| 0x03 | Out | Bulk | 1024 bytes |
+
+Endpoint roles, exclusive access and independent capture are unknown. Repeat without vendor host processes.
+
+## E03 · 2026-12-14 · Earlier wireless observations
+
+Windows showed two TCP connections owned by SnSyncService. Short adapter-wide samples averaged roughly 169 Mbps inbound in preview and 56 Mbps during recording. These rates cannot establish encoding or where depth is computed. The [connection guide](https://docs.shining3d.com/exstar-hub/latest/einstar2/en-us/pc-match/) describes the scanner hotspot.
+
+## New entries
+
+Include ID, date, question, setup, versions, repeatable procedure, result, limitations and next check. Keep personal data outside Git.

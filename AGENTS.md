@@ -1,0 +1,32 @@
+# Working in DepthLab
+
+## Start each session
+
+1. Read README.md and docs/STATUS.md. Check `git status --short --branch` and `git log -5 --oneline` before editing. Preserve user changes.
+2. Check docs/architecture.md and relevant entries in docs/decisions.md and docs/experiments.md. The repository should be usable without chat history.
+3. Identify the next verifiable step for the current user request. Use the backlog for context.
+
+## Keep changes local to one responsibility
+
+- Keep CLI parsing and presentation in apps/cli. Device I/O belongs in crates/usb, proprietary layout in crates/exstar and image output in crates/render. Keep crates/core independent of those.
+- Prefer a focused module until a new hardware, dependency or data boundary warrants another crate. Avoid empty scaffolding and global device state.
+- Keep ordinary tests deterministic and hardware-free. Use synthetic fixtures. Preserve native units until calibrated.
+- Treat recordings as read-only. Store captures in local/ or outside Git. Keep private scans, serials, credentials, vendor binaries and machine-specific paths out of commits.
+- USB inspection currently only reads descriptors. Keep hardware operations explicit and separate from tests. Preserve stock firmware, calibration, drivers and vendor installations during development.
+- Standalone capture is the goal. Record vendor dependencies for comparison experiments.
+
+## Verify and hand off
+
+The CLI is the default package. Include the workspace flags to check the libraries too.
+
+~~~powershell
+cargo fmt --all -- --check
+cargo clippy --workspace --all-targets --locked -- -D warnings
+cargo test --workspace --locked
+cargo build --release --locked
+git diff --check
+~~~
+
+For decoder changes, repeat the README audit when the fixture is available. For hardware checks record whether the device and vendor services were present. Report skipped checks.
+
+Update docs/STATUS.md after milestones. Append reproducible evidence in docs/experiments.md and decisions with reasons and tradeoffs in docs/decisions.md. Update docs/architecture.md when boundaries change. Keep commits focused, review staged files, and explain why the behavior changed.
