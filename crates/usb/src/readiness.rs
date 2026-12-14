@@ -7,7 +7,7 @@ pub fn verify(data: &[u8]) -> Result<String> {
     validate(&planes(data))
 }
 
-fn validate(frames: &[Plane<'_>]) -> Result<String> {
+pub(crate) fn validate(frames: &[Plane<'_>]) -> Result<String> {
     let streams = ["mono0", "mono16", "luma"].map(|name| {
         frames
             .iter()
@@ -118,6 +118,16 @@ mod tests {
         f.pop();
         f.pop();
         assert!(validate(&f).is_err())
+    }
+    #[test]
+    fn startup_phase_change_stays_visible() {
+        let mut f = fixture();
+        for plane in &mut f {
+            if plane.channel == "luma" {
+                plane.counter += if plane.id == 0 { 6 } else { 20 };
+            }
+        }
+        assert!(validate(&f).unwrap_err().to_string().contains("ticks 514"));
     }
     #[test]
     fn counter_alignment() {

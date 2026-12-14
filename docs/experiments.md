@@ -216,3 +216,45 @@ With USB absent, Windows joined the previously saved scanner access point on 802
 USB returned at SuperSpeed at 17:32:55. Normal startup refused the retained channel before triggering. Status was channel 1 state 0 even though Wi-Fi was disconnected. A health query failed with device status 246 and temporarily raised state to 1. After idle returned, sending the existing wired selection request alone yielded channel 0 state 0 immediately. Health then passed. A 4,774 ms idle wait preceded the first capture. Both ambient checks passed with first IDs 2967/167 and 3002/182, 500 initial texture ticks. Independent final status 0/0 and quiet inputs. No EXStar or reboot required for USB recovery.
 
 Repeat at 17:35:31 confirmed a second wireless session with two TCP connections. USB reappeared at 17:36:02, again channel 1 state 0. The guarded -ReturnFromWifi -FromQuery run returned 0/0 without a preceding health failure. Health passed after selection. Waited 5,788 ms and then 128 ms for the two successful starts (3037/197 and 3072/212). Both showed 500 initial texture ticks. Final channel and state zero, one second with no completions or tail bytes on either input, Windows Wi-Fi disconnected. The two trials establish recovery after ending an idle vendor wireless control session. Streaming over wireless remains untested by DepthLab.
+
+## E32 · 2026-12-14 · EXStar settings and fan diagnostics
+
+EXStar 2.1.0-14 showed 53% and 30°C matching Rust power size and girder. IR marker project, no texture, working distance 160–450, resolution 0.50 mm, quality indicator enabled, auto plane off. Auto-exposure false in app log. Changed idle brightness 5 → 10 → 5 via EXStar and confirmed restoration in log. No matching exposure or gain writes during idle adjustment. Compared the eight EXStar startup replies for both selectors with independent Rust sizes and ranges. Both agreed on 1536×1264 and 1920×1200, exposure 100–8300 and 1000–3008, gain 0–2380 and 0–4761. Both period replies contained four 100 values. Do not treat those as validated period bounds. Used E30 for level 5 live preview settings. No new illuminated preview because fan speed telemetry remained ambiguous.
+
+## E33 · 2026-12-14 · Ambient response
+
+See [camera procedure](camera.md). USB SuperSpeed, vendor software closed. Owner heard rotation with no obvious airflow and requested direct monitoring. Stock fan controls, all emitters commanded off. Case and pencil. Five starts, 14 matched pairs and 13 texture planes each. First texture black. Summary of last four complete frames on an 8-bit scale follows.
+
+| Profile | Mono 0 | Mono 16 | Texture Y |
+|---|---:|---:|---:|
+| Reference | 0.874 | 0.864 | 5.980 |
+| Mono 650 | 0.776 | 0.793 | 6.300 |
+| Gain 0 | 0.871 | 0.846 | 6.131 |
+| Texture 1000 | 0.880 | 0.873 | 3.022 |
+| Reference | 0.880 | 0.864 | 6.274 |
+
+All 25 samples including 15 during transfer showed target 102, actual field 255, blockage 0. No measurement of fan RPM. Near-black mono images limit interpretation of gain. Saved aggregate evidence only.
+
+## E34 · 2026-12-14 · White paper, unchanged room light
+
+Eight more ambient probes. The table includes E33 for comparison. Offsets are nearest texture minus mono 0 in device ticks. First is the initial texture-to-texture interval. No offset logging in E33.
+
+| Run | Scene | Profile | Mono 0 | Mono 16 | Y | Offset | First | Check |
+|---:|---|---|---:|---:|---:|---:|---:|---|
+| 1 | Case | reference | 0.87360 | 0.86417 | 5.98042 | — | 500 | Pass |
+| 2 | Case | mono650 | 0.77566 | 0.79334 | 6.29972 | — | 500 | Pass |
+| 3 | Case | gain0 | 0.87133 | 0.84619 | 6.13092 | — | 500 | Pass |
+| 4 | Case | color1000 | 0.87968 | 0.87294 | 3.02151 | — | 500 | Pass |
+| 5 | Case | reference | 0.87978 | 0.86432 | 6.27397 | — | 500 | Pass |
+| 6 | Paper | reference | 0.87663 | 0.85488 | 6.28192 | 20 | 500 | Pass |
+| 7 | Paper | mono650 | 0.78243 | 0.79363 | 6.09252 | 7 | 500 | Pass |
+| 8 | Paper | gain1200 | 0.99549 | 0.92899 | 6.46437 | 6 to 20 | 514 | Reject |
+| 9 | Paper | gain1200 | 0.98961 | 0.90879 | 6.45137 | 20 | 500 | Pass |
+| 10 | Paper | mono4000 | 1.03277 | 0.98232 | 6.10749 | 40 | 500 | Pass |
+| 11 | Paper | reference | 0.88153 | 0.86970 | 6.27909 | 20 | 500 | Pass |
+| 12 | Paper | color1000 | 0.87788 | 0.87158 | 3.01090 | -480 to 20 | 500 | Pass |
+| 13 | Paper | reference | 0.88590 | 0.86907 | 6.29702 | 20 | 500 | Pass |
+
+At mono exposures 650, 2000 and 4000, settled offsets were 7, 20 and 40 ticks respectively. An offline header check of prior optics files found 218 nearest comparisons within half a frame, all +20. Do not infer physical timing units. Run 8 changed from +6 to +20 between texture IDs 335 and 336, yielding 514 ticks against steady 500 mono intervals. Strict validation stopped the script. Run 9 repeated the profile successfully. This is consistent with settings applied after trigger and could explain E30. Run 12 had a leading texture without a matching mono frame, hence −480 followed by +20. The first interval remained 500.
+
+All 65 cooling records across 13 probes (39 active) returned 102/255 and no blockage. CPU 35–37, girder 28–30, mono 34/33, color field 0. No active illumination. Returned to reference profile and independently checked idle and both endpoints quiet. No calibration change. Still open: actual fan rotation, brighter scene, live slider mapping, auto-exposure and white balance, color gain, period changes, settings persistence and transfer-boundary timing.

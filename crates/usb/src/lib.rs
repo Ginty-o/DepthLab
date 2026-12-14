@@ -88,6 +88,8 @@ pub mod status;
 pub mod trace;
 
 #[cfg(windows)]
+pub mod camera;
+#[cfg(windows)]
 mod control;
 pub mod health;
 #[cfg(windows)]

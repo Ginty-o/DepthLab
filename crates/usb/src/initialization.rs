@@ -1,7 +1,7 @@
 //! No optical enable. Verify cleanup even after an acquisition or validation error.
 use crate::{Result, listen, live, readiness, status::StatusClient};
 use std::time::{Duration, Instant};
-fn idle() -> Result<u128> {
+pub(crate) fn idle() -> Result<u128> {
     let t = Instant::now();
     let mut c = StatusClient::open()?;
     loop {
@@ -21,16 +21,18 @@ fn idle() -> Result<u128> {
 pub fn check(interrupt: bool) -> Result<String> {
     let wait = idle()?;
     let result = live::probe(interrupt);
+    let settle = shutdown().map_err(|e| format!("{e}, acquisition={:?}", result.as_ref().err()))?;
+    finish(result?, interrupt, wait, settle)
+}
+pub(crate) fn shutdown() -> Result<u128> {
     let settle = idle();
     let quiet = listen::quiet();
     if !matches!(quiet, Ok(true)) || settle.is_err() {
-        return Err(format!(
-            "Shutdown unverified: settle={settle:?}, quiet={quiet:?}, acquisition={:?}",
-            result.as_ref().err()
-        )
-        .into());
+        return Err(format!("Shutdown unverified: settle={settle:?}, quiet={quiet:?}").into());
     }
-    let burst = result?;
+    settle
+}
+fn finish(burst: live::Burst, interrupt: bool, wait: u128, settle: u128) -> Result<String> {
     if burst.data[0].is_empty() || !burst.data[1].is_empty() {
         return Err("Unexpected input activity".into());
     }
@@ -47,7 +49,7 @@ pub fn check(interrupt: bool) -> Result<String> {
         burst.data[0].len(),
         burst.before,
         burst.after,
-        settle?
+        settle
     ))
 }
 

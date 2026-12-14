@@ -5,14 +5,7 @@ if($Scenario -notmatch '^[a-zA-Z0-9_-]+$'){throw "Use a unique short scenario na
 $path="local/init-$Scenario.txt"
 New-Item -ItemType Directory -Force local|Out-Null
 New-Item -ItemType File -Path $path -ErrorAction Stop|Out-Null
-function Assert-DepthLabLink {
-
-    $rx='shining3d|shining 3d|einscan|einstar|exstar|scanhub|scanservice|SnSyncService|Sn3DprocessManager'
-    $p=Get-CimInstance Win32_Process | Where-Object { $_.Name -match $rx -or $_.ExecutablePath -match $rx }
-    $s=Get-CimInstance Win32_Service | Where-Object { $_.State -eq 'Running' -and ($_.Name -match $rx -or $_.DisplayName -match $rx -or $_.PathName -match $rx) }
-    if($p -or $s){throw "Close EXStar before testing"}
-    if(!((& $d usb) -match 'speed: Super')){throw "No SuperSpeed scanner"}
-}
+. "$PSScriptRoot/Assert-DepthLabLink.ps1"
 Assert-DepthLabLink
 if($ReturnFromWifi){
     if((Get-NetAdapter -Name Wi-Fi).Status -ne 'Disconnected'){throw "Disconnect scanner Wi-Fi first"}

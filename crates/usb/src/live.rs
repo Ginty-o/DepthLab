@@ -92,7 +92,7 @@ fn drain(ep: &mut nusb::Endpoint<Bulk, In>) -> Result<usize> {
     }
 }
 pub fn capture(dir: &Path, light: Light) -> Result<Vec<String>> {
-    Ok(run(Some(dir), light, false)?.out)
+    Ok(run(Some(dir), light, false, Default::default(), false)?.out)
 }
 pub(crate) struct Burst {
     pub data: [Vec<u8>; 2],
@@ -101,9 +101,18 @@ pub(crate) struct Burst {
     out: Vec<String>,
 }
 pub(crate) fn probe(interrupt: bool) -> Result<Burst> {
-    run(None, Light::Ambient, interrupt)
+    run(None, Light::Ambient, interrupt, Default::default(), false)
 }
-fn run(dir: Option<&Path>, light: Light, interrupt: bool) -> Result<Burst> {
+pub(crate) fn camera_probe(p: crate::camera::Profile) -> Result<Burst> {
+    run(None, Light::Ambient, false, p, true)
+}
+fn run(
+    dir: Option<&Path>,
+    light: Light,
+    interrupt: bool,
+    profile: crate::camera::Profile,
+    monitor: bool,
+) -> Result<Burst> {
     let state = crate::status::StatusClient::open()?.connection()?.0;
     if state.channel != 0 || state.state != 0 {
         return Err("Scanner is not idle".into());
@@ -147,16 +156,22 @@ fn run(dir: Option<&Path>, light: Light, interrupt: bool) -> Result<Burst> {
     send(&h, &[48, 3, 16, 31, 6, 1, 57])?;
     send(&h, &[48, 3, 16, 30, 8, 1, 0, 0, 58])?;
     send(&h, START)?;
-    send(&h, &[48, 3, 16, 18, 8, 16, 11, 184, 0])?;
-    send(&h, &[48, 3, 16, 18, 8, 8, 7, 208, 12])?;
-    send(&h, &[48, 3, 16, 19, 8, 8, 1, 144, 199])?;
+    let (mono, gain, color) = profile.settings();
+    send(&h, &crate::camera::report(18, 16, color))?;
+    send(&h, &crate::camera::report(18, 8, mono))?;
+    send(&h, &crate::camera::report(19, 8, gain))?;
     let mut pulse = pulse::Pulse::begin(&h, light)?;
     let t = Instant::now();
+    let mut next_sample = Duration::from_millis(100);
     let mut sizes = [vec![], vec![]];
     while t.elapsed() < Duration::from_millis(if light == Light::Ambient { 2600 } else { 450 })
         && (!interrupt || data[0].is_empty())
         && data.iter().all(|d| d.len() <= CAP - BLOCK)
     {
+        if dir.is_none() && !interrupt && monitor && t.elapsed() >= next_sample {
+            crate::camera::cooling(&h, &format!("active_ms={}", t.elapsed().as_millis()))?;
+            next_sample += Duration::from_millis(250);
+        }
         for (i, ep) in eps.iter_mut().enumerate() {
             if let Some(c) = ep.wait_next_complete(Duration::from_millis(1)) {
                 c.status?;

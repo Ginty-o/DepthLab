@@ -22,6 +22,8 @@ enum Property {
 }
 #[derive(Clone, Copy)]
 enum Query {
+    FanTarget,
+    FanActual,
     Connection,
     Camera(Sensor, Property),
     Health,
@@ -32,6 +34,8 @@ enum Query {
 impl Query {
     fn code(self) -> u8 {
         match self {
+            Self::FanTarget => 0x50,
+            Self::FanActual => 0x51,
             Self::Connection => 5,
             Self::Health => 4,
             Self::Keys => 7,
@@ -42,7 +46,13 @@ impl Query {
     }
     fn sensor(self) -> Option<u8> {
         match self {
-            Self::Connection | Self::Health | Self::Keys | Self::Imu | Self::Mode => None,
+            Self::FanTarget
+            | Self::FanActual
+            | Self::Connection
+            | Self::Health
+            | Self::Keys
+            | Self::Imu
+            | Self::Mode => None,
             Self::Camera(s, _) => Some(s as u8),
         }
     }
@@ -77,7 +87,7 @@ impl Query {
         let expected = match self {
             Self::Connection => 2,
             Self::Keys => 3,
-            Self::Imu | Self::Mode => 1,
+            Self::FanTarget | Self::FanActual | Self::Imu | Self::Mode => 1,
             Self::Health => 25,
             Self::Camera(_, Property::Period) => 9,
             Self::Camera(..) => 5,
@@ -130,6 +140,12 @@ impl StatusClient {
     }
     pub fn camera_mode(&mut self) -> Result<u8> {
         Ok(Query::Mode.request(&self.hid)?[0])
+    }
+    pub fn fan(&mut self) -> Result<(u8, u8)> {
+        Ok((
+            Query::FanTarget.request(&self.hid)?[0],
+            Query::FanActual.request(&self.hid)?[0],
+        ))
     }
     pub fn health(&mut self) -> Result<crate::health::Health> {
         let payload: [u8; 25] = Query::Health
@@ -208,6 +224,16 @@ fn parse_state(data: &[u8]) -> Connection {
     }
 }
 
+pub(crate) fn cooling_snapshot(h: &hidapi::HidDevice) -> Result<(u8, u8, crate::health::Health)> {
+    let t = Query::FanTarget.request(h)?[0];
+    let a = Query::FanActual.request(h)?[0];
+    let health: [u8; 25] = Query::Health
+        .request(h)?
+        .try_into()
+        .map_err(|_| "Bad health length")?;
+    Ok((t, a, health.into()))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -229,6 +255,16 @@ mod tests {
                 .decode(&[3, 3, 22, 15, 0, 16, 0, 100, 0, 100, 0, 100, 0, 100, 203])
                 .is_ok()
         );
+    }
+    #[test]
+    fn fan_queries() {
+        assert_eq!(Query::FanTarget.report()[..6], [48, 3, 3, 80, 5, 91]);
+        assert_eq!(Query::FanActual.report()[..6], [48, 3, 3, 81, 5, 92]);
+        assert_eq!(
+            Query::FanActual.decode(&[3, 3, 81, 7, 0, 255, 93]).unwrap(),
+            [255]
+        );
+        assert!(Query::FanActual.decode(&[3, 3, 81, 7, 0, 255, 94]).is_err());
     }
     #[test]
     fn status_before_channel() {
