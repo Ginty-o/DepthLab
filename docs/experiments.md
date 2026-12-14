@@ -137,3 +137,52 @@ EXStar closed. Two 60 s windows each yielded 1,153 samples. Owner clarified actu
 ## E18 · 2026-12-14 · Health monitoring
 
 No vendor processes/services. Run usb --monitor then wait five seconds and query --status. Twelve CSV samples over 11,075 ms. First health read bracketed by state 0 then 1. Remaining samples stayed 1, final separate status 0. Compare E12 status alone. Level 52, charge code 0, voltage 3832–3835 and current 287–378 raw. Radio fields now 2 and 98–99. No inference of active WLAN connection. Local CSV excluded from Git.
+
+## E19 · 2026-12-14 · External comparisons
+
+Two associations using the saved scanner profile with idle Windows Wi-Fi. Each negotiated 802.11ax, channel 44, signal 100%, 1201 Mbps in each direction, preferred IPv4 /24. Released after each test, returned adapter to disconnected. USB health read channel 2 both times and quality 99 then 97. Do not label this as literal channel or Windows signal. Association does not test data throughput, independent wireless capture or home network mode.
+
+16:52:42 DepthLab level 51, girder 29, CPU 36, charge and USB codes 0, quality 98. After Rust released USB, launched EXStar. Its scanservice callback reported 51, 29, 0, 0, quality 99. Owner read 51% and 29°C on screen and firmware 1.71. Post-close 51, girder 30. One numeric agreement supports the UI mapping but no charging transition or current calibration.
+
+## E20 · 2026-12-14 · Vendor laser reference and handoff
+
+Owner ran one Laser Scan preview. 16:55:20.023 first laser mode 1, 16:56:11.563 laser mode 0. Two enables inside one session are not two previews. Verified 4,734 headers with trace, including 4,638 kind 4 sensor 4, 88 kind 1 sensor 4, two kind 4 sensor 0 and six kind 0 sensor 16. PointLine ID warnings at 20.055 and 20.109 with 7292 → 7294 in the kind 4 sensor 4 sequence. No later such warnings. This verifies the host sequence and packet mode, not projected line visibility or standalone laser enablement.
+
+First standalone ambient test after EXStar returned mixed packet formats, missing full mono pairs. The CLI test stopped at validation. Restoring E09 full-frame mode before triggering restored the expected strides. This setup is now explicit even for ambient. No changes to firmware or factory data.
+
+## E21 · 2026-12-14 · IMU isolation
+
+TX2 wired query thread references 0x84. With EXStar closed and switch off, baseline quiet for 250 ms. Two 2 s enable windows gave 161 × 228 bytes each, zero tail and off readback. Type 6 declares 164 bytes. Prefix 04 3d a0 00 then ten records of 16 bytes. Decode two LE words followed by signed LE accelerometer XYZ and gyro XYZ using plugin labels. The two words taken high then low step by 12 or 13. Saved envelope is host elapsed microseconds u64 LE and payload length u32 LE before each transfer. About 804 samples/s observed. No claim of calibrated units.
+
+35 s run returned 28,160 samples, largely still. A five-second check caught state 1, later idle/quiet and IMU off. 75 s run returned 60,330 samples over 75.005 s with zero other counter steps. Owner tilted twice rapidly. First packet was already moving. Peak gyro norm 11,675 raw in first second vs 129 peak in first stationary test. Distinct gesture count not established. No tail, switch 0 and quiet after seven seconds.
+
+## E22 · 2026-12-14 · State and indicator
+
+Two repetitions each of keys, modes, health, limits and ranges from idle. Poll status with 500 ms sleep plus process overhead. All ten changed to state 1 and first returned 0 at 5.205–5.860 s after command exit. Sampling bounds include host delay. Earlier E12 was shorter. Two sequences of the same green ScanIndication used by EXStar, eight messages one second apart and eight seconds quiet, each ended in 1 then 0. Owner saw indicator change then resume flashing. Color unconfirmed.
+
+## E23 · 2026-12-14 · Optical checks before reboot
+
+See hardware-trials.md. With EXStar closed on SuperSpeed, optics02 distant ledge used no explicit texture level, no clear response. On closer case with the observed texture level and fixed gain, optics03 averaged 45.95 → 121.91 → 43.75 raw luma, optics04 43.07 → 118.63 → 44.89. Means use last four complete frames per condition. Exposure and gain moved after trigger for optics04. Case outline visible, banding remains. Luma brightness is not an absolute optical measurement.
+
+IR response absent on case. Two further checks matched E09 duplicate speckle requests, both mono payloads still flat at 1. All 14 captures in optics02–04 and ircheck1–2 stopped and passed idle and quiet checks. Across 440 complete planes no in-stream ID breaks or counter steps outside 499–501. Every first luma plane was black. Skip for visualization. Inspect excludes partial final packets and trims one uncertain mono row. No long-duration camera claim.
+
+## E24 · 2026-12-14 · Cold optical repeat
+
+Restarted SuperSpeed 17:07:22, no vendor services. Case and orange pencil. Same build settings as final two pre-restart IR checks. The reboot coincided with a changed target, so the precise cause of earlier flat frames remains unresolved. Texture ID restarted at 1. Two four-burst series passed idle and quiet. No reconstruction. Observed means below use the last four complete planes per stream. Only the first 1,263 full mono rows after the header are used.
+
+| Trial | Luma ambient / lit / final | Mono 0 ambient / IR / final | Mono 16 ambient / IR / final |
+| --- | --- | --- | --- |
+| optics05 | 6.10 / 78.56 / 5.94 | 0.88 / 11.93 / 0.87 | 0.86 / 12.53 / 0.85 |
+| optics06 | 5.61 / 78.20 / 5.68 | 0.87 / 12.02 / 0.88 | 0.85 / 12.69 / 0.84 |
+
+The projected speckle pattern is visible on both views. During IR, luma stayed near 5.8. During texture strobe, both mono means stayed below 1. Host read intervals were about 450 ms for illuminated tests. Green and blue indicator behavior should be evaluated separately from imaging illumination.
+
+Both texture tests rendered the known orange pencil correctly as 1920 × 1200 Y followed by interleaved UV at half width and height. VU made it blue. Full-range BT.601 is a provisional display transform. Last extra byte and mono framing still unresolved. A staggered start can yield an extra texture or mono frame. Match only complete pairs by ID and counter. Across E23–24, 699 complete planes in 22 bursts, no intra-stream ID breaks or counter jumps outside 499–501. All 22 first luma planes were zero. These statistics exclude unknown strides, boundary fragments and the initial format mismatch.
+
+At 17:10:32 before the second vendor launch, DepthLab read level 54, girder 30, CPU 36, charge code 0, radio code 3 and quality 100. EXStar startup callback gave 54, 30, 0, 3 and 99 respectively for its matching fields. Windows observed channel 48 at radio code 3. Earlier 44 at code 2. Do not assume a linear conversion from two pairs.
+
+## E25 · 2026-12-14 · Second EXStar laser reference
+
+Owner confirmed 54% and 30°C and observed laser on and off. Logged mode enabled 17:11:32.966 and disabled 17:11:36.986. 385 headers including 360 kind 4 sensor 4, 23 kind 1 sensor 4 and two kind 4 sensor 0. Main declared sizes 256–157436, mean 149892.36 vs 256 on the first target. Mode alone does not determine payload length. PointLine warnings at 17:11:34.654 and 17:11:36.966 correspond to 508 → 510 and 716 → 718 in kind 4 sensor 4. These are gaps in a logged sequence, not proof of where frames went missing. Two user-observed vendor sessions now logged. Blue laser verification remains vendor-dependent.
+
+After EXStar exited normally, repeated ambient capture on the new setup returned full mono packets immediately (ID 744) and texture (101), 100,601,691 bytes, nonflat final mono peaks 13 and 7. Idle and quiet verified. The earlier persistent flat signal is not an inevitable consequence of laser preview. Do not attribute it to a single cause.

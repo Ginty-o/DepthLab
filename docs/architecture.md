@@ -20,3 +20,7 @@ apps/cli (depthlab)
 The audit reuses a single raw buffer. Random access seeks directly to the requested frame. The XML reader is specialized for one observed layout. Keep file dimensions out of new source interfaces.
 
 When a second source needs it, introduce a shared acquisition trait. Give calibration and projection a geometry library once a metric test exists. Tracking consumes observations independently of saving them. Keep a future GUI alongside the CLI for headless testing.
+
+## Hardware diagnostics
+
+The USB crate uses control.rs for internal fixed-operation ACK checks. live/pulse.rs owns the bounded light guard. indicator.rs and motion.rs have separate device experiments. inertial.rs handles saved motion records without Windows dependencies. planes.rs validates observed frame strides for both the texture API and CLI inspect command. The renderer exposes an experimental full-range color conversion. Scripts orchestrate independent CLI runs and check the link before triggering. Hardware outputs stay under local and are excluded from Git.

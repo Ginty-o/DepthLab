@@ -25,3 +25,7 @@ E14 needed both a camera pipe and HID controls. Keep fixed operations in live.rs
 ## D06 · 2026-12-14 · Characterize host hardware before reconstruction
 
 Owner requires full host-side control and characterization first. Use a per-function evidence inventory. Expose typed observations and retain unresolved numeric codes. Keep gestures independent of UI actions. Reads change reported session state and can consume events, so monitor sequentially with an explicit stop. Keep control writes separate from diagnostics. Review unsupported hardware and unresolved behavior before reconstruction.
+
+## D07 · 2026-12-14 · Require independent observables
+
+Successful commands coexisted with incorrect packet layouts and flat sensor data. Keep raw recordings and compare captured pixels, frame IDs and host counters with physical targets, Windows adapter state and independent EXStar observations. Unknown units remain raw. Bound supervised illumination windows and separate from passive tests. Do not infer blue laser control from speckle success. Use a seven-second idle window following E22 and check actual state and endpoints.

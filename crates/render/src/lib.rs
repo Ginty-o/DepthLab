@@ -93,3 +93,4 @@ mod tests {
         assert!(average_six([&[0]; 6]).is_err());
     }
 }
+pub mod color;

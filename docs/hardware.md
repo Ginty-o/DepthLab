@@ -2,9 +2,11 @@
 
 Hardware characterization precedes reconstruction. Maintain this inventory for each firmware and transport. A vendor label establishes intent, a reply establishes communication and a controlled observation establishes behavior. Track these separately. This is a working inventory, not a complete SDK.
 
+See [CLI validation procedures](hardware-trials.md) and [E19 onward](experiments.md) for live evidence and remaining limits.
+
 ## Reproduce on Windows
 
-One scanner, EXStar and helpers closed. Use the release binary from the repository root. These diagnostics do not enable cameras or lighting. Polls can affect session state and consume button events. Use one command at a time. Allow at least five seconds after polling, then verify idle with --status. A hot unplug invalidates every prior sample. Reopen explicitly after re-enumeration.
+One scanner, EXStar and helpers closed. Use the release binary from the repository root. These diagnostics do not enable cameras or lighting. Polls can affect session state and consume button events. Use one command at a time. Allow at least seven seconds after polling, then verify idle with --status. A hot unplug invalidates every prior sample. Reopen explicitly after re-enumeration.
 
 ~~~powershell
 $d = '.\target\release\depthlab.exe'
@@ -26,15 +28,15 @@ Monitor prints 12 CSV samples roughly one second apart. Each row brackets the he
 | Function | Evidence | Remaining checks before completion |
 | --- | --- | --- |
 | USB lifecycle | SuperSpeed cold start E15, manual disconnect and reopen E17. E05 high speed claim | Repeated cold and warm sessions, USB 2 fallback, busy device, interruption during read, timeout and suspended host. No automatic camera restart |
-| Session and lights | E12 transient state, E16 health affects session, blue flashing during polling. Vendor ScanIndication cadence observed | Separate heartbeat, online state, connection LED, distance display and battery indicator behavior. Compare idle and preview. Determine which indications are host-controlled |
+| Session and lights | E22 measured timeout after five queries and two indication cycles | Separate heartbeat, online state, connection LED, distance display and battery indicator behavior. Compare idle and preview. Determine which indications are host-controlled |
 | Physical controls | E17 three keys, tap and double tap, plus hold | Repeat long press for minus, distinguish release, simultaneous presses, idle vs active, hardware power behavior. Do not bind UI actions inside driver |
-| Battery and power | Read fields E16–18 | Compare with EXStar percentage at adjacent times and LED bands. Check external power, normal charging, unplug and full charge. Validate units, current sign, absent readings and fault codes without inducing faults |
+| Battery and power | Read E16–18. EXStar comparison E19 and E24 matched level and support temperature | Compare with EXStar percentage at adjacent times and LED bands. Check external power, normal charging, unplug and full charge. Validate units, current sign, absent readings and fault codes without inducing faults |
 | Temperatures and diagnostics | Five temperature slots, init bits, fan, gauge and MIPI codes | Compare normal warmup traces with UI or independent references. Identify stale and unavailable values. No deliberate overheating, fan blockage or protection changes |
 | Cameras | Mode, dimensions and limits read. Fixed ambient exposures and period acknowledged. Fresh texture E15 | Independently measure exposure, gain, white balance, auto behavior, synchronization, frame ID gaps, missing rows, clock rollover and restoration |
-| Laser lines | [Vendor scan modes](https://docs.shining3d.com/exstar-hub/1.2.0/einstar2/en-us/pc-scan-mode/) describe 17 parallel lines. E14/E15 used the logged zero mode | Document vendor UI states, requests, timing, transitions, matching images and stop behavior before any separate active test. Individual line selection is unknown |
-| Infrared and strobes | E09 logs distinguish infrared mode, speckle switch, luminance, strobe selectors and auto exposure. E14/E15 sent off requests | Establish which lamps the selectors address, permitted combinations, status feedback, synchronization and shutdown. No independent illumination enable tested |
-| Motion | IMU switch read 0. Plugin labels ACCX/Y/Z and GYROX/Y/Z | Confirm samples exist for this model, transport, clock, axis orientation, scale, bias and dropped samples. A switch alone proves no data stream |
-| Transport and identity | Bulk image input 0x83, camera pipe control 0x02, HID interface 3. E09 little NCM traffic | Identify 0x84 and 0x03, NCM role, version compatibility, Wi-Fi session and home network support. Do not infer radio connectivity from health bytes |
+| Laser lines | [Vendor scan modes](https://docs.shining3d.com/exstar-hub/1.2.0/einstar2/en-us/pc-scan-mode/) describe 17 parallel lines. E20/E25 measured vendor start, frame types and stop | Document vendor UI states, requests, timing, transitions, matching images and stop behavior before any separate active test. Individual line selection is unknown |
+| Infrared and strobes | E09 logs distinguish infrared mode, speckle switch, luminance, strobe selectors and auto exposure. E24 demonstrated two independent texture and IR changes | Establish which lamps the selectors address, permitted combinations, status feedback, synchronization and shutdown. Check repeatability after vendor laser mode |
+| Motion | E21 samples on 0x84, six signed channels, mobile and stationary windows | Verify clock units, physical orientation, scale, bias and packet loss under camera load |
+| Transport and identity | Bulk image input 0x83, camera pipe control 0x02, HID interface 3. 0x84 IMU. E09 little NCM traffic, E19 repeated saved Wi-Fi association | Identify 0x03, NCM role, version compatibility, Wi-Fi session and home network support. Do not infer radio connectivity from health bytes |
 | Maintenance and faults | Stock firmware retained. Plugin contains update and calibration functions | Record version and read-only capabilities, recovery boundaries, factory data provenance and fault handling. Keep firmware, calibration and protection writes outside routine diagnostics |
 
 For every control record direction, preconditions, default, units, valid values, side effects, readback, timing, disconnect, recovery and reproducible evidence. Explicitly record unsupported functions. Review open questions with the owner before starting reconstruction. Preserve the [manufacturer's device guidance](https://docs.shining3d.com/exstar-hub/1.2.0/einstar2/en-us/device/) for all physical tests. Never infer optical output from a successful write alone.
@@ -65,8 +67,8 @@ Offsets are zero-based after removing the five reply bytes preceding the data, e
 | 1–4 / 5–8 | little-endian 32 | Battery current interpreted signed, voltage unsigned. Magnitudes consistent with mA/mV, unverified |
 | 9–13 | signed bytes | CPU, girder, mono 0, mono 1, color. Color zero may mean unavailable |
 | 14–16 | bytes | Connection, battery status, Type-C polarity. Separate from operation 05 |
-| 17–19 | bytes | Power size (likely percentage), charge status, USB type. USB type 0 during SuperSpeed. Use actual Windows link speed |
-| 20–21 | bytes | Wi-Fi channel and quality. Both 255 after reconnect. Preserve as unresolved |
+| 17–19 | bytes | Power size (EXStar battery percentage match in E19), charge status, USB type. USB type 0 during SuperSpeed. Use actual Windows link speed |
+| 20–21 | bytes | Wi-Fi channel and quality. 255/255 transiently after reconnect. Code 2 correlated with channel 44 and 3 with 48. Do not assume a universal mapping |
 | 22–24 | bytes | Fan blocked, MIPI error, battery gauge status. Zero observed, fault meanings unverified |
 
 [Device manual](https://docs.shining3d.com/exstar-hub/1.2.0/einstar2/en-us/device/) gives green above 50%, yellow above 10% through 50%, red at 10% or below, breathing during charging. Flashing red has distinct warning meanings. Do not use a raw byte as a safety decision. Queue and frame ID counters in the plugin also reference host memory, so do not assign them extra offsets in this packet.

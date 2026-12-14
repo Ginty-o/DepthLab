@@ -1,10 +1,13 @@
 //! Bounded camera experiment from the E09 TX2 trace.
+mod pulse;
+use crate::control::send;
 use crate::{Result, button::open_hid, open_scanner, trace::Header};
 use hidapi::HidDevice;
 use nusb::{
     MaybeFuture,
     transfer::{Bulk, In},
 };
+pub use pulse::Light;
 use std::{
     fs::File,
     io::Write,
@@ -20,28 +23,6 @@ const DARK: [&[u8]; 4] = [
     &[0x30, 3, 16, 32, 7, 16, 0, 74],
     &[0x30, 3, 16, 34, 6, 0, 59],
 ];
-fn ack(id: u8, b: &[u8]) -> bool {
-    let b = b.strip_prefix(&[48]).unwrap_or(b);
-    b.starts_with(&[3, 16, id, 6, 0, 25 + id])
-}
-fn send(h: &HidDevice, msg: &[u8]) -> Result<()> {
-    let mut b = [0; 255];
-    b[..msg.len()].copy_from_slice(msg);
-    if !matches!(h.write(&b)?, 0 | 255) {
-        return Err("Short control write".into());
-    }
-    let mut r = [0; 512];
-    let n = h.read_timeout(&mut r, 3000)?;
-    if !ack(msg[3], &r[..n]) {
-        return Err(format!(
-            "Unconfirmed command {:02x}, reply {:02x?}",
-            msg[3],
-            &r[..n.min(7)]
-        )
-        .into());
-    }
-    Ok(())
-}
 struct CameraPipe(nusb::Endpoint<Bulk, nusb::transfer::Out>, bool);
 impl CameraPipe {
     fn set(&mut self, open: bool) -> Result<()> {
@@ -110,7 +91,7 @@ fn drain(ep: &mut nusb::Endpoint<Bulk, In>) -> Result<usize> {
         }
     }
 }
-pub fn capture(dir: &Path) -> Result<Vec<String>> {
+pub fn capture(dir: &Path, light: Light) -> Result<Vec<String>> {
     let state = crate::status::StatusClient::open()?.connection()?.0;
     if state.channel != 0 || state.state != 0 {
         return Err("Scanner is not idle".into());
@@ -130,8 +111,6 @@ pub fn capture(dir: &Path) -> Result<Vec<String>> {
     for msg in DARK {
         send(&h, msg)?
     }
-    send(&h, &[48, 3, 16, 18, 8, 16, 11, 184, 0])?;
-    send(&h, &[48, 3, 16, 18, 8, 8, 7, 208, 12])?;
     let mut pipe = CameraPipe(iface.endpoint(2)?, false);
     pipe.set(false)?;
     std::thread::sleep(Duration::from_millis(100));
@@ -146,10 +125,20 @@ pub fn capture(dir: &Path) -> Result<Vec<String>> {
         }
     }
     let mut stop = Stop(&h, true);
+    // E09 full-frame path. Laser preview leaves the firmware in a different packet mode.
+    send(&h, &[48, 3, 16, 36, 6, 0, 61])?;
+    send(&h, &[48, 3, 16, 31, 6, 1, 57])?;
+    send(&h, &[48, 3, 16, 30, 8, 1, 0, 0, 58])?;
     send(&h, START)?;
+    send(&h, &[48, 3, 16, 18, 8, 16, 11, 184, 0])?;
+    send(&h, &[48, 3, 16, 18, 8, 8, 7, 208, 12])?;
+    send(&h, &[48, 3, 16, 19, 8, 8, 1, 144, 199])?;
+    let mut pulse = pulse::Pulse::begin(&h, light)?;
     let t = Instant::now();
     let mut sizes = [vec![], vec![]];
-    while t.elapsed() < Duration::from_millis(2600) && data.iter().all(|d| d.len() <= CAP - BLOCK) {
+    while t.elapsed() < Duration::from_millis(if light == Light::Ambient { 2600 } else { 450 })
+        && data.iter().all(|d| d.len() <= CAP - BLOCK)
+    {
         for (i, ep) in eps.iter_mut().enumerate() {
             if let Some(c) = ep.wait_next_complete(Duration::from_millis(1)) {
                 c.status?;
@@ -162,6 +151,7 @@ pub fn capture(dir: &Path) -> Result<Vec<String>> {
         }
     }
     let elapsed = t.elapsed();
+    pulse.end()?;
     stop.finish()?;
     pipe.set(false)?;
     let after = drain(&mut eps[0])?;
@@ -194,6 +184,7 @@ mod tests {
     use super::*;
     #[test]
     fn fixed_reports() {
+        use crate::control::ack;
         for m in DARK.into_iter().chain([STOP, START]) {
             assert_eq!(m.len(), m[4] as usize + 1);
             assert_eq!(

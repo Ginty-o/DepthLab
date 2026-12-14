@@ -87,8 +87,16 @@ pub use button::check_button;
 pub mod status;
 pub mod trace;
 
+#[cfg(windows)]
+mod control;
 pub mod health;
+#[cfg(windows)]
+pub mod indicator;
+pub mod inertial;
 pub mod keys;
 #[cfg(windows)]
 pub mod live;
+#[cfg(windows)]
+pub mod motion;
+pub mod planes;
 pub mod texture;

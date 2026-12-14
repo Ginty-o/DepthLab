@@ -1,3 +1,4 @@
+mod inspect;
 #[cfg(windows)]
 mod monitor;
 use depthlab_exstar::Recording;
@@ -8,13 +9,32 @@ fn main() -> Result<()> {
     let a: Vec<_> = env::args_os().collect();
     match (a.get(1).and_then(|x| x.to_str()), a.len()) {
         #[cfg(windows)]
-        (Some("usb"), 4) if a[2] == "--ambient" => {
-            for line in depthlab_usb::live::capture(Path::new(&a[3]))? {
+        (Some("usb"), 4) if a[2] == "--imu-test" || a[2] == "--imu-motion" => {
+            println!(
+                "{}",
+                depthlab_usb::motion::sample(Path::new(&a[3]), a[2] == "--imu-motion")?
+            )
+        }
+        #[cfg(windows)]
+        (Some("usb"), 4)
+            if a[2] == "--ambient" || a[2] == "--ir-test" || a[2] == "--texture-light-test" =>
+        {
+            use depthlab_usb::live::Light;
+            let mode = if a[2] == "--ir-test" {
+                Light::Infrared
+            } else if a[2] == "--texture-light-test" {
+                Light::Texture
+            } else {
+                Light::Ambient
+            };
+            for line in depthlab_usb::live::capture(Path::new(&a[3]), mode)? {
                 println!("{line}");
             }
         }
         #[cfg(windows)]
         (Some("usb"), 3) if a[2] == "--monitor" => monitor::monitor()?,
+        #[cfg(windows)]
+        (Some("usb"), 3) if a[2] == "--indicator-test" => depthlab_usb::indicator::check()?,
         #[cfg(windows)]
         (Some("usb"), 3) if a[2] == "--modes" => {
             let mut c = depthlab_usb::status::StatusClient::open()?;
@@ -129,6 +149,18 @@ fn main() -> Result<()> {
             let hi = depthlab_render::save_luma(y, WIDTH as u32, HEIGHT as u32, Path::new(&a[3]))?;
             println!("Texture {id}, grayscale 0..{hi} stretched to 0..255");
         }
+        (Some("inspect"), 3 | 4) => inspect::inspect(Path::new(&a[2]), a.get(3).map(Path::new))?,
+        (Some("imu-csv"), 3) => {
+            let samples = depthlab_usb::inertial::decode(&std::fs::read(&a[2])?)?;
+            println!("packet_us,word0,word1,ax,ay,az,gx,gy,gz");
+            for s in samples {
+                let [x, y, z, a, b, c] = s.axes;
+                println!(
+                    "{},{},{},{x},{y},{z},{a},{b},{c}",
+                    s.packet_us, s.word0, s.word1
+                )
+            }
+        }
         (Some("trace"), 3) => {
             for line in depthlab_usb::trace::audit(Path::new(&a[2]))? {
                 println!("{line}");
@@ -149,7 +181,7 @@ fn main() -> Result<()> {
         }
         _ => {
             return Err(
-                "Usage: depthlab usb [--check-claim | --listen SECONDS | --check-button | --status | --health | --monitor | --ranges | --modes | --keys | --watch-keys | --camera-limits | --ambient NEW_DIR] | stack EP83.bin NEW.png | texture EP83.bin NEW.png | trace LOG | audit PROJECT | frame PROJECT INDEX NEW.png"
+                "Usage: depthlab usb [--check-claim | --listen SECONDS | --check-button | --status | --health | --monitor | --ranges | --modes | --indicator-test | --keys | --watch-keys | --camera-limits | --ambient NEW_DIR | --ir-test NEW_DIR | --texture-light-test NEW_DIR | --imu-test NEW.bin | --imu-motion NEW.bin] | stack EP83.bin NEW.png | texture EP83.bin NEW.png | inspect EP83.bin [NEW_DIR] | imu-csv CAPTURE.bin | trace LOG | audit PROJECT | frame PROJECT INDEX NEW.png"
                     .into(),
             );
         }
