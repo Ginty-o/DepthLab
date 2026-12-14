@@ -300,3 +300,24 @@ Windows, SuperSpeed wired channel 0, EXStar and helpers absent. Monitored refere
 Decoder buffer capacity 9902209 bytes after warmup. The last packet needs a following header for confirmation. Boundary differences of one texture plane were accepted, no interior discontinuity detected. No image files. Times exclude setup and recovery. See camera.md for profiles and tests.
 
 429 samples including 420 active, maximum interval between active sample starts 252 ms. Fan 102/255, blockage and MIPI 0 throughout. Girder 28–29, mono 33–34 and 33, color field 0, current raw 2–4, voltage raw 3831–3832. At the last after sample CPU 36, girder 28. Later standalone check CPU 35 and girder 28. Final idle channel/state 0/0. No fan curve, actual RPM, long-term thermal equilibrium or illuminated performance established.
+
+## E40 · 2026-12-14 · B1.5a stock IR reference
+
+Operator confirmed stationary matte scene, clear vents and usual fan sound. EXStar Hub 2.1.0-14, wired IR, markers, 0.50 mm, no texture, manual exposure. UI 53% and 28°C. Started preview only, closed via normal exit prompt. 282 mode 2 headers. IR enable to disable about 7.05 s. 37 commands during capture, no direct fan reads or writes. No audible rise reported. EXStar used mono exposure 650, gain 400, period 25000 after startup. ColorSensor 3000 failed again with texture disabled. Initial IR level field 300 then 650. Stock app owned USB exclusively. No independent speed samples during preview.
+
+A separate EXStar session reopened with two additional captures. The Rust wrapper refused to proceed while it owned USB. After user closure, counted 100 further in-window commands without fan operations. No blue laser command issued by DepthLab. Audit only closed log files. Added terminating error handling after a sharing violation produced an invalid empty row on the first read. Recomputed all counts after exit.
+
+## E41 · 2026-12-14 · B1.5b–c texture and IR pulses
+
+SuperSpeed USB with EXStar and helpers absent. One three-second monitored reference run per light, existing fixed settings, unchanged scene. No blue laser activation. Time from first enable sequence to off acknowledgment 411 ms texture and 408 ms IR. Command timing includes device latency. Frame mean brightness below in 8-bit units.
+
+| Light | Camera | Before | Peak in transition | After | Bright frames |
+|---|---|---:|---:|---:|---:|
+| Texture | Luma | 5.964 | 98.833 | 6.224 | 8 |
+| Texture | Mono 0 | 0.887 | 0.900 | 0.877 | 0 |
+| Texture | Mono 16 | 0.869 | 0.876 | 0.864 | 0 |
+| IR | Mono 0 | 0.878 | 11.921 | 0.888 | 7 |
+| IR | Mono 16 | 0.868 | 14.045 | 0.867 | 7 |
+| IR | Luma | 6.129 | 6.392 | 6.410 | 0 |
+
+IR adjacent pixel differences rose 0.309 → 2.691 → 0.286 and 0.255 → 2.864 → 0.264. Consistent with added spatial contrast. Texture test validated 59 pairs / 59 luma, IR 60 / 59. No interior timing gap. Operator saw illumination and reported no audible pitch change. Across 30 Rust readings, 24 active and four within pulse windows, target 102, feedback 255, blockage and MIPI zero. CPU 35–36 texture, 35–37 IR, girder 28–29 overall, mono 34/33. Both after samples CPU 35. Idle and both inputs quiet after each. The pulses establish optical response and recovery only for these settings. Sustained illuminated load, RPM and temperature-dependent fan response remain open.

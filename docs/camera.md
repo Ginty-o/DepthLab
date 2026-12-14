@@ -72,3 +72,17 @@ Use stock cooling and the same supervised setup as above. Leave EXStar closed, t
 These profiles select 15, 30 or 60 seconds of camera input. Include extra time for idle checks and drainage. The reference exposure and gain settings apply. No fan target writes, active illumination or image files. Progress reports show elapsed host milliseconds, cumulative bytes, matched mono pairs, complete texture frames, the latest three plane means and allocated decoder capacity in bytes. Capacity excludes the USB transfer queues and process overhead. The final stream line precedes the idle and quiet verdict. Require both lines and a successful process exit.
 
 Checks run during transfer. Require known packet sizes and a following header, sequential IDs per channel, 499–501 ticks, stereo ID and counter equality, nonflat changing images after each first plane and continued progress. Texture comparisons use luma only. Final counts allow one texture difference and ±2 left frames around 20 per second over the entire trial. A partial last packet is ignored. Only the observed full-frame mode is supported. A stalled driver, forced exit or loss of USB can interrupt diagnostics and cleanup. Retain device protections.
+
+## B1.5 · Supervised texture and IR pulses
+
+Only with explicit authorization, operator beside or behind the scanner, usual fan sound, clear vents and a stationary matte target. Keep people, pets and reflective objects out of the path. Avoid looking into the device. Use the operator as a physical check. Stop on cooling uncertainty, abnormal noise or an unexpected continuing light. Power off if shutdown cannot be confirmed. Keep the blue laser out of this procedure.
+
+Run a single supervised test with EXStar closed after a release build. Use a fresh label for each invocation. Review shutdown and recovery before any subsequent pulse.
+
+~~~powershell
+./scripts/Test-MonitoredOptics.ps1 -Scenario benchWhite01 -Mode texture
+~~~
+
+For a separate IR trial use -Mode ir. The wrapper guards vendor processes and USB speed. The CLI checks idle and health, then uses a three-second reference camera session with a single nominal 400 ms command window after 850 ms of ambient input. Timing is best effort. A blocked host or transport can delay shutdown. An off acknowledgment is a control measurement. Compare with the observed image sequence separately. Cooling samples are taken about every 250 ms. Firmware fan management remains active. The cameras continue for an ambient comparison before shutdown. No image files are written.
+
+Mean brightness uses 8-bit mono or texture luma. Ignore startup and compare the seven reference frames at zero-based indices 5–11 with the final seven. Require three or more frames above 1.5 times reference plus one during indices 14–30 in the selected channels and a return within 20 percent plus one. These are scene-dependent bench checks. IR neighbor difference is mean absolute horizontal adjacent pixel difference at indices 9, 20 and fourth from last. It provides supporting contrast evidence. It cannot identify or calibrate a pattern by itself.

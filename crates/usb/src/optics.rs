@@ -1,0 +1,97 @@
+//! Fixed, monitored three-second session. One brief pulse between ambient controls.
+use crate::{
+    Result,
+    button::open_hid,
+    camera::cooling,
+    initialization,
+    live::{self, Light},
+    planes::planes,
+    readiness,
+};
+pub fn trial(name: &str) -> Result<()> {
+    let light = match name {
+        "texture" => Light::Texture,
+        "ir" => Light::Infrared,
+        _ => return Err("Expected texture or ir".into()),
+    };
+    initialization::idle()?;
+    cooling(&open_hid()?, "before")?;
+    initialization::idle()?;
+    let result = live::optical_probe(light);
+    initialization::shutdown()?;
+    cooling(&open_hid()?, "after")?;
+    initialization::idle()?;
+    println!("idle=true quiet=true");
+    let burst = result?;
+    if !burst.data[1].is_empty() {
+        return Err("Secondary input active".into());
+    }
+    let frames = planes(&burst.data[0]);
+    let mut ok = true;
+    for channel in ["mono0", "mono16", "luma"] {
+        let means: Vec<f64> = frames
+            .iter()
+            .filter(|p| p.channel == channel)
+            .map(|p| p.pixels.iter().map(|&v| v as u64).sum::<u64>() as f64 / p.pixels.len() as f64)
+            .collect();
+        if means.len() < 40 {
+            return Err("Too few frames".into());
+        }
+        let avg = |s: &[f64]| s.iter().sum::<f64>() / s.len() as f64;
+        let before = avg(&means[5..12]);
+        let after = avg(&means[means.len() - 7..]);
+        if light == Light::Infrared && channel != "luma" {
+            let edge = |idx: usize| {
+                let p = frames
+                    .iter()
+                    .filter(|p| p.channel == channel)
+                    .nth(idx)
+                    .unwrap();
+                let total: u64 = p
+                    .pixels
+                    .chunks_exact(p.width as usize)
+                    .map(|row| {
+                        row.windows(2)
+                            .map(|w| u64::from(w[0].abs_diff(w[1])))
+                            .sum::<u64>()
+                    })
+                    .sum();
+                total as f64 / ((p.width - 1) * p.height) as f64
+            };
+            println!(
+                "{channel} mean_neighbor_difference={:.3},{:.3},{:.3}",
+                edge(9),
+                edge(20),
+                edge(means.len() - 4)
+            );
+        }
+        let selected = (light == Light::Texture) == (channel == "luma");
+        let peak = means[14..31].iter().copied().fold(0.0, f64::max);
+        let count = means[14..31].iter().filter(|&&v| bright(before, v)).count();
+        println!(
+            "{channel} n={} before={before:.3} peak={peak:.3} after={after:.3} bright_frames={count} transition={:.2?}",
+            means.len(),
+            &means[14..31]
+        );
+        if selected && (count < 3 || !returned(before, after)) {
+            ok = false
+        }
+    }
+    println!("{}", readiness::validate(&frames)?);
+    if !ok {
+        return Err("Optical change or recovery inconclusive".into());
+    }
+    Ok(())
+}
+fn bright(base: f64, v: f64) -> bool {
+    v > base * 1.5 + 1.0
+}
+fn returned(base: f64, v: f64) -> bool {
+    (base - v).abs() <= 1.0 + base * 0.2
+}
+#[test]
+fn optical_controls() {
+    assert!(bright(1., 12.) && returned(1., 1.1));
+    assert!(!bright(6., 6.2));
+    assert!(!returned(6., 35.));
+}

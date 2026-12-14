@@ -106,6 +106,9 @@ pub(crate) fn probe(interrupt: bool) -> Result<Burst> {
 pub(crate) fn camera_probe(p: crate::camera::Profile, load: Option<u64>) -> Result<Burst> {
     run(None, Light::Ambient, false, p, Some(load.unwrap_or(0)))
 }
+pub(crate) fn optical_probe(light: Light) -> Result<Burst> {
+    run(None, light, false, Default::default(), Some(3))
+}
 fn run(
     dir: Option<&Path>,
     light: Light,
@@ -179,7 +182,10 @@ fn run(
     send(&h, &crate::camera::report(18, 16, color))?;
     send(&h, &crate::camera::report(18, 8, mono))?;
     send(&h, &crate::camera::report(19, 8, gain))?;
-    let mut pulse = pulse::Pulse::begin(&h, light)?;
+    let optical = monitor == Some(3) && light != Light::Ambient;
+    let mut pulse = pulse::Pulse::begin(&h, if optical { Light::Ambient } else { light })?;
+    let mut onset: Option<Duration> = None;
+    let mut ended = false;
     let t = Instant::now();
     let mut next_sample = Duration::from_millis(100);
     let mut sizes = [vec![], vec![]];
@@ -197,6 +203,25 @@ fn run(
         && data[0].len() <= cap - BLOCK
         && data[1].len() <= CAP - BLOCK
     {
+        if optical && !ended {
+            if let Some(start) = onset {
+                if t.elapsed() >= start + Duration::from_millis(400) {
+                    pulse.end()?;
+                    ended = true;
+                    println!(
+                        "pulse_start_ms={} off_ack_ms={}",
+                        start.as_millis(),
+                        t.elapsed().as_millis()
+                    );
+                }
+            } else if t.elapsed() >= Duration::from_millis(850)
+                && t.elapsed() < Duration::from_millis(950)
+                && data[0].len() > 80_000_000
+            {
+                onset = Some(t.elapsed());
+                pulse = pulse::Pulse::begin(&h, light)?;
+            }
+        }
         if dir.is_none() && !interrupt && monitor.is_some() && t.elapsed() >= next_sample {
             crate::camera::cooling(&h, &format!("active_ms={}", t.elapsed().as_millis()))?;
             next_sample += Duration::from_millis(250);
@@ -244,6 +269,9 @@ fn run(
         if let Some(s) = stream {
             println!("stream_ms={} {}", elapsed.as_millis(), s.summary());
             s.finish(seconds)?;
+        }
+        if optical && !ended {
+            return Err("Missed optical window".into());
         }
         if elapsed.as_secs() < seconds {
             return Err("Early buffer limit".into());

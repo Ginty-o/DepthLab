@@ -1,4 +1,5 @@
 param([Parameter(Mandatory)][string]$LogDirectory)
+$ErrorActionPreference='Stop'
 # Only aggregate TX2 command counts. Never copy raw log content.
 foreach($file in Get-ChildItem -LiteralPath $LogDirectory -Filter 'SnSyncService*.txt'){
     $inside=$false

@@ -51,3 +51,7 @@ Use fixed 1, 3 and 8 second reference captures with stock cooling. Bound RAM and
 ## D12 · 2026-12-14 · Bound memory for continuous ambient acquisition
 
 Use the existing hardware session and ordered USB transfer queues with an incremental consumer. Keep one prior mono image per side and one texture luma plane for exact repeat checks, plus at most one packet and the next transfer for framing. Accept a packet only with a valid next header at its expected stride. Reject faults instead of seeking through arbitrary data. Preserve the short burst path for offline investigation. The host still has supervisory timeouts and fixed trial lengths. No independent worker or raw recording is required for this test. A future downstream consumer must preserve bounded memory and handle backpressure explicitly.
+
+## D13 · 2026-12-14 · Compare illumination within one acquisition
+
+Use a single monitored pulse bracketed by ambient frames. Comparing one continuous series avoids startup variation and gives an optical check after the off command. Use the three-second buffered path for post-stop analysis with no raw files. Keep the continuous stream profiles ambient. Separate host timing, optical evidence and cooling observations.

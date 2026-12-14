@@ -23,3 +23,5 @@ E35 · B1 [idle fan pulse](camera.md) gave three transient 102 → 127 → 102 r
 E36–38 · B1.3–4 [procedure](camera.md). Target reversion consistent with periodic refresh. No direct fan commands in seven logged EXStar capture windows. Ambient runs passed through 8 s twice after improving USB handling, no speed change observed. Preserve firmware cooling. Airflow, sustained load and illuminated behavior remain open. 30 offline tests passed.
 
 E39 · B1.4b [continuous streaming](camera.md) passed supervised ambient 15, 30 and 60 s profiles. Peak Windows working set below 48 MiB. 429 cooling samples, no fan target change or blockage. Final idle. 33 offline tests passed. No illuminated load characterization yet.
+
+E40–41 · B1.5 short tests passed. EXStar reference and monitored Rust pulses documented in experiments.md. Use scripts/Test-MonitoredOptics.ps1 with operator present and the setup in camera.md. Sustained illuminated cooling remains unverified. 34 offline tests passed.

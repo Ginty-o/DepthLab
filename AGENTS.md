@@ -40,3 +40,5 @@ Update docs/STATUS.md after milestones. Append reproducible evidence in docs/exp
 The active usb --fan-pulse probe requires an attending operator, vendor apps closed, idle USB and clear vents. See docs/camera.md B1. Keep it separate from imaging.
 
 Use scripts/Test-Camera.ps1 for the supervised stream15, stream30 and stream60 ambient profiles. Read docs/camera.md B1.4b before use. Monitor stock cooling and confirm idle and quiet after each trial.
+
+The usb --optics-test command and Test-MonitoredOptics.ps1 activate illumination. Follow docs/camera.md B1.5, require explicit scope, operator present, usual cooling, clear matte scene and separate shutdown verification for each pulse.

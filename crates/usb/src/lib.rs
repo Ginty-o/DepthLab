@@ -102,6 +102,8 @@ pub mod keys;
 pub mod live;
 #[cfg(windows)]
 pub mod motion;
+#[cfg(windows)]
+pub mod optics;
 pub mod planes;
 pub mod readiness;
 pub mod stream;
