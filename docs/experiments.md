@@ -58,3 +58,11 @@ The user confirmed the same cable and port. At 15:51 local, the composite device
 Repeated E04 with no matching vendor processes or services detected. Three claims and releases succeeded. All descriptor checks reported High and 512-byte bulk packets. WinUSB status OK. The same composite device also exposed a USB NCM adapter reporting Up. Its role is unconfirmed. No scanner commands or throughput tests.
 
 For a distinct trial, verify a newer arrival timestamp before comparing speeds. Record connector orientation and whether the scanner was powered throughout.
+
+## E07 · 2026-12-14 · Start EXStar on the existing USB link
+
+**Setup** — Same cable, port and powered device as E06. User launched EXStar Hub without replugging and saw a slow-port warning. Eight vendor processes were present. Read descriptors only, without claiming the interface.
+
+**Evidence** — Windows last arrival remained 15:45:17. DepthLab still reported High and four 512-byte bulk endpoints. At 15:53:26 the vendor scanservice log explicitly identified USB 2.0. Later UI log entries reported "not wired". Wi-Fi was disconnected. No established EXStar TCP session was visible on the USB NCM adapter and its byte counters did not change across three observations. No preview or scan was tested.
+
+**Conclusion** — Launching EXStar alone did not renegotiate this link. USB device detection succeeded but scan readiness was unconfirmed. No evidence here establishes the transport used during healthy wired capture. Next repeat after a cable reconnect with EXStar open as described in the [wired connection guide](https://docs.shining3d.com/exstar-hub/latest/einstar2/en-us/pc-match/).

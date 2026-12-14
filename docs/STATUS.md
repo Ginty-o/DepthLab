@@ -2,11 +2,11 @@
 
 ## Verified
 
-Rust 1.95 on Windows 10 Pro x64. Four offline tests passed. The saved keyboard scan audit matches EXStar metadata. USB configuration was readable with vendor apps running. Rust also claimed and released interface 2 three times with EXStar closed. After power cycling, three further claims succeeded at High speed with 512-byte packets. E06 repeated that result on the same cable and port with no later Windows arrival timestamp. See [E01, E02, E04, E05 and E06](experiments.md). Direct acquisition is still unproven.
+Rust 1.95 on Windows 10 Pro x64. Four offline tests passed. The saved keyboard scan audit matches EXStar metadata. USB configuration was readable with vendor apps running. Rust also claimed and released interface 2 three times with EXStar closed. After power cycling, three further claims succeeded at High speed with 512-byte packets. E06 repeated that result on the same cable and port with no later Windows arrival timestamp. In E07 EXStar opened on that same connection and confirmed USB 2.0. See [E01, E02, E04, E05, E06 and E07](experiments.md). Direct acquisition is still unproven.
 
 ## Next experiments in order
 
-1. Verify a new USB arrival after reconnecting, then compare against E05. Record link speed and packet sizes before throughput tests. Do not assume a fixed packet size.
+1. Reconnect the cable with EXStar already open, verify a new Windows arrival and check scan readiness against E07. Record link speed and packet sizes before throughput tests. Do not assume a fixed packet size.
 2. Determine whether a documented standalone interface provides depth and calibration for EINSTAR 2. The [manufacturer SDK list](https://support.einscan.com/en/support/solutions/articles/60001009796-einscan-scanners-sdk) lists the original EINSTAR. Compatibility is unverified. First acquisition success means fresh frames that change with the target while vendor host components are absent.
 3. Independently validate depth units, camera projection, crop and distortion against a measured object. Check withheld distances before claiming metric accuracy. A viewer can use the same core frame.
 4. Verify start, stop, reconnect and replay. Add indexed recording with timestamps. Preserve observations even when tracking fails.
