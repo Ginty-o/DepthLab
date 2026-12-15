@@ -1,6 +1,10 @@
 # Handoff · 2026-12-15
 
-## Current handoff - E118
+## Current handoff - E119
+
+D15.1-10 offline PCB inspection. See [D15](d15.md) and E119. Use target/release/depthlab-studio-d15.exe and local/D15-inspect.html. No hardware operations. Physical 1197/1200 unchanged, release replay 1199/1200. The 50 micron grid does not establish accuracy. Next evidence would be a measured step target beside the PCB plus a fresh timed sweep with the owner.
+
+## Previous handoff - E118
 
 D14.11 physical scan finished. See E118. Tracking continuous through the sweep. Physical 1197/1200 fails 99.9%, replay and Finish 1199/1200 pass. A subsequent timed-pair processing fix has only synthetic coverage. Next physical task is an independently authorized unpaused 30 s validation with depthlab-studio-e118.exe, same marker/gyro settings and Guide 30 s validation sweep checked. No change to illumination or hardware commands. Review local/D14-11-aligned.html for coverage tradeoffs.
 

@@ -1,0 +1,49 @@
+<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>DepthLab / PCB</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#0b121a;color:#e1edfa;font:15px system-ui}main{max-width:1150px;margin:auto;padding:2vh 3vw}h1{font-size:26px;letter-spacing:-.5px;margin:6px 0}small{font:13px monospace;color:#6bdecd}nav{display:flex;flex-wrap:wrap;gap:6px;margin:14px 0}button{border:1px solid #334557;background:#162432;border-radius:6px;padding:9px 14px;color:inherit;cursor:pointer}button[aria-pressed=true]{background:#98e7da;color:#0c2630}canvas{touch-action:none;width:100%;height:65vh;background:#111e2a;cursor:grab;display:block}p{color:#acc2d9;line-height:1.5;margin:8px 0}b{color:white}hr{width:1px;height:26px;border:0;background:#425368;margin:4px}#bar{width:165px;height:6px;background:linear-gradient(90deg,#304a92,#75ddd5,#ffa336)}
+</style><main>
+<small>DEPTHLAB &nbsp;/&nbsp; D15 &nbsp;·&nbsp; SAVED USB SWEEP</small><h1>PCB surface inspection</h1>
+<nav><button id="board">Board</button><button id="chip">Component</button><hr>
+<button id="rgb">Photo overlay</button><button id="height">Height</button><button id="gray">Untextured</button><button id="reset">Reset view</button></nav>
+<canvas id="view"></canvas><p id="info"></p><div id="legend"><div id="bar"></div><small>−1 mm  ·  +1 mm  ·  +3 mm</small></div>
+<p><b>Drag</b> to rotate · <b>Wheel</b> to zoom · <b>Shift + drag</b> to pan. Grid pitch describes output sampling. Dark gaps have no surface. Photo detail may be offset and does not establish 3D relief. Height is relative to the estimated board plane.</p>
+</main><script>
+const $=id=>document.getElementById(id),cv=$('view'),gl=cv.getContext('webgl2',{antialias:true})
+if(!gl){$('info').textContent='WebGL 2 is required. Open the paired PNG preview instead.';throw Error('WebGL2')}
+const prog=gl.createProgram()
+function shader(type,src){const s=gl.createShader(type);gl.shaderSource(s,src);gl.compileShader(s);if(!gl.getShaderParameter(s,gl.COMPILE_STATUS))throw Error(gl.getShaderInfoLog(s));gl.attachShader(prog,s)}
+shader(gl.VERTEX_SHADER,`#version 300 es
+layout(location=0) in vec3 p; layout(location=1) in vec3 rgb;
+uniform vec4 frame; uniform vec2 angles; out vec3 c;out vec3 v;out float h;
+void main(){float a=angles.x,b=angles.y;vec3 q=vec3(p.x*cos(a)+p.z*sin(a),p.y,-p.x*sin(a)+p.z*cos(a));v=vec3(q.x,q.y*cos(b)-q.z*sin(b),q.y*sin(b)+q.z*cos(b));h=p.z;c=rgb;gl_Position=vec4(v.xy*frame.xy+frame.zw,-v.z*.01,1.);}`)
+shader(gl.FRAGMENT_SHADER,`#version 300 es
+precision highp float;in vec3 c;in vec3 v;in float h;uniform int mode;out vec4 color;
+void main(){vec3 n=normalize(cross(dFdx(v),dFdy(v)));float l=.35+.65*max(0.,dot(n,normalize(vec3(-.4,.5,.85))));
+vec3 tone=mix(vec3(.19,.29,.57),vec3(.46,.87,.84),clamp((h+1.)*.5,0.,1.));tone=mix(tone,vec3(1.,.64,.21),clamp((h-1.)*.5,0.,1.));
+color=vec4(mode==0?c:(mode==1?tone:vec3(.84,.89,.96)*l),1.);}`)
+gl.linkProgram(prog);if(!gl.getProgramParameter(prog,gl.LINK_STATUS))throw Error(gl.getProgramInfoLog(prog))
+gl.useProgram(prog);gl.clearColor(.065,.11,.15,1);gl.enable(gl.DEPTH_TEST)
+const loc=name=>gl.getUniformLocation(prog,name),data=PAYLOAD
+let idx=0,mode=0,yaw=0,pitch=0,zoom=1,x=0,y=0,last=null
+const vb=gl.createBuffer(),ib=gl.createBuffer()
+function fill(t,b,s){gl.bindBuffer(t,b);gl.bufferData(t,Uint8Array.from(atob(s),c=>c.charCodeAt(0)),gl.STATIC_DRAW)}
+function select(i){idx=i;const d=data[i];fill(gl.ARRAY_BUFFER,vb,d.v);fill(gl.ELEMENT_ARRAY_BUFFER,ib,d.f)
+gl.enableVertexAttribArray(0);gl.enableVertexAttribArray(1);gl.vertexAttribPointer(0,3,gl.FLOAT,false,16,0);gl.vertexAttribPointer(1,3,gl.UNSIGNED_BYTE,true,16,12)
+$('info').textContent=d.n.toLocaleString()+' vertices · '+(d.k/3).toLocaleString()+' triangles · '+d.views+' stereo views · '+d.pitch+' mm grid · color frame '+d.frame
+reset()}
+function reset(){yaw=pitch=x=y=0;zoom=1;draw()}
+function draw(){let w=cv.width,h=cv.height,s=zoom*Math.min(w,h)/(data[idx].span)
+gl.viewport(0,0,w,h);gl.clear(gl.COLOR_BUFFER_BIT|gl.DEPTH_BUFFER_BIT)
+gl.uniform4f(loc('frame'),s/w,s/h,x,y);gl.uniform2f(loc('angles'),yaw,pitch);gl.uniform1i(loc('mode'),mode)
+gl.drawElements(gl.TRIANGLES,data[idx].k,gl.UNSIGNED_INT,0)
+$('legend').hidden=mode!==1
+;['board','chip','rgb','height','gray'].forEach((id,i)=>$(id).setAttribute('aria-pressed',i<2?i===idx:i-2===mode))}
+function resize(){cv.width=cv.clientWidth*devicePixelRatio;cv.height=cv.clientHeight*devicePixelRatio;draw()}
+$('board').onclick=()=>select(0);$('chip').onclick=()=>select(1);$('reset').onclick=reset
+;['rgb','height','gray'].forEach((id,i)=>$(id).onclick=()=>{mode=i;draw()})
+cv.onwheel=e=>{e.preventDefault();zoom=Math.min(15,Math.max(.4,zoom*Math.exp(-.001*e.deltaY)));draw()}
+cv.onpointerdown=e=>{last=e;cv.setPointerCapture(e.pointerId)}
+cv.onlostpointercapture=()=>last=null
+cv.onpointermove=e=>{if(!last)return;let dx=e.clientX-last.clientX,dy=e.clientY-last.clientY;last=e;if(e.shiftKey){x+=2*dx/cv.clientWidth;y-=2*dy/cv.clientHeight}else{yaw+=dx*.008;pitch+=dy*.008}draw()}
+window.onresize=resize;select(0);resize()
+</script>

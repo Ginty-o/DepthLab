@@ -17,6 +17,18 @@ struct Sample {
     first: u16,
     baseline: bool,
 }
+#[test]
+fn preview_votes_do_not_change_the_standard_map() {
+    let mut a = Volume::preview(2.5).unwrap();
+    a.frames = 10;
+    let mut block = Box::new([Sample::default(); 512]);
+    block[0].n = 3;
+    block[1].n = 4;
+    a.blocks.insert([0; 3], block);
+    assert!(a.get([0; 3]).is_none());
+    assert!(a.get([1, 0, 0]).is_some());
+    assert_eq!(Volume::new(2.5).unwrap().min_votes, 2);
+}
 fn address(k: Key) -> (Key, usize) {
     let [x, y, z] = k.map(|a| (a & 7) as usize);
     (k.map(|a| a >> 3), x + 8 * y + 64 * z)
@@ -33,6 +45,7 @@ pub struct Volume {
     blocks: HashMap<Key, Box<[Sample; 512]>>,
     size: f32,
     frames: u32,
+    min_votes: u32,
     views: crate::visibility::Views,
     eyes: Option<Vec<V>>,
 }
@@ -45,8 +58,16 @@ impl Volume {
             blocks: HashMap::new(),
             size,
             frames: 0,
+            min_votes: 2,
             views: Default::default(),
             eyes: None,
+        })
+    }
+    /// Require repeated support once the live preview has warmed up.
+    pub fn preview(size: f32) -> Result<Self> {
+        Ok(Self {
+            min_votes: 4,
+            ..Self::new(size)?
         })
     }
     /// Reject single-view sheets on offline replay. Require separated camera centers.
@@ -64,7 +85,7 @@ impl Volume {
         if self.eyes.is_some() && (!v.baseline || v.n < 6) {
             return None;
         }
-        (v.n >= self.frames.min(2)).then_some(v.d)
+        (v.n >= self.frames.min(self.min_votes)).then_some(v.d)
     }
     /// One vote per voxel per view, in grid units. Positive faces the observing camera.
     pub fn integrate(&mut self, pose: Pose, points: &[V]) -> Result<()> {
@@ -149,6 +170,7 @@ impl Volume {
             size,
             blocks: HashMap::new(),
             frames: 2,
+            min_votes: 2,
             views: Default::default(),
             eyes: None,
         }
@@ -173,7 +195,7 @@ impl Volume {
         let mut edges = Vec::new();
         for (&key, b) in &self.blocks {
             for (i, s) in b.iter().enumerate() {
-                if s.n < self.frames.min(2)
+                if s.n < self.frames.min(self.min_votes)
                     || s.d.abs() > 2.
                     || (self.eyes.is_some() && (!s.baseline || s.n < 6))
                 {

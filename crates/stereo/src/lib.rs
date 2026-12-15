@@ -10,6 +10,7 @@ mod matching;
 pub mod native;
 #[cfg(test)]
 mod phase_test;
+mod relief;
 mod tabletop;
 pub mod tracking;
 mod visibility;
@@ -48,6 +49,7 @@ pub struct Model {
     axes: Matrix3<f64>,
     right: Matrix3<f64>,
     lens: [[f64; 9]; 2],
+    texture: ([f64; 9], Matrix3<f64>, V),
     pub baseline: f64,
 }
 #[derive(Clone, Copy, Debug)]
@@ -83,7 +85,23 @@ impl Model {
             right,
             baseline: b.norm(),
             lens: [r.lenses[0], r.lenses[1]],
+            texture: (
+                r.lenses[2],
+                rotation(r.extrinsics[1]).into_inner(),
+                translation(r.extrinsics[1]),
+            ),
         })
+    }
+    /// Native world point to raw color sensor coordinates and optical depth.
+    pub fn texture_pixel(&self, view: &View, world: [f32; 3]) -> Option<[f32; 3]> {
+        let (lens, r, t) = &self.texture;
+        let p =
+            r * (self.axes * (view.axes * Vector3::from(world) + view.offset).cast::<f64>()) + t;
+        if p.z <= 1. {
+            return None;
+        }
+        let [x, y] = distort(*lens, p.x / p.z, p.y / p.z);
+        (x.is_finite() && y.is_finite()).then_some([x as f32, y as f32, p.z as f32])
     }
     fn basis(&self, k: usize) -> Matrix3<f64> {
         if k == 0 {

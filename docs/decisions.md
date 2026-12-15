@@ -235,3 +235,7 @@ Use every scheduled slot to judge continuity, and score measured-pose coverage s
 ## E118 · D14.11 physical validation
 
 Keep exposure limits unchanged. Time-based light shutdown can precede processing buffered frames. Direct timed scans use device slots with verified optical response to drain trailing data. Preserve preview, pause and stop behavior. Validate on hardware next.
+
+## E119 - PCB inspection
+
+Keep photo overlay separate from measured depth. Preserve holes. Match confidence alone overlaps heavily between PCB and suspected ghost. Use repeated support for preview without changing tracking input. Do not rescale from a nominal footprint or equate grid pitch with absolute accuracy.

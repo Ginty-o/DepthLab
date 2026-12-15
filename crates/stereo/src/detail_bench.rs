@@ -56,24 +56,56 @@ fn pair(seed: u32, offset: f32, blur: bool, heights: &[f32; 5]) -> (Vec<u8>, Vec
     }
     (l, r)
 }
+// Independently sample a continuous pattern at the two optical centers.
+// The right eye is never formed by interpolating the sampled left image.
+fn noisy_pair(seed: u32, offset: f32) -> (Vec<u8>, Vec<u8>) {
+    let mut l = vec![0; 1536 * 1263];
+    let mut r = l.clone();
+    let mut state = seed + 1;
+    let mut rnd = || {
+        state ^= state << 13;
+        state ^= state >> 17;
+        state ^= state << 5;
+        state as f32 / u32::MAX as f32
+    };
+    for y in 320..640 {
+        let d = F * 96. / (Z - height(y, &MICRO) - offset);
+        let k = [0.35 + rnd() * 0.3, 0.75 + rnd() * 0.4, 1.2 + rnd() * 0.35];
+        let phase = k.map(|_| 6. * rnd());
+        for (image, shift, start) in [(&mut l, 0., 620), (&mut r, d, 100)] {
+            for i in start..start + 680 {
+                let x = i as f32 + shift;
+                let signal = if (730.0..780.0).contains(&x) {
+                    0.
+                } else {
+                    (0..3).map(|j| 26. * (x * k[j] + phase[j]).sin()).sum()
+                };
+                image[(y - 1) * 1536 + i] = (110. + signal + 6. * (rnd() - 0.5)).round() as u8;
+            }
+        }
+    }
+    (l, r)
+}
 fn median(a: &mut [f32]) -> f32 {
     a.sort_by(f32::total_cmp);
     a.get(a.len() / 2).copied().unwrap_or(f32::NAN)
 }
 pub fn run() -> Result<()> {
     println!("Ideal texture / static");
-    trial(false, 0.1, false)?;
+    trial(false, 0.1, false, false)?;
     println!("Horizontal blur / known axial motion");
-    trial(true, 0.1, false)?;
+    trial(true, 0.1, false, false)?;
     for blur in [false, true] {
         println!("50 micron staircase / blur and axial motion {blur}");
-        trial(blur, 0.05, false)?;
+        trial(blur, 0.05, false, false)?;
         println!("Adaptive 50 micron staircase / blur and axial motion {blur}");
-        trial(blur, 0.05, true)?;
+        trial(blur, 0.05, true, false)?;
     }
+    println!("Independent optical sampling / noise / axial motion");
+    trial(true, 0.05, true, true)?;
     Ok(())
 }
-fn trial(blur: bool, pitch: f32, adaptive: bool) -> Result<()> {
+fn trial(blur: bool, pitch: f32, adaptive: bool, noisy: bool) -> Result<()> {
     let micro = pitch < 0.1;
     let heights = if micro { MICRO } else { HEIGHTS };
     let mut rig = depthlab_calibration::synthetic::reference();
@@ -96,7 +128,11 @@ fn trial(blur: bool, pitch: f32, adaptive: bool) -> Result<()> {
     )?;
     for seed in 0..8 {
         let offset = if blur { (seed as f32 - 3.5) * 0.18 } else { 0. };
-        let (l, r) = pair(seed * 12458 + 6927, offset, blur, &heights);
+        let (l, r) = if noisy {
+            noisy_pair(seed, offset)
+        } else {
+            pair(seed * 12458 + 6927, offset, blur, &heights)
+        };
         let mut pose = Pose::identity();
         pose.translation.vector.z = offset;
         solver.add(&m, &l, &r, pose)?;
@@ -141,7 +177,17 @@ fn trial(blur: bool, pitch: f32, adaptive: bool) -> Result<()> {
         errors[errors.len() / 2],
         errors[errors.len() * 95 / 100]
     );
-    if errors[errors.len() * 95 / 100] > if blur { 0.12 } else { 0.04 } {
+    if errors[errors.len() * 95 / 100]
+        > if noisy {
+            0.05
+        } else if adaptive {
+            0.025
+        } else if blur {
+            0.12
+        } else {
+            0.04
+        }
+    {
         return Err("step error distribution regression".into());
     }
     if micro {

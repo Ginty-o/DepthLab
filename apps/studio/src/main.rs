@@ -9,6 +9,7 @@ mod live;
 mod marker_track;
 mod navigation;
 mod optimize;
+mod photo;
 mod project;
 mod recover;
 mod review;

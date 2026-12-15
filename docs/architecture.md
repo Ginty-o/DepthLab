@@ -161,3 +161,7 @@ Studio live.rs and single-take scan.rs call stereo/hybrid::navigate::Navigator w
 ## E118 · D14.11 physical validation
 
 Studio timed_pair uses wrapping stereo frame IDs and a fixed 40 Hz schedule for direct RapidFill. The worker may process buffered measurements after stage 5 with confirmed illumination response. Pause disables tail processing and cancellation suppresses acceptance. No transport changes.
+
+## E119 - PCB inspection
+
+Native fractional stereo and reverse verification feed the fine volume. The optional relief extractor pools crossings across slabs in a bounded XY array. Studio owns ROI and stride. A photo sidecar uses one synchronized raw packet with rig projection. Only the independent live fusion worker uses the preview vote policy. See [D15](d15.md).

@@ -916,6 +916,13 @@ pub fn audit(root: &Path, path: &Path, hybrid: bool, output: Option<&Path>) -> R
     if let Some(mut scene) = s.fusion.lock().unwrap().surface.take()
         && let Some(view) = s.view
     {
+        if let Some(path) = output {
+            let mesh = depthlab_stereo::tracking::Mesh {
+                vertices: scene.points.iter().map(|p| p.xyz.into()).collect(),
+                faces: scene.faces.clone(),
+            };
+            mesh.save(&path.with_extension("preview.ply"))?;
+        }
         scene.scanner_view(view);
         let mut times = Vec::new();
         for _ in 0..30 {

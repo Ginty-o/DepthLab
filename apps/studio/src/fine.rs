@@ -37,7 +37,17 @@ pub(super) fn row(line: &str, id: u32, tick: u32) -> Result<Option<Pose>> {
     p.rotation = depthlab_stereo::native::rotation([vals[3], vals[4], vals[5], vals[6]]);
     Ok(Some(p))
 }
-pub fn run(root: &Path, args: &[String], adaptive: bool) -> Result<()> {
+pub struct Settings {
+    pub stride: usize,
+    pub plane: Option<[f32; 6]>,
+    pub relief: bool,
+    pub photo: Option<u32>,
+}
+pub fn run(root: &Path, args: &[String], adaptive: bool, relief: bool) -> Result<()> {
+    let (args, photo) = match args {
+        [head @ .., key, id] if key == "--photo" && relief => (head, Some(id.parse()?)),
+        _ => (args, None),
+    };
     let (args, plane) = if args.len() == 18 {
         let mut values = [0.; 6];
         for (a, b) in values.iter_mut().zip(&args[12..]) {
@@ -63,7 +73,7 @@ pub fn run(root: &Path, args: &[String], adaptive: bool) -> Result<()> {
     ] = args
     else {
         return Err(
-            "--fine TAKE.dlfr TAKE.poses.csv NEW.ply PITCH MIB STRIDE X0 X1 Y0 Y1 Z0 Z1 [CX CY CZ NX NY NZ]".into(),
+            "--fine, --relief or --refine TAKE.dlfr TAKE.poses.csv NEW.ply PITCH MIB STRIDE X0 X1 Y0 Y1 Z0 Z1 [CX CY CZ NX NY NZ] [--photo ID for relief]".into(),
         );
     };
     let region = Region {
@@ -84,7 +94,12 @@ pub fn run(root: &Path, args: &[String], adaptive: bool) -> Result<()> {
         Path::new(poses),
         Path::new(out),
         region,
-        (stride, plane),
+        Settings {
+            stride,
+            plane,
+            relief,
+            photo,
+        },
         &Default::default(),
     )
     .map(drop)
@@ -95,13 +110,18 @@ pub fn build(
     poses: &Path,
     out: &Path,
     region: Region,
-    settings: (usize, Option<[f32; 6]>),
+    settings: Settings,
     progress: &std::sync::atomic::AtomicUsize,
 ) -> Result<super::viewport::Scene> {
-    let (stride, plane) = settings;
+    let Settings {
+        stride,
+        plane,
+        relief,
+        photo,
+    } = settings;
     let dims = region.shape()?;
     if out.extension().is_none_or(|x| x != "ply")
-        || ["ply", "png", "fine.txt"]
+        || ["ply", "png", "fine.txt", "photo.ply"]
             .iter()
             .any(|s| out.with_extension(s).exists())
     {
@@ -127,15 +147,20 @@ pub fn build(
     let mut info = format!("crop {region:?} shape {dims:?} stride {stride} plane {plane:?}\n");
     println!("{info}");
     let start = std::time::Instant::now();
+    let mut color = super::photo::Frame::default();
     let report = session::replay(File::open(take)?, |_, e| {
-        if let Event::Usb(f) = e
-            && let Some(p) = pairs.accept(f)?
-        {
-            let pose = row(
-                rows.next().ok_or("truncated poses")?,
-                p.left.id,
-                p.left.tick,
-            )?;
+        let Event::Usb(f) = e else { return Ok(()) };
+        if f.channel == 2 && photo == Some(f.id) {
+            color.capture(f.ticks, f.packet)?;
+        }
+        if let Some(p) = pairs.accept(f)? {
+            let line = rows.next().ok_or("truncated poses")?;
+            let pose = row(line, p.left.id, p.left.tick)?;
+            if let (Some(id), Some(pos)) = (photo, pose)
+                && line.split(',').nth(16).and_then(|s| s.parse::<u32>().ok()) == Some(id)
+            {
+                color.match_pose(p.left.tick, pos)?;
+            }
             if let Some(pose) = pose {
                 accepted += 1;
                 if (accepted - 1).is_multiple_of(stride) {
@@ -162,7 +187,7 @@ pub fn build(
         return Err("single Rapid recording required".into());
     }
     let count = native.frames;
-    let (mesh, stats) = native.finish_report()?;
+    let (mesh, stats) = native.surface(relief)?;
     info += &stats;
     info += &format!(
         "{count}/{accepted} views, {} vertices, {} triangles, {:.2}s\n",
@@ -170,6 +195,12 @@ pub fn build(
         mesh.faces.len(),
         start.elapsed().as_secs_f32()
     );
+    if let Some(id) = photo {
+        let visible = color.save(&model, &mesh, &out.with_extension("photo.ply"))?;
+        info += &format!(
+            "Texture frame {id} projected on {visible} vertices. Gray means no sample. Approximate alignment only.\n"
+        );
+    }
     mesh.save(out)?;
     let mut scene = super::scan::render(mesh);
     if let Some([x, y, z, ..]) = plane {

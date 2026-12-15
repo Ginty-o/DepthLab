@@ -100,3 +100,7 @@ With Marker assist enabled on one USB RapidFill take, Finish now produces a meas
 ## E118 · D14.11 physical validation
 
 For a 30-second direct RapidFill take, Guide 30 s validation sweep shows motion cues timed from light start. The physical trace scorer accepts --physical for unpaused full sweeps. Check the raw timing summary and mapping window independently.
+
+## E119 - PCB inspection
+
+Choose Shallow relief in the offline crop panel for a surface facing the first view. Use 0.10 mm for the board, 0.05 for a small region. Stride 1 uses all accepted views. The oriented --relief CLI adds optional --photo ID for a separate colored PLY. See [D15](d15.md) for usage, viewer and validation limits.

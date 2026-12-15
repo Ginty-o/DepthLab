@@ -20,9 +20,21 @@ fn integrate(@builtin(global_invocation_id) id:vec3u){
  if(a.x<=0.){return;}
  let xr=xy.x-i32(round(a.x));
  if(xr<0||xr>=1536){return;}
- let reverse=field[N+xy.y*1536+xr].x;
- if(abs(reverse-a.x)>1.1){return;}
- let z=p.config.x/a.x;
+ // Evaluate the reciprocal correspondence at fractional right x.
+ let rx=f32(xy.x)-a.x;
+ let k=i32(floor(rx));
+ if(k<0||k>=1535){return;}
+ let r0=field[N+xy.y*1536+k];
+ let r1=field[N+xy.y*1536+k+1];
+ var r=field[N+xy.y*1536+xr];
+ let continuous=abs(r0.x-r1.x)<1. && min(r0.x,r1.x)>0.;
+ if(continuous){r=mix(r0,r1,fract(rx));}
+ let err=abs(a.x-r.x);
+ let tolerance=clamp(0.32+2.*(a.z+r.z),0.45,0.95);
+ if(r.x<=0.||err>tolerance){return;}
+ let certainty=clamp(1.-0.65*err/tolerance,0.25,1.)*sqrt(a.w*r.w);
+ let disparity=select(a.x,mix(a.x,r.x,clamp(a.z/(a.z+r.z+0.001),0.2,0.8)),continuous);
+ let z=p.config.x/disparity;
  let residual=(z-q.z)/p.origin.w;
  // Fine pitch must not narrow the observation band below the stereo noise floor.
  let scale=max(0.1,p.origin.w);
@@ -34,7 +46,7 @@ fn integrate(@builtin(global_invocation_id) id:vec3u){
  let index=(id.x+p.shape.x*(id.y+p.shape.y*id.z))*p.shape.w;
  let old=voxels[index];
  let noise=a.z*z/a.x;
- var weight=clamp(a.y/(1.+noise*noise/(scale*scale)),0.25,1.);
+ var weight=clamp(sqrt(a.y*r.y)*certainty/(1.+noise*noise/(scale*scale)),0.25,1.);
  if(p.shape.w==2u){
    // Shift and add at the projected subpixel phase. Narrow the footprint
    // where the output grid samples well below one pixel.

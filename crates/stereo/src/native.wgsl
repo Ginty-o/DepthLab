@@ -89,8 +89,28 @@ fn refine(@builtin(global_invocation_id) id:vec3u) {
  let diff=scores[bi+1]-scores[bi-1];
  let parab=diff*0.5/curve;
  let triangular=diff/max(0.001,best-min(scores[bi-1],scores[bi+1])+abs(diff));
- let fraction=clamp(mix(parab,triangular,smoothstep(0.55,1.25,curve+abs(diff))),-0.5,0.5);
+ let initial=clamp(mix(parab,triangular,smoothstep(0.55,1.25,curve+abs(diff))),-0.5,0.5);
+ // Solve ZNCC on the intensity segment between the winner and its
+ // stronger neighbor. This models subpixel phase before peak fitting.
+ let dir=select(-1,1,diff>=0.);
+ let base=y*W+xt+(1-side)*N+signD*(bi-5);
+ var sb=0.;var sg=0.;var bb=0.;var bg=0.;var gg=0.;var ab=0.;var ag=0.;
+ for(var k=0;k<ns;k++){
+   let j=base+offset[k];
+   let b=images[j];
+   let g=images[j+dir*signD]-b;
+   sb+=b;sg+=g;bb+=b*b;bg+=b*g;gg+=g*g;ab+=refpix[k]*b;ag+=refpix[k]*g;
+ }
+ let m=f32(ns);
+ let var_b=m*bb-sb*sb;let w=m*gg-sg*sg;let h=m*bg-sb*sg;
+ let p=m*ab-sum*sb;let q=m*ag-sum*sg;
+ let den=p*w-q*h;
+ let t=clamp((q*var_b-p*h)/max(den,1.),0.,0.5);
+ let fitted=(p+t*q)*inverseSqrt(max(1.,vl*(var_b+t*(2.*h+t*w))));
+ let valid=den>1. && fitted>=best && abs(f32(dir)*t-initial)<0.24;
+ let fraction=select(initial,mix(initial,f32(dir)*t,0.75),valid);
+ let quality=select(best,min(1.,fitted),valid);
  // Local curvature proxy in disparity pixels, not a calibrated standard deviation.
- let sigma=sqrt(max(0.0001,1.-best)/(f32(ns)*curve));
- matches[idx]=vec4f(f32(center+bi-5)+fraction,min(best,1.),sigma,f32(step));
+ let sigma=sqrt(max(0.0001,1.-quality)/(f32(ns)*curve));
+ matches[idx]=vec4f(f32(center+bi-5)+fraction,min(quality,1.),sigma,clamp((best-second)*5.,0.2,1.));
 }

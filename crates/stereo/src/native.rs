@@ -202,15 +202,32 @@ impl Native {
         let field = bytemuck::cast_slice::<u8, [f32; 4]>(&bytes);
         let mut cloud = vec![];
         let mut sigma = vec![];
-        for (i, &[disp, c, s, _]) in field[..N].iter().enumerate() {
-            if disp <= 0.
-                || (i % 1536) < disp.round() as usize
-                || (field[N + i - disp.round() as usize][0] - disp).abs() > 1.1
-            {
-                continue;
-            }
+        for (i, &[disp, c, s, uniqueness]) in field[..N].iter().enumerate() {
             let x = i % 1536;
             let y = i / 1536;
+            let rx = x as f32 - disp;
+            if disp <= 0. || rx < 0. || x == 0 || x >= 1535 || y == 0 || y >= 1263 {
+                continue;
+            }
+            let k = N + i - x + rx as usize;
+            let (a, b) = (field[k], field[k + 1]);
+            let continuous = (a[0] - b[0]).abs() < 1. && a[0].min(b[0]) > 0.;
+            let r = if continuous {
+                std::array::from_fn(|j| a[j] + rx.fract() * (b[j] - a[j]))
+            } else {
+                field[N + i - disp.round() as usize]
+            };
+            let tolerance = (0.32 + 2. * (s + r[2])).clamp(0.45, 0.95);
+            let err = (disp - r[0]).abs();
+            if r[0] <= 0. || err > tolerance {
+                continue;
+            }
+            let certainty = (1. - 0.65 * err / tolerance) * (uniqueness * r[3]).sqrt();
+            let disp = if continuous {
+                disp + (r[0] - disp) * (s / (s + r[2] + 0.001)).clamp(0.2, 0.8)
+            } else {
+                disp
+            };
             if [1, 1536].iter().any(|&k| {
                 (field[i - k][0] - disp)
                     .abs()
@@ -224,7 +241,7 @@ impl Native {
                 .cast::<f32>();
             cloud.push(Point {
                 xyz: xyz.into(),
-                confidence: c,
+                confidence: (c * r[1]).sqrt() * certainty,
                 intensity: 0,
             });
             sigma.push(s * (1320. * m.baseline) as f32 / (disp * disp));
@@ -240,11 +257,14 @@ impl Native {
         self.finish_report().map(|p| p.0)
     }
     pub fn finish_report(self) -> Result<(Mesh, String)> {
+        self.surface(false)
+    }
+    pub fn surface(self, relief: bool) -> Result<(Mesh, String)> {
         if self.frames < 3 {
             return Err("need at least 3 observations".into());
         }
         self.volume
-            .finish(&self.gpu.device, &self.gpu.queue, self.frames)
+            .finish(&self.gpu.device, &self.gpu.queue, self.frames, relief)
     }
 }
 pub fn rotation([x, y, z, w]: [f32; 4]) -> nalgebra::UnitQuaternion<f32> {

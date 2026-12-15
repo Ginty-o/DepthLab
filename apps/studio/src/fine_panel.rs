@@ -21,6 +21,8 @@ pub struct Panel {
     out: PathBuf,
     error: String,
     optimize: bool,
+    relief: bool,
+    stride: usize,
     summary: String,
 }
 fn bounds([a, b]: [[f32; 3]; 2]) -> Region {
@@ -45,6 +47,8 @@ impl Panel {
             out: Default::default(),
             error: String::new(),
             optimize: false,
+            relief: false,
+            stride: 1,
             summary: String::new(),
         }
     }
@@ -123,7 +127,17 @@ impl Panel {
             );
         }
         ui.checkbox(&mut self.optimize, "Optimize trajectory and check loops");
-        ui.checkbox(&mut self.region.adaptive, "Subpixel fusion · experimental");
+        ui.checkbox(
+            &mut self.relief,
+            "Shallow relief · one surface per XY column",
+        );
+        if self.relief {
+            self.region.adaptive = true;
+            ui.small("Use for a front-facing board. Hidden layers and undercuts are discarded.");
+        } else {
+            ui.checkbox(&mut self.region.adaptive, "Subpixel fusion · experimental");
+        }
+        ui.add(Slider::new(&mut self.stride, 1..=12).text("Use every Nth accepted view"));
         ui.small("Smaller voxels cost memory. Pitch does not guarantee accuracy.");
         ui.add(Slider::new(&mut self.region.budget_mib, 64..=1024).text("Volume limit (MiB)"));
         match self.region.shape() {
@@ -154,6 +168,12 @@ impl Panel {
                         root.to_owned(),
                     );
                     let optimize = self.optimize;
+                    let settings = super::fine::Settings {
+                        stride: self.stride,
+                        plane: None,
+                        relief: self.relief,
+                        photo: None,
+                    };
                     self.job = Some(thread::spawn(move || {
                         let poses = if optimize {
                             let dst = out.with_extension("poses.csv");
@@ -169,7 +189,7 @@ impl Panel {
                         } else {
                             poses
                         };
-                        super::fine::build(&root, &take, &poses, &out, region, (1, None), &progress)
+                        super::fine::build(&root, &take, &poses, &out, region, settings, &progress)
                             .map_err(|e| e.to_string())
                     }));
                     ui.ctx().request_repaint();

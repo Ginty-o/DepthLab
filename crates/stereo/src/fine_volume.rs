@@ -130,7 +130,13 @@ impl Fine {
             pass.dispatch_workgroups(w.div_ceil(8), h.div_ceil(8), s.depth.div_ceil(4));
         }
     }
-    pub fn finish(self, d: &Device, q: &Queue, frames: usize) -> Result<(Mesh, String)> {
+    pub fn finish(
+        self,
+        d: &Device,
+        q: &Queue,
+        frames: usize,
+        relief: bool,
+    ) -> Result<(Mesh, String)> {
         // Sub-0.1 crops are intended for repeated views. Discard weak secondary sheets.
         let min_weight = if self.region.pitch < 0.1 {
             (frames as f32 * 0.025)
@@ -145,12 +151,20 @@ impl Fine {
         let stride = 1 + usize::from(self.region.adaptive);
         let mut map = Volume::import_fine(self.region.pitch);
         let [w, h, _] = self.dims;
+        if relief && (!self.region.adaptive || w * h > 4000000) {
+            return Err("relief requires adaptive fusion and at most four million columns".into());
+        }
+        let mut sheet = relief.then(|| crate::relief::Relief::new(w as usize, h as usize));
         for s in self.slabs {
             let bytes = readback(d, q, &s.data, &self.read, s.data.size())?;
             for (i, cell) in bytemuck::cast_slice::<u8, [f32; 2]>(&bytes)
                 .chunks_exact(stride)
                 .enumerate()
             {
+                if let Some(sheet) = sheet.as_mut() {
+                    sheet.push(i % (w * h) as usize, s.z + i as u32 / (w * h), cell);
+                    continue;
+                }
                 let [sum, weight] = cell[0];
                 if self.region.adaptive {
                     if weight < 1.5 {
@@ -182,7 +196,11 @@ impl Fine {
             drop(bytes);
             self.read.unmap();
         }
-        let mut mesh = map.extract();
+        let mut mesh = if let Some(sheet) = sheet {
+            sheet.mesh(self.region)
+        } else {
+            map.extract()
+        };
         for v in &mut mesh.vertices {
             *v += nalgebra::Vector3::from(self.region.min);
             if let Some(p) = self.plane {
@@ -192,7 +210,9 @@ impl Fine {
         if mesh.faces.is_empty() {
             return Err("no supported surface within crop".into());
         }
-        let stats = if self.region.adaptive {
+        let stats = if relief {
+            "Single supported surface per local XY column\n".into()
+        } else if self.region.adaptive {
             format!(
                 "near-surface voxels {support}, at least four phase bins {diverse}, clipped residual scatter RMS {:.5}\n",
                 self.region.pitch as f64 * (scatter / support.max(1) as f64).sqrt()

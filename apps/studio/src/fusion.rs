@@ -30,7 +30,7 @@ impl Worker {
     pub fn start(m: Arc<Model>, feed: Feed, cache: Option<Arc<Volume>>) -> Self {
         let (tx, rx) = mpsc::sync_channel::<(Pose, Vec<Point>)>(2);
         let task = thread::spawn(move || {
-            let mut map = cache.unwrap_or_else(|| Arc::new(Volume::new(2.5).unwrap()));
+            let mut map = cache.unwrap_or_else(|| Arc::new(Volume::preview(2.5).unwrap()));
             let mut count = 0;
             let publish = |v: &Volume| {
                 let mesh = v.mesh(&m);
@@ -69,7 +69,7 @@ impl Worker {
         let pts: Vec<_> = points
             .iter()
             .step_by(3)
-            .filter(|p| p.xyz[2] <= far)
+            .filter(|p| p.xyz[2] <= far && p.confidence >= 0.84)
             .copied()
             .collect();
         if pts.len() >= 500 && self.tx.try_send((pose, pts)).is_err() {

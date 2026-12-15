@@ -58,7 +58,7 @@ fn phase_recovery() {
             volume.integrate(q, &mut enc, &m, Pose::translation(dx, dy, 0.));
             q.submit([enc.finish()]);
         }
-        let (mesh, stats) = volume.finish(d, q, 16).unwrap();
+        let (mesh, stats) = volume.finish(d, q, 16, false).unwrap();
         let mut sum = 0.;
         let mut bins = [false; 150];
         for p in &mesh.vertices {
