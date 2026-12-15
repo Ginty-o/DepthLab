@@ -125,3 +125,7 @@ Live depth uses the existing two GPU passes in each direction. Studio scan rebui
 ## E107 - D10.6 through D10.8 native detail
 
 Studio fine_panel owns an offline worker after single-take Finish. fine joins a verified Rapid replay with the pose CSV. Stereo native owns cached remapping, compute pipelines and bidirectional fields. fine_volume projects bounded GPU slabs and hands supported samples to CPU surface nets. detail_bench exercises these stages without a device. Live acquisition is unchanged.
+
+## E109 - Offline pose and subpixel refinement
+
+Studio optimize validates the recording against the pose table and builds keyframes. stereo tracking/graph uses existing ICP and optimizes the trajectory. Studio marker_track produces an independent pose table using stereo markers and the core ring detector. Fine crop can run optimize and adaptive GPU fusion in sequence. See [D11](refinement.md).

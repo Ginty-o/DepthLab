@@ -62,16 +62,18 @@ fn median(a: &mut [f32]) -> f32 {
 }
 pub fn run() -> Result<()> {
     println!("Ideal texture / static");
-    trial(false, 0.1)?;
+    trial(false, 0.1, false)?;
     println!("Horizontal blur / known axial motion");
-    trial(true, 0.1)?;
+    trial(true, 0.1, false)?;
     for blur in [false, true] {
         println!("50 micron staircase / blur and axial motion {blur}");
-        trial(blur, 0.05)?;
+        trial(blur, 0.05, false)?;
+        println!("Adaptive 50 micron staircase / blur and axial motion {blur}");
+        trial(blur, 0.05, true)?;
     }
     Ok(())
 }
-fn trial(blur: bool, pitch: f32) -> Result<()> {
+fn trial(blur: bool, pitch: f32, adaptive: bool) -> Result<()> {
     let micro = pitch < 0.1;
     let heights = if micro { MICRO } else { HEIGHTS };
     let mut rig = depthlab_calibration::synthetic::reference();
@@ -88,7 +90,8 @@ fn trial(blur: bool, pitch: f32) -> Result<()> {
                 [15., 82., 265.]
             },
             pitch,
-            budget_mib: 128,
+            budget_mib: 192,
+            adaptive,
         },
     )?;
     for seed in 0..8 {

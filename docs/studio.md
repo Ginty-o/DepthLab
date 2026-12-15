@@ -72,3 +72,7 @@ After single-take Finish, pick two corners on the displayed surface and use Fine
 ## E108 - Experimental 50 µm grid
 
 Fine crop now offers experimental 0.05 sampling. See [limits and benchmark](native.md). Use a small, repeatedly observed crop.
+
+## E109 - Offline pose and subpixel refinement
+
+Fine crop offers independent trajectory and subpixel options for single-take rebuilds. CLI supports --optimize, --marker-track, --board-motion and --refine. See [D11 workflow](refinement.md).

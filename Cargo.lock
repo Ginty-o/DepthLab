@@ -388,6 +388,7 @@ version = "0.1.0"
 dependencies = [
  "bytemuck",
  "depthlab-calibration",
+ "depthlab-core",
  "nalgebra",
  "pollster",
  "wgpu",

@@ -12,7 +12,8 @@ fn integrate(@builtin(global_invocation_id) id:vec3u){
  let world=vec4f(p.origin.xyz+p.origin.w*vec3f(id),1.);
  let q=vec3f(dot(p.row0,world),dot(p.row1,world),dot(p.row2,world));
  if(q.z<=1.){return;}
- let xy=vec2i(round(q.xy*1320./q.z+vec2f(768.,632.)));
+ let pixel=q.xy*1320./q.z+vec2f(768.,632.);
+ let xy=vec2i(round(pixel));
  if(any(xy<vec2i(1))||xy.x>=1535||xy.y>=1263){return;}
  let i=xy.y*1536+xy.x;
  let a=field[i];
@@ -30,9 +31,26 @@ fn integrate(@builtin(global_invocation_id) id:vec3u){
  let h=min(abs(field[i-1].x-a.x),abs(field[i+1].x-a.x));
  let v=min(abs(field[i-1536].x-a.x),abs(field[i+1536].x-a.x));
  if(h>1.6||v>1.6){return;}
- let index=id.x+p.shape.x*(id.y+p.shape.y*id.z);
+ let index=(id.x+p.shape.x*(id.y+p.shape.y*id.z))*p.shape.w;
  let old=voxels[index];
  let noise=a.z*z/a.x;
- let weight=clamp(a.y/(1.+noise*noise/(scale*scale)),0.25,1.);
+ var weight=clamp(a.y/(1.+noise*noise/(scale*scale)),0.25,1.);
+ if(p.shape.w==2u){
+   // Shift and add at the projected subpixel phase. Narrow the footprint
+   // where the output grid samples well below one pixel.
+   let offset=pixel-vec2f(xy);
+   let width=clamp(p.origin.w*1320./q.z,0.25,0.55);
+   // Keep edge-of-pixel support on stationary patches without inventing phase diversity.
+   let kernel=max(0.14,exp(-0.5*dot(offset,offset)/(width*width)));
+   let delta=clamp(residual,-3.,3.);
+   let info=voxels[index+1u];
+   let mean=old.x/max(old.y,0.001);
+   let variance=max(0.,info.x/max(old.y,0.001)-mean*mean);
+   let robust=select(1.,1./(1.+(delta-mean)*(delta-mean)/(4.+4.*variance)),old.y>4.);
+   weight*=kernel*robust;
+   let bin=vec2u(clamp(floor((offset+0.5)*4.),vec2f(0.),vec2f(3.)));
+   let mask=u32(info.y)|(1u<<(bin.x+bin.y*4u));
+   voxels[index+1u]=vec2f(info.x+weight*delta*delta,f32(mask));
+ }
  voxels[index]=old+vec2f(clamp(residual,-3.,3.)*weight,weight);
 }

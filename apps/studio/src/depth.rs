@@ -69,8 +69,11 @@ pub fn planes(path: &Path, index: usize) -> Result<(Vec<u8>, Vec<u8>)> {
 }
 pub fn cli(root: &Path, args: &[String]) -> Result<()> {
     match args {
+ [arg,take,csv,out] if arg=="--optimize"=>crate::optimize::run(root,Path::new(take),Path::new(csv),Path::new(out))?,
+ [arg,take,stride,out] if arg=="--marker-track"=>crate::marker_track::run(root,Path::new(take),stride.parse()?,Path::new(out))?,
+ [arg,dir] if arg=="--board-motion"=>depthlab_stereo::markers::board_motion(&model(root)?,Path::new(dir))?,
  [arg] if arg=="--detail-bench"=>depthlab_stereo::detail_bench::run()?,
- [arg,tail @ ..] if arg=="--fine"=>crate::fine::run(root,tail)?,
+ [arg,tail @ ..] if arg=="--fine"||arg=="--refine"=>crate::fine::run(root,tail,arg=="--refine")?,
  [arg,path,index,out] if arg=="--texture-view"=>{
      let take = crate::review::Take::open(Path::new(path))?;
      let frame=take.cameras[2].get(index.parse::<usize>()?).ok_or("texture index out of range")?;
@@ -153,7 +156,7 @@ pub fn cli(root: &Path, args: &[String]) -> Result<()> {
             );
             depthlab_stereo::export(Path::new(dest), &p)?;
         }
-        _ => return Err("Use --stress-scan FILE, --mesh FILE NEW.ply, --rate-test FILE FIRST, --cloud FILE INDEX NEW.ply, --stationary FILE FIRST NEW.ply, --preview FILE INDEX NEW.png, --benchmark FILE INDEX, --replay-depth FILE or --board-check CSV...".into()),
+        _ => return Err("Use --optimize TAKE POSES NEW.csv, --marker-track TAKE STRIDE NEW.csv, --board-motion DIR, --refine TAKE POSES NEW.ply PITCH MIB STRIDE X0 X1 Y0 Y1 Z0 Z1, --stress-scan FILE, --mesh FILE NEW.ply, --rate-test FILE FIRST, --cloud FILE INDEX NEW.ply, --stationary FILE FIRST NEW.ply, --preview FILE INDEX NEW.png, --benchmark FILE INDEX, --replay-depth FILE or --board-check CSV...".into()),
     }
     Ok(())
 }

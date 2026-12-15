@@ -103,3 +103,7 @@ Run python scripts/can-coverage.py BEFORE.ply AFTER.ply on uncropped E103 and E1
 ## E108 - Experimental 50 µm grid
 
 For sub-0.1 pitches, decouple the truncation band and confidence scale from grid spacing. See [fine fusion](native.md) and E108 in experiments.md for measured tradeoffs.
+
+## E109 - Offline pose and subpixel refinement
+
+The optional adaptive volume adds a second moment and 16-bit phase mask stored as a float for 16 bytes total per voxel. The slab planner and UI account for both. See [D11 fusion](refinement.md).

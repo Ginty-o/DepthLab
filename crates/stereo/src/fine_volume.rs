@@ -12,8 +12,12 @@ pub struct Region {
     pub max: [f32; 3],
     pub pitch: f32,
     pub budget_mib: u32,
+    pub adaptive: bool,
 }
 impl Region {
+    pub fn bytes_per_voxel(self) -> u64 {
+        if self.adaptive { 16 } else { 8 }
+    }
     pub fn shape(self) -> Result<[u32; 3]> {
         if !(0.05..=2.).contains(&self.pitch) || !(1..=1024).contains(&self.budget_mib) {
             return Err("pitch must be 0.05..2 and volume budget 1..1024 MiB".into());
@@ -31,7 +35,7 @@ impl Region {
             }
             *d += 1;
         }
-        let bytes = dims.iter().map(|&n| n as u64).product::<u64>() * 8;
+        let bytes = dims.iter().map(|&n| n as u64).product::<u64>() * self.bytes_per_voxel();
         if bytes > self.budget_mib as u64 * 1048576 {
             return Err(format!(
                 "volume needs {} MiB, reduce region or increase pitch",
@@ -60,7 +64,10 @@ impl Fine {
     pub fn new(device: &Device, field: &Buffer, region: Region) -> Result<Self> {
         let dims = region.shape()?;
         let pipe = compute(device, include_str!("fine.wgsl"), "integrate");
-        let layer = u64::from(dims[0]) * u64::from(dims[1]) * 8;
+        let layer = u64::from(dims[0]) * u64::from(dims[1]) * region.bytes_per_voxel();
+        if layer > device.limits().max_storage_buffer_binding_size {
+            return Err("crop plane exceeds GPU storage binding, shrink X or Y".into());
+        }
         let chunk = (64 * 1024 * 1024 / layer).max(1).min(dims[2] as u64) as u32;
         let read = buffer(
             device,
@@ -108,7 +115,7 @@ impl Fine {
                     view.offset[i],
                 ];
             }
-            params[3] = [w, h, s.depth, 0].map(f32::from_bits);
+            params[3] = [w, h, s.depth, 1 + u32::from(self.region.adaptive)].map(f32::from_bits);
             let [x, y, z] = self.region.min;
             params[4] = [x, y, z + s.z as f32 * self.region.pitch, self.region.pitch];
             params[5][0] = (1320. * m.baseline) as f32;
@@ -117,7 +124,7 @@ impl Fine {
             pass.dispatch_workgroups(w.div_ceil(8), h.div_ceil(8), s.depth.div_ceil(4));
         }
     }
-    pub fn finish(self, d: &Device, q: &Queue, frames: usize) -> Result<Mesh> {
+    pub fn finish(self, d: &Device, q: &Queue, frames: usize) -> Result<(Mesh, String)> {
         // Sub-0.1 crops are intended for repeated views. Discard weak secondary sheets.
         let min_weight = if self.region.pitch < 0.1 {
             (frames as f32 * 0.025)
@@ -126,15 +133,38 @@ impl Fine {
         } else {
             2.
         };
+        let mut support = 0u64;
+        let mut diverse = 0u64;
+        let mut scatter = 0f64;
+        let stride = 1 + usize::from(self.region.adaptive);
         let mut map = Volume::import_fine(self.region.pitch);
         let [w, h, _] = self.dims;
         for s in self.slabs {
             let bytes = readback(d, q, &s.data, &self.read, s.data.size())?;
-            for (i, &[sum, weight]) in bytemuck::cast_slice::<u8, [f32; 2]>(&bytes)
-                .iter()
+            for (i, cell) in bytemuck::cast_slice::<u8, [f32; 2]>(&bytes)
+                .chunks_exact(stride)
                 .enumerate()
             {
-                if weight < min_weight {
+                let [sum, weight] = cell[0];
+                if self.region.adaptive {
+                    if weight < 1.5 {
+                        continue;
+                    }
+                    let [sq, mask] = cell[1];
+                    let phases = (mask as u32).count_ones();
+                    let var = (sq / weight - (sum / weight).powi(2)).max(0.);
+                    // Budget more evidence for scattered rays or repeated phases.
+                    let needed =
+                        min_weight * 0.30 * (1. + var * 0.15) * if phases < 3 { 1.5 } else { 1. };
+                    if weight < needed {
+                        continue;
+                    }
+                    if sum.abs() <= weight {
+                        support += 1;
+                        diverse += u64::from(phases >= 4);
+                        scatter += var as f64;
+                    }
+                } else if weight < min_weight {
                     continue;
                 }
                 let i = i as u32;
@@ -153,7 +183,15 @@ impl Fine {
         if mesh.faces.is_empty() {
             return Err("no supported surface within crop".into());
         }
-        Ok(mesh)
+        let stats = if self.region.adaptive {
+            format!(
+                "near-surface voxels {support}, at least four phase bins {diverse}, clipped residual scatter RMS {:.5}\n",
+                self.region.pitch as f64 * (scatter / support.max(1) as f64).sqrt()
+            )
+        } else {
+            String::new()
+        };
+        Ok((mesh, stats))
     }
 }
 #[test]
@@ -163,12 +201,18 @@ fn bounded() {
         max: [100.; 3],
         pitch: 0.1,
         budget_mib: 512,
+        adaptive: false,
     };
     assert!(r.shape().is_err());
     r.max = [10.; 3];
     assert_eq!(r.shape().unwrap(), [101; 3]);
     r.pitch = 0.05;
     assert_eq!(r.shape().unwrap(), [201; 3]);
+    r.adaptive = true;
+    r.budget_mib = 64;
+    assert!(r.shape().is_err());
+    r.adaptive = false;
+    assert!(r.shape().is_ok());
     r.pitch = 0.049;
     assert!(r.shape().is_err());
     r.pitch = 0.1;

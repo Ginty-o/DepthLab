@@ -9,7 +9,7 @@ use depthlab_usb::{
 };
 use std::{fs::File, io::Write, path::Path};
 
-fn row(line: &str, id: u32, tick: u32) -> Result<Option<Pose>> {
+pub(super) fn row(line: &str, id: u32, tick: u32) -> Result<Option<Pose>> {
     let cols: Vec<_> = line.split(',').collect();
     if cols.len() < 16
         || cols[0].parse::<u32>()? != id
@@ -37,7 +37,7 @@ fn row(line: &str, id: u32, tick: u32) -> Result<Option<Pose>> {
     p.rotation = depthlab_stereo::native::rotation([vals[3], vals[4], vals[5], vals[6]]);
     Ok(Some(p))
 }
-pub fn run(root: &Path, args: &[String]) -> Result<()> {
+pub fn run(root: &Path, args: &[String], adaptive: bool) -> Result<()> {
     let [
         take,
         poses,
@@ -62,6 +62,7 @@ pub fn run(root: &Path, args: &[String]) -> Result<()> {
         max: [x1.parse()?, y1.parse()?, z1.parse()?],
         pitch: pitch.parse()?,
         budget_mib: budget.parse()?,
+        adaptive,
     };
 
     let stride = stride.parse::<usize>()?;
@@ -148,7 +149,8 @@ pub fn build(
         return Err("single Rapid recording required".into());
     }
     let count = native.frames;
-    let mesh = native.finish()?;
+    let (mesh, stats) = native.finish_report()?;
+    info += &stats;
     info += &format!(
         "{count}/{accepted} views, {} vertices, {} triangles, {:.2}s\n",
         mesh.vertices.len(),

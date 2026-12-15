@@ -5,6 +5,7 @@ version.workspace=true
 publish.workspace=true
 
 [dependencies]
+depthlab-core={path="../core"}
 depthlab-calibration={path="../calibration"}
 nalgebra={version="0.34",default-features=false,features=["std"]}
 

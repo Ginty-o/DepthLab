@@ -195,3 +195,7 @@ Keep native stereo and fine fusion optional and offline. A full Test A pass take
 ## E108 - Experimental 50 µm grid
 
 Keep 0.25 as the Studio default and expose 0.05 only as an experimental choice. Simply halving the grid also halved the physical observation band, creating many apparent secondary surfaces on the can. Preserve the 0.1 noise scale and require repeated support for finer grids. Accept a small loss of coverage. Changes to this path do not affect live acquisition.
+
+## E109 - Offline pose and subpixel refinement
+
+Keep global correction, loop constraints and adaptive depth fusion opt-in. Different sweeps still disagree and reducing scatter can discard useful coverage. Score poses on separate rays and guard visibility. Keep loose marker odometry separate until movement is verified. Preserve strict board rules and never overwrite calibration.

@@ -20,6 +20,8 @@ pub struct Panel {
     scene: Option<Scene>,
     out: PathBuf,
     error: String,
+    optimize: bool,
+    summary: String,
 }
 fn bounds([a, b]: [[f32; 3]; 2]) -> Region {
     let pad = [2., 2., 15.];
@@ -28,6 +30,7 @@ fn bounds([a, b]: [[f32; 3]; 2]) -> Region {
         max: std::array::from_fn(|k| a[k].max(b[k]) + pad[k]),
         pitch: 0.25,
         budget_mib: 512,
+        adaptive: false,
     }
 }
 impl Panel {
@@ -41,13 +44,28 @@ impl Panel {
             scene: None,
             out: Default::default(),
             error: String::new(),
+            optimize: false,
+            summary: String::new(),
         }
     }
     pub fn ui(&mut self, ui: &mut Ui, root: &Path) -> bool {
         ui.heading("Fine crop   /   Offline stereo");
         if self.job.as_ref().is_some_and(|j| j.is_finished()) {
             match self.job.take().unwrap().join() {
-                Ok(Ok(scene)) => self.scene = Some(scene),
+                Ok(Ok(scene)) => {
+                    self.summary.clear();
+                    for ext in ["poses.graph.txt", "fine.txt"] {
+                        if let Ok(text) = std::fs::read_to_string(self.out.with_extension(ext)) {
+                            for line in text.lines().filter(|s| {
+                                s.contains("geometric edges") || s.contains("near-surface voxels")
+                            }) {
+                                self.summary.push_str(line);
+                                self.summary.push('\n');
+                            }
+                        }
+                    }
+                    self.scene = Some(scene);
+                }
                 Ok(Err(e)) => self.error = e,
                 Err(_) => self.error = "GPU worker stopped unexpectedly".into(),
             }
@@ -57,6 +75,9 @@ impl Panel {
                 ui.ctx().send_viewport_cmd(ViewportCommand::CancelClose);
             }
             ui.spinner();
+            if self.optimize && self.progress.load(Ordering::Relaxed) == 0 {
+                ui.label("Checking trajectory and loop constraints…");
+            }
             ui.label(format!(
                 "Rebuilding from native stereo · {} views integrated",
                 self.progress.load(Ordering::Relaxed)
@@ -70,6 +91,9 @@ impl Panel {
         }
         if let Some(s) = &mut self.scene {
             ui.small(format!("Saved {}", self.out.display()));
+            if !self.summary.is_empty() {
+                ui.small(self.summary.trim());
+            }
             s.ui(ui, &self.out.with_extension("selection.ply"));
             return false;
         }
@@ -98,6 +122,8 @@ impl Panel {
                 "Experimental 50 µm grid · IR detail may be coarser.",
             );
         }
+        ui.checkbox(&mut self.optimize, "Optimize trajectory and check loops");
+        ui.checkbox(&mut self.region.adaptive, "Subpixel fusion · experimental");
         ui.small("Smaller voxels cost memory. Pitch does not guarantee accuracy.");
         ui.add(Slider::new(&mut self.region.budget_mib, 64..=1024).text("Volume limit (MiB)"));
         match self.region.shape() {
@@ -105,7 +131,9 @@ impl Panel {
                 ui.colored_label(Color32::YELLOW, e.to_string());
             }
             Ok(dims) => {
-                let mib = (dims.map(u64::from).iter().product::<u64>() * 8).div_ceil(1048576);
+                let mib = (dims.map(u64::from).iter().product::<u64>()
+                    * self.region.bytes_per_voxel())
+                .div_ceil(1048576);
                 ui.label(format!(
                     "{dims:?} · {mib} MiB plus stereo buffers and extraction"
                 ));
@@ -125,7 +153,16 @@ impl Panel {
                         self.progress.clone(),
                         root.to_owned(),
                     );
+                    let optimize = self.optimize;
                     self.job = Some(thread::spawn(move || {
+                        let poses = if optimize {
+                            let dst = out.with_extension("poses.csv");
+                            super::optimize::run(&root, &take, &poses, &dst)
+                                .map_err(|e| e.to_string())?;
+                            dst
+                        } else {
+                            poses
+                        };
                         super::fine::build(&root, &take, &poses, &out, region, 1, &progress)
                             .map_err(|e| e.to_string())
                     }));

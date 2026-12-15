@@ -1,6 +1,7 @@
 //! Frame-to-keyframe registration in rectified left-camera coordinates.
 use super::{F, H, Model, Point, W};
 use nalgebra::{Isometry3, SMatrix, SVector, Vector3};
+pub mod graph;
 type V = Vector3<f32>;
 pub type Pose = Isometry3<f32>;
 const N: usize = W * H / 2;

@@ -203,6 +203,9 @@ impl Native {
         Ok((cloud, quantiles))
     }
     pub fn finish(self) -> Result<Mesh> {
+        self.finish_report().map(|p| p.0)
+    }
+    pub fn finish_report(self) -> Result<(Mesh, String)> {
         if self.frames < 3 {
             return Err("need at least 3 observations".into());
         }

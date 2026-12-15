@@ -549,3 +549,23 @@ Offline only. Same E105 can poses and crop as E107 patch, pitch 0.05, 512 MiB bu
 Make two private copies of the source pose CSV. Alternately retain even or odd zero-based ok rows and mark excluded ok rows weak without changing IDs or other data. Replay with stride one and compare median depth per 0.2 XY cell between subsets. 239 vs 238 views, absolute delta median 0.0328, p95 0.1263, 9596/13900 within 0.05. Shared poses and interleaved observations cannot detect common bias. This is internal consistency only.
 
 Synthetic --detail-bench 0.05 steps over 0 to 0.2. Median adjacent rises 0.0490–0.0511 ideal, 0.0490–0.0523 with blur and known motion. Vertex error p95 0.0243 and 0.1176 respectively. The widened band alone failed the ideal p95 check at 0.0538 before support filtering. Both GPU regressions and 113 workspace tests passed. Studio controls compiled but were not manually exercised.
+
+## E109 - Offline pose and subpixel refinement
+
+Offline only. See [D11](refinement.md). E107 bounds, poses, pitch and fitting scripts. No scanner or vendor software access. GUI controls compiled, not exercised interactively. Two repeat runs of --optimize produced byte-identical pose tables on both fixtures.
+
+| Measurement | Test A | First can |
+|---|---:|---:|
+| Accepted poses / keys | 477 / 45 | 479 / 45 |
+| Geometric edges including revisits | 46 | 60 |
+| Accepted / proposed revisit constraints | 12/18 | 9/31 |
+| Selection score before / after | 0.766236 / 0.759085 | 0.605906 / 0.599514 |
+| Fitted diameter before / graph / graph plus adaptive | 68.93 / 68.76 / 68.69 | 66.53 / 66.75 / 66.77 |
+| Median radial error, same order | 0.15 / 0.14 / 0.13 | 0.07 / 0.06 / 0.07 |
+| Combined triangles / seconds excluding initialization and export | 715648 / 20.14 | 340578 / 19.78 |
+
+First can coverage 1025/1260 before and 1030/1260 combined. Diameter difference persists. E108 Test A patch with optimized poses and --refine at 1024 MiB, 755232 triangles in 20.19 seconds, median edge 0.0491, 10911 open edges and 1923 edges shared by more than two faces. Clipped scatter 0.10528. XY coverage 13736/14000 vs 13974/14000 baseline. Depth spans over 0.5 in 92 vs 166 cells. Repeat E108 split with optimized pose copies and --refine. Median/p95 absolute disagreement 0.0283/0.1040 vs 0.0328/0.1263. 10195/13651 vs 9596/13900 common cells within 0.05. Different support and shared poses preclude an accuracy claim.
+
+--marker-track every tenth pair of E106 grid, center and wide gave six locks each including seed. Following samples matched 31–38 sites with RMS 0.0621–0.1345. Apparent translation up to 0.4004 on stationary captures. --board-motion E86a fit 32 markers per pose relative to first and evaluated 104 held-out distances, median 0.0933 p95 0.2928. Pose 13 rejected, peak vertical disagreement 1.317. E87 partial-board set correctly rejected. Synthetic images shifted five pixels recovered one native unit. Outlier and collinear tests passed.
+
+Synthetic out-and-back relief test recovered one loop, score 0.228187 to 0.007936. Injected inconsistent edge downweighted. GPU fusion-only synthetic 0.32-period relief, amplitude 0.065, 16 observations, ordinary moving RMS 0.02965, adaptive moving 0.01792, adaptive stationary 0.04727 at 150/150 columns. A kernel floor restored stationary coverage from 74/150. End-to-end blurred synthetic 0.05 stair rises 0.0493–0.0529 with adaptive p95 0.0441 vs 0.1176 baseline, with fewer supported vertices. Workspace 117 passed plus three explicit GPU tests.

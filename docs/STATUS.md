@@ -1,6 +1,10 @@
 # Handoff · 2026-12-15
 
-## Current handoff - E108
+## Current handoff - E109
+
+[D11.1–D11.5](refinement.md) are opt-in offline experiments. See experiments.md for E109. Alternating Test A observations improved to 74.7% within 0.05 on common cells, with lower coverage. Two can fits still differ by 1.92. No physical scan or calibration change. Next validate irregular marker tracking during motion, independent sweeps and a known step artifact.
+
+## E108
 
 Studio [Fine crop](native.md) now supports experimental 0.05 pitch. See E108 in experiments.md for the can split and synthetic staircase. Only 69% of paired cell depths agreed within 0.05 between alternating subsets. No absolute accuracy claim. Next use a calibrated step artifact and independent captures. No device changes.
 

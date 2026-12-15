@@ -1,0 +1,238 @@
+//! Short-baseline marker odometry. No identity assumptions about the sticker layout.
+use crate::{Model, tracking::Pose};
+use nalgebra::{Matrix3, UnitQuaternion, Vector3};
+type V = Vector3<f32>;
+pub fn triangulate(m: &Model, left: &[u8], right: &[u8]) -> Vec<V> {
+    let detect = |side, raw: &[u8]| {
+        let boosted: Vec<_> = raw.iter().map(|v| v.saturating_mul(8)).collect();
+        depthlab_core::board::annuli(&boosted, 1536, &(2..120).step_by(2).collect::<Vec<_>>())
+            .into_iter()
+            .map(|([x, y], d, _)| (m.rectify(side, [x, y + 1.]), d))
+            .collect::<Vec<_>>()
+    };
+    let (l, r) = (detect(0, left), detect(1, right));
+    let mut pairs = vec![];
+    for (i, &([x, y], a)) in l.iter().enumerate() {
+        for (j, &([u, v], b)) in r.iter().enumerate() {
+            let z = 660. * m.baseline / (x - u);
+            if !(120.0..=900.).contains(&z) || (y - v).abs() > 0.55 || (a / b - 1.).abs() > 0.3 {
+                continue;
+            }
+            let score = (y - v).abs() + 0.2 * (a / b - 1.).abs();
+            let q =
+                V::new((x - 384.) as f32, ((y + v) * 0.5 - 316.) as f32, 660.) * (z / 660.) as f32;
+            pairs.push((i, j, score, q));
+        }
+    }
+    pairs
+        .iter()
+        .filter(|&&(i, j, s, _)| {
+            !pairs
+                .iter()
+                .any(|&(a, b, t, _)| (a == i || b == j) && (a, b) != (i, j) && t < s + 0.08)
+        })
+        .map(|x| x.3)
+        .collect()
+}
+fn fit(matches: &[(V, V)]) -> Option<Pose> {
+    if matches.len() < 3 {
+        return None;
+    }
+    let n = matches.len() as f32;
+    let x = matches.iter().map(|p| p.0).sum::<V>() / n;
+    let y = matches.iter().map(|p| p.1).sum::<V>() / n;
+    let h = matches
+        .iter()
+        .map(|&(a, b)| (b - y) * (a - x).transpose())
+        .sum::<Matrix3<f32>>();
+    let s = h.svd(true, true);
+    if s.singular_values[1] < 4. {
+        return None;
+    }
+    let (mut u, v) = (s.u?, s.v_t?);
+    if (u * v).determinant() < 0. {
+        u.column_mut(2).neg_mut();
+    }
+    let r = UnitQuaternion::from_matrix(&(u * v));
+    Some(Pose::from_parts((y - r * x).into(), r))
+}
+pub fn register(reference: &[V], points: &[V], seed: Pose) -> Option<(Pose, usize, f32)> {
+    let mut pairs = vec![];
+    let predicted: Vec<_> = points
+        .iter()
+        .map(|&p| seed * p + seed.translation.vector)
+        .collect();
+    let nearest = |v: V, set: &[V]| {
+        let mut best = (usize::MAX, 36.);
+        let mut second = f32::INFINITY;
+        for (i, p) in set.iter().enumerate() {
+            let d = (p - v).norm_squared();
+            if d < best.1 {
+                second = best.1;
+                best = (i, d);
+            } else {
+                second = second.min(d);
+            }
+        }
+        (best.0 != usize::MAX && best.1 < 0.6 * second).then_some(best.0)
+    };
+    for (i, &q) in predicted.iter().enumerate() {
+        if let Some(j) = nearest(q, reference)
+            && nearest(reference[j], &predicted) == Some(i)
+        {
+            pairs.push((points[i], reference[j]));
+        }
+    }
+    if pairs.len() < 5 || pairs.len() * 2 < reference.len().min(points.len()) {
+        return None;
+    }
+    let inliers = |p: Pose| {
+        pairs
+            .iter()
+            .copied()
+            .filter(|&(a, b)| (p * a + p.translation.vector - b).norm() < 0.65)
+            .collect::<Vec<_>>()
+    };
+    let mut best = vec![];
+    // Deterministic, bounded three-point hypotheses.
+    for i in 0..pairs.len().min(100) {
+        for step in 1..=6 {
+            let pick = |k: usize| pairs[(i + k * step) % pairs.len()];
+            if let Some(p) = fit(&[pick(0), pick(1), pick(3)]) {
+                let good = inliers(p);
+                if good.len() > best.len() {
+                    best = good;
+                }
+            }
+        }
+    }
+    let keep = inliers(fit(&best)?);
+    if keep.len() < 5 || keep.len() * 3 < pairs.len() * 2 {
+        return None;
+    }
+    let p = fit(&keep)?;
+    let rms = (keep
+        .iter()
+        .map(|&(a, b)| (p * a + p.translation.vector - b).norm_squared())
+        .sum::<f32>()
+        / keep.len() as f32)
+        .sqrt();
+    (rms < 0.4).then_some((p, keep.len(), rms))
+}
+#[test]
+fn marker_motion() {
+    let a: Vec<_> = (0..20)
+        .map(|i| V::new((i % 5) as f32 * 12., (i / 5) as f32 * 12., 300.))
+        .collect();
+    let p = Pose::new(V::new(1., -1., 0.5), V::new(0.004, 0.002, 0.01));
+    let mut b: Vec<_> = a
+        .iter()
+        .map(|v| p.inverse() * (*v - p.translation.vector))
+        .collect();
+    b[2].z += 3.;
+    b.remove(5);
+    b.reverse();
+    let (fix, n, rms) = register(&a, &b, Pose::identity()).unwrap();
+    assert_eq!(n, 18);
+    assert!(rms < 0.001 && (p.inverse() * fix).translation.vector.norm() < 0.01);
+    assert!(register(&a[..5], &a[..5], Pose::identity()).is_none());
+    assert!(register(&a, &[], p).is_none());
+}
+/// Independent pose check using known board IDs. Reserve every fifth site for scoring.
+pub fn board_motion(m: &Model, dir: &std::path::Path) -> crate::Result<()> {
+    let read = |idx: usize| -> crate::Result<Vec<V>> {
+        let data = depthlab_calibration::load(&dir.join(format!("pose-{idx:02}.csv")))?;
+        if data
+            .iter()
+            .any(|v| v.len() != 40 || v.iter().flatten().any(|x| !x.is_finite()))
+        {
+            return Err("need all 40 sites in three cameras".into());
+        }
+        data[0]
+            .iter()
+            .zip(&data[1])
+            .map(|(&l, &r)| {
+                let [x, y] = m.rectify(0, l);
+                let [u, v] = m.rectify(1, r);
+                if x <= u || (y - v).abs() > 1. {
+                    return Err("inconsistent board stereo".into());
+                }
+                Ok(
+                    (nalgebra::Vector3::new(x - 384., (y + v) * 0.5 - 316., 660.)
+                        * (m.baseline / (x - u)))
+                        .cast::<f32>(),
+                )
+            })
+            .collect()
+    };
+    let reference = read(1)?;
+    let mut errors = vec![];
+    for i in 2..=15 {
+        let pts = match read(i) {
+            Ok(pts) => pts,
+            Err(e) => {
+                println!("pose {i} rejected: {e}");
+                continue;
+            }
+        };
+        let pairs: Vec<_> = pts
+            .iter()
+            .copied()
+            .zip(reference.iter().copied())
+            .enumerate()
+            .filter(|(j, _)| j % 5 != 0)
+            .map(|(_, p)| p)
+            .collect();
+        let p = fit(&pairs).ok_or("degenerate markers")?;
+        let mut check = vec![];
+        for j in (0..40).step_by(5) {
+            let err = (p * pts[j] + p.translation.vector - reference[j]).norm();
+            errors.push(err);
+            check.push(err);
+        }
+        let rms = (check.iter().map(|x| x * x).sum::<f32>() / 8.).sqrt();
+        println!(
+            "pose {i} translation {:.2} angle {:.2} held-out rms {rms:.4}",
+            p.translation.vector.norm(),
+            p.rotation.angle().to_degrees()
+        );
+    }
+    if errors.is_empty() {
+        return Err("no valid board comparisons".into());
+    }
+    errors.sort_by(f32::total_cmp);
+    println!(
+        "{} held-out 3D distances median {:.4} p95 {:.4}",
+        errors.len(),
+        errors[errors.len() / 2],
+        errors[errors.len() * 95 / 100]
+    );
+    Ok(())
+}
+#[test]
+fn image_motion() {
+    let mut rig = depthlab_calibration::synthetic::reference();
+    rig.lenses[..2].fill([1320., 1320., 768., 632., 0., 0., 0., 0., 0.]);
+    rig.extrinsics[0] = [0., 0., 0., -96., 0., 0.];
+    let m = Model::new(&rig).unwrap();
+    let image = |dx: i32| {
+        let mut im = vec![20u8; 1536 * 1263];
+        for i in 0..9 {
+            let x = 650 + (i % 3) * 120 + dx;
+            let y = 300 + i * 72;
+            for a in -18i32..=18 {
+                for b in -18i32..=18 {
+                    if (64..=256).contains(&(a * a + b * b)) {
+                        im[((y + a) * 1536 + x + b) as usize] = 1;
+                    }
+                }
+            }
+        }
+        im
+    };
+    let a = triangulate(&m, &image(0), &image(-480));
+    let b = triangulate(&m, &image(-5), &image(-485));
+    let (pose, n, e) = register(&a, &b, Pose::identity()).unwrap();
+    assert_eq!(n, 9);
+    assert!(e < 0.01 && (pose.translation.vector - V::x()).norm() < 0.02);
+}

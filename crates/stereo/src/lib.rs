@@ -2,8 +2,11 @@
 pub mod detail_bench;
 mod fine_volume;
 pub mod gpu;
+pub mod markers;
 mod matching;
 pub mod native;
+#[cfg(test)]
+mod phase_test;
 pub mod tracking;
 pub mod volume;
 use depthlab_calibration::{Result, Rig, rotation, translation};
