@@ -155,3 +155,8 @@ E92 adds a slanted window after widening alone failed on the slope. Keep measure
 ## E94-95 - [IR Rapid](rapid.md)
 
 Use the measured 25 ms period with a bounded four-second IR window. Keep recording and rapid preview separate. Queue depth three absorbed short host delays at 90 Hz offline. No unsupported frame period writes.
+
+
+## E96-97 - [Tracked mesh](tracked-mesh.md)
+
+Keep the verified hardware rate. Preserve raw inputs before mesh generation. Use geometric tracking with independent IMU comparison and no automatic surface completion.

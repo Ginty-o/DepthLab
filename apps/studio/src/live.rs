@@ -20,7 +20,7 @@ pub enum Source {
     Usb(DepthMode),
 }
 #[derive(Default)]
-struct Pairer {
+pub(crate) struct Pairer {
     sides: [Option<Plane>; 2],
     count: usize,
     unpaired: usize,
@@ -31,14 +31,14 @@ struct Pairer {
     first_tick: Option<u32>,
     previous: Option<(u32, u32)>,
 }
-struct Plane {
-    id: u32,
-    tick: u32,
-    data: Vec<u8>,
+pub(crate) struct Plane {
+    pub id: u32,
+    pub tick: u32,
+    pub data: Vec<u8>,
 }
-struct Pair {
-    left: Plane,
-    right: Plane,
+pub(crate) struct Pair {
+    pub left: Plane,
+    pub right: Plane,
     at: Instant,
 }
 impl Pairer {
@@ -52,7 +52,7 @@ impl Pairer {
             Err(TrySendError::Disconnected(_)) => Err("GPU worker stopped".into()),
         }
     }
-    fn accept(&mut self, f: Frame<'_>) -> Result<Option<Pair>> {
+    pub fn accept(&mut self, f: Frame<'_>) -> Result<Option<Pair>> {
         if f.channel >= 2 {
             self.texture += 1;
             return Ok(None);
@@ -99,6 +99,9 @@ impl Pairer {
 }
 #[derive(Default)]
 struct Stats {
+    building: bool,
+    surface: Option<super::viewport::Scene>,
+    tracking: String,
     name: String,
     frames: usize,
     good: usize,
@@ -128,6 +131,7 @@ fn process(
     ready: mpsc::Sender<()>,
     control: Arc<DepthControl>,
     slopes: bool,
+    track: bool,
 ) -> Result<()> {
     let m = Arc::new(super::depth::model(root)?);
     let mut gpu = Preview::with_slopes(slopes)?;
@@ -152,6 +156,7 @@ fn process(
         Ok(())
     });
     ready.send(())?;
+    let mut tracker = depthlab_stereo::tracking::Tracker::default();
     let mut first = None;
     for (at, id, tick, planes) in prepared {
         let pts = gpu.prepared(&m, planes)?;
@@ -163,8 +168,24 @@ fn process(
         } else {
             0.
         };
+        let mut status = String::new();
+        if track && pts.len() >= 4000 && median > 0. {
+            let cloud = depthlab_stereo::tracking::rectified(&m, &pts);
+            status = match tracker.update(&cloud) {
+                Some(f) => format!(
+                    "Tracking · {} frames · residual {:.2} · travel {:.1}",
+                    tracker.accepted,
+                    f.rms,
+                    f.pose.translation.vector.norm()
+                ),
+                None => "Tracking lost · return to the previous view".into(),
+            };
+        }
         let ms = at.elapsed().as_secs_f32() * 1000.;
         let mut s = stats.lock().unwrap();
+        if !status.is_empty() {
+            s.tracking = status;
+        }
         s.frames += 1;
         s.times.push(ms);
         s.trace.push((id, tick, pts.len(), median));
@@ -186,20 +207,34 @@ fn process(
     cpu.join().map_err(|_| "rectification worker panic")??;
     Ok(())
 }
-fn run(root: PathBuf, source: Source, c: Arc<DepthControl>, stats: Shared) -> Result<String> {
+fn run(
+    root: PathBuf,
+    source: Source,
+    c: Arc<DepthControl>,
+    stats: Shared,
+    record: Option<&Path>,
+) -> Result<String> {
+    let session = if let Source::Replay(path) = &source {
+        use std::io::Read;
+        let mut header = [0; 9];
+        std::fs::File::open(path)?.read_exact(&mut header)?;
+        (&header[..8] == b"DLFR0002").then_some(header[8])
+    } else {
+        None
+    };
     let (tx, rx) = mpsc::sync_channel(3);
     let (ready, wait) = mpsc::channel();
     let control = c.clone();
     let worker_stats = stats.clone();
     let base = root.clone();
     let worker = thread::spawn(move || {
-        process(&base, rx, worker_stats, ready, control, true).map_err(|e| e.to_string())
+        process(&base, rx, worker_stats, ready, control, true, true).map_err(|e| e.to_string())
     });
     let mut p = Pairer {
         rapid: matches!(
             source,
             Source::Usb(DepthMode::RapidInfrared | DepthMode::RapidShort)
-        ),
+        ) || matches!(session, Some(3 | 4)),
         ..Default::default()
     };
     let mut start = None;
@@ -208,7 +243,7 @@ fn run(root: PathBuf, source: Source, c: Arc<DepthControl>, stats: Shared) -> Re
         if let Some(mut pair) = p.accept(f)? {
             if paced {
                 let deadline = *start.get_or_insert_with(Instant::now)
-                    + Duration::from_millis((p.count - 1) as u64 * 50);
+                    + Duration::from_millis((p.count - 1) as u64 * if p.rapid { 25 } else { 50 });
                 thread::sleep(deadline.saturating_duration_since(Instant::now()));
                 pair.at = Instant::now();
             }
@@ -222,12 +257,24 @@ fn run(root: PathBuf, source: Source, c: Arc<DepthControl>, stats: Shared) -> Re
         }
         match source {
             Source::Replay(path) => {
-                let r = recording::replay(std::fs::File::open(path)?, |f| {
+                let mut accept = |f: Frame<'_>| {
                     if c.stopped() {
                         return Err("replay stopped".into());
                     }
                     submit(f)
-                });
+                };
+                let file = std::fs::File::open(path)?;
+                let r = if session.is_some() {
+                    use depthlab_usb::session::{self, Event};
+                    session::replay(file, |_, e| match e {
+                        Event::Usb(f) => accept(f),
+                        Event::Jpeg { .. } => Err("native USB only".into()),
+                        _ => Ok(()),
+                    })
+                    .and_then(|r| r.verify())
+                } else {
+                    recording::replay(file, accept).map(|_| ())
+                };
                 if !c.stopped() {
                     r?;
                 }
@@ -236,7 +283,16 @@ fn run(root: PathBuf, source: Source, c: Arc<DepthControl>, stats: Shared) -> Re
                 #[cfg(windows)]
                 {
                     super::capture::guard(&root)?;
-                    depthlab_usb::sdk::depth_preview(mode, &c, submit)?;
+                    if let Some(path) = record {
+                        let tmp = path.with_extension("partial");
+                        let report = depthlab_usb::sdk::record_rapid(mode, &c, &tmp, submit)?;
+                        println!("{report:?}");
+                        report.verify()?;
+                        std::fs::hard_link(&tmp, path)?;
+                        std::fs::remove_file(tmp)?;
+                    } else {
+                        depthlab_usb::sdk::depth_preview(mode, &c, submit)?;
+                    }
                 }
                 #[cfg(not(windows))]
                 return Err(format!("{mode:?} requires Windows").into());
@@ -281,14 +337,22 @@ pub fn rate_test(root: &Path, path: &Path, start: usize) -> Result<()> {
     let frames = (start..start.checked_add(7).ok_or("index overflow")?)
         .map(|i| super::depth::planes(path, i))
         .collect::<Result<Vec<_>>>()?;
-    for (hz, slopes) in [(40usize, true), (90, true), (90, false)] {
+    for (hz, slopes) in [
+        (40usize, true),
+        (60, true),
+        (75, true),
+        (90, true),
+        (120, true),
+        (90, false),
+    ] {
         let (tx, rx) = mpsc::sync_channel(3);
         let (ready, wait) = mpsc::channel();
         let stats = Shared::default();
         let s = stats.clone();
         let base = root.to_owned();
         let worker = thread::spawn(move || {
-            process(&base, rx, s, ready, Arc::default(), slopes).map_err(|e| e.to_string())
+            process(&base, rx, s, ready, Arc::default(), slopes, hz == 40)
+                .map_err(|e| e.to_string())
         });
         wait.recv()?;
         let mut p = Pairer::default();
@@ -336,6 +400,7 @@ pub fn audit(root: &Path, path: &Path) -> Result<()> {
         Source::Replay(path.to_owned()),
         Arc::default(),
         stats.clone(),
+        None,
     )?;
     let s = stats.lock().unwrap();
     if s.good == 0 {
@@ -395,10 +460,33 @@ impl Live {
             Source::Usb(DepthMode::RapidShort | DepthMode::RapidInfrared)
         );
         let log = dest.with_extension("csv");
+        let dest_mesh = dest.with_extension("ply");
+        let path = match &source {
+            Source::Replay(p) => p.clone(),
+            _ => dest.with_extension("dlfr"),
+        };
+        let replay = matches!(source, Source::Replay(_));
         let job = thread::spawn(move || {
-            let mut result = run(root, source, c, s.clone()).map_err(|e| e.to_string())?;
+            let mut result = run(
+                root.clone(),
+                source,
+                c.clone(),
+                s.clone(),
+                rapid.then_some(path.as_path()),
+            )
+            .map_err(|e| e.to_string())?;
             if rapid && let Err(e) = write_trace(&s.lock().unwrap(), &log) {
                 result.push_str(&format!(" · CSV failed: {e}"));
+            }
+            if (rapid || replay) && !c.stopped() && path.exists() {
+                s.lock().unwrap().building = true;
+                match super::scan::build(&root, &path, &dest_mesh) {
+                    Ok((msg, pts)) => {
+                        result.push_str(&format!(" / {msg}"));
+                        s.lock().unwrap().surface = Some(pts);
+                    }
+                    Err(e) => result.push_str(&format!(" / mesh error {e}")),
+                }
             }
             Ok(result)
         });
@@ -431,11 +519,16 @@ impl Live {
         let mut back = false;
         ui.horizontal(|ui| {
             ui.heading(&self.source);
+            let building = self.stats.lock().unwrap().building;
+            if active && building {
+                ui.label("Offline · Building mesh…");
+            }
             if active {
                 ui.ctx().request_repaint_after(Duration::from_millis(15));
-                if ui.button("Stop  ·  Esc").clicked()
-                    || closing
-                    || ui.input(|i| i.key_pressed(Key::Escape))
+                if !building
+                    && (ui.button("Stop  ·  Esc").clicked()
+                        || closing
+                        || ui.input(|i| i.key_pressed(Key::Escape)))
                 {
                     self.control.stop();
                 }
@@ -463,7 +556,7 @@ impl Live {
             let mut s = self.stats.lock().unwrap();
             (s.label(), s.latest.take(), s.id, s.median, s.held)
         };
-        if self.sweep && active {
+        if self.sweep && active && !self.stats.lock().unwrap().building {
             let n = self.stats.lock().unwrap().frames;
             let cue = match n {
                 0..=41 => "Hold still",
@@ -474,28 +567,39 @@ impl Live {
             ui.label(RichText::new(cue).size(22.).strong().color(super::MINT));
         }
         ui.label(label);
+        let tracking = self.stats.lock().unwrap().tracking.clone();
+        if active && !tracking.is_empty() {
+            ui.label(tracking);
+        }
         if !self.status.is_empty() {
             ui.label(&self.status);
         }
         if let Some(pts) = pts {
-            if let Some(scene) = &mut self.scene {
+            if let Some(scene) = &mut self.scene
+                && !(scene.points.len() < 10000 && pts.len() > 30000)
+            {
                 scene.replace(pts)
             } else {
                 self.scene = Some(super::viewport::Scene::new(pts));
             }
         }
+        if let Some(surface) = self.stats.lock().unwrap().surface.take() {
+            self.scene = Some(surface);
+        }
         if let Some(scene) = &mut self.scene {
-            ui.colored_label(
-                if held { Color32::YELLOW } else { super::MINT },
-                format!(
-                    "{}Frame {id}   /   median Z {z:.1} native units",
-                    if held {
-                        "Low texture · holding last cloud · "
-                    } else {
-                        ""
-                    }
-                ),
-            );
+            if scene.faces.is_empty() {
+                ui.colored_label(
+                    if held { Color32::YELLOW } else { super::MINT },
+                    format!(
+                        "{}Frame {id}   /   median Z {z:.1} native units",
+                        if held {
+                            "Low texture · holding last cloud · "
+                        } else {
+                            ""
+                        }
+                    ),
+                );
+            }
             scene.ui(ui, &self.dest.with_extension(format!("{id}.ply")));
         } else if held || !active {
             ui.label("No reliable depth. Check texture, lighting and distance.");

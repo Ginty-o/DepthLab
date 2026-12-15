@@ -2,6 +2,7 @@ mod capture;
 mod depth;
 mod live;
 mod review;
+mod scan;
 mod viewport;
 use eframe::egui::*;
 use review::Take;
@@ -60,7 +61,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 .iter()
                 .find(|p| {
                     p.file_name()
-                        .is_some_and(|v| v.to_string_lossy().starts_with("IR-"))
+                        .is_some_and(|v| v.to_string_lossy().starts_with("preview-"))
+                })
+                .or_else(|| {
+                    app.files.iter().find(|p| {
+                        p.file_name()
+                            .is_some_and(|v| v.to_string_lossy().starts_with("IR-"))
+                    })
                 })
                 .or_else(|| app.files.first())
             {
@@ -257,7 +264,7 @@ impl Studio {
         }
         if self.ir {
             if ui
-                .checkbox(&mut self.rapid, "Live only · 40 fps · 4 s IR")
+                .checkbox(&mut self.rapid, "Record + mesh · 40 fps · 4 s IR")
                 .changed()
             {
                 self.ready = false;
@@ -276,7 +283,7 @@ impl Studio {
             {
                 self.ready = false;
             }
-            ui.label("Matte target. Clear light path. Stay behind scanner. No IMU.");
+            ui.label("Matte target. Clear light path. Stay behind scanner.");
         } else {
             ui.label("Ambient light  /  IMU on");
             ui.horizontal(|ui| {
@@ -334,7 +341,7 @@ impl Studio {
                 self.ready,
                 Button::new(if self.ir {
                     if self.rapid {
-                        "Live 3D · 4 s IR at 40 fps"
+                        "Scan + mesh · 4 s IR at 40 fps"
                     } else {
                         "Live 3D · one IR pulse"
                     }
@@ -365,7 +372,7 @@ impl Studio {
                 self.sweep && matches!(mode, RapidShort | RapidInfrared),
             ));
         }
-        ui.small("Rapid saves stats only. No video.");
+        ui.small("Rapid records stereo + IMU (~1 GB) and builds a mesh.");
     }
     fn viewer(&mut self, ui: &mut Ui) {
         if let Some(live) = &mut self.live {
@@ -440,7 +447,9 @@ impl Studio {
             if ui.checkbox(&mut self.contrast, "Auto contrast").changed() {
                 self.texture = None;
             }
-            if t.source == "USB legacy" && ui.button("Replay depth · GPU").clicked() {
+            if matches!(t.source.as_str(), "USB legacy" | "USB Rapid")
+                && ui.button("Track + mesh · GPU").clicked()
+            {
                 self.play = None;
                 self.ready = false;
                 self.live = Some(live::Live::start(
@@ -454,7 +463,10 @@ impl Studio {
         self.index = self.index.min(end);
         if let Some(at) = self.play {
             ui.ctx().request_repaint_after(Duration::from_millis(15));
-            if at.elapsed() >= Duration::from_millis(50) {
+            let delay = views
+                .get(self.index + 1)
+                .map_or(500, |v| v.tick.wrapping_sub(views[self.index].tick));
+            if at.elapsed() >= Duration::from_micros(100 * u64::from(delay.clamp(10, 10000))) {
                 self.index = (self.index + 1) % views.len();
                 self.play = Some(Instant::now());
                 self.texture = None;
@@ -526,7 +538,7 @@ impl Studio {
         ui.colored_label(
             MUTED,
             format!(
-                "Frame {}    /    tick {}    /    nominal 20 fps    /    {} timing outliers",
+                "Frame {}    /    tick {}    /    {} timing outliers",
                 v.id, v.tick, t.timing
             ),
         );

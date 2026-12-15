@@ -4,6 +4,7 @@ use eframe::egui::*;
 use std::path::Path;
 pub struct Scene {
     pub points: Vec<Point>,
+    pub faces: Vec<[usize; 3]>,
     center: Vec3d,
     span: f32,
     yaw: f32,
@@ -32,6 +33,7 @@ impl Scene {
         let span = (q[0][2] - q[0][0]).max((q[1][2] - q[1][0]) * 1.45).max(10.);
         Self {
             points,
+            faces: vec![],
             center: q.map(|x| x[1]),
             span,
             yaw: 0.18,
@@ -85,6 +87,10 @@ impl Scene {
         let (s, c) = self.yaw.sin_cos();
         let (a, b) = self.pitch.sin_cos();
         let scale = (w as f32).min(h as f32 * 1.45) * self.zoom * 0.72 / self.span;
+        let mut screen = vec![];
+        if !self.faces.is_empty() {
+            screen.resize(self.points.len(), None);
+        }
         for (i, &p) in self.points.iter().enumerate() {
             if p.xyz[2] > self.clip {
                 continue;
@@ -98,6 +104,16 @@ impl Scene {
             } else {
                 scale
             };
+            if !screen.is_empty() {
+                screen[i] = Some((
+                    pos2(
+                        w as f32 * 0.5 - u * f + self.pan.x,
+                        h as f32 * 0.5 - (b * y - a * v) * f + self.pan.y,
+                    ),
+                    depth,
+                ));
+                continue;
+            }
             let px = (w as f32 * 0.5 - u * f + self.pan.x).round() as i32;
             let py = (h as f32 * 0.5 - (b * y - a * v) * f + self.pan.y).round() as i32;
             if px < 0 || py < 0 || px as usize + self.size > w || py as usize + self.size > h {
@@ -115,11 +131,61 @@ impl Scene {
                 }
             }
         }
+        for &face in &self.faces {
+            let [Some((p, z)), Some((q, zq)), Some((r, zr))] = face.map(|i| screen[i]) else {
+                continue;
+            };
+            let cross = |u: Vec2, v: Vec2| u.x * v.y - u.y * v.x;
+            let area = cross(q - p, r - p);
+            if area.abs() < 0.001 {
+                continue;
+            }
+            let lo = p.min(q).min(r);
+            let hi = p.max(q).max(r);
+            let dz = vec2(zq - z, zr - z) * scale;
+            let slope = vec2(
+                cross(dz, vec2(q.y - p.y, r.y - p.y)),
+                cross(vec2(q.x - p.x, r.x - p.x), dz),
+            ) / area;
+            let shade = 0.3
+                + 0.7
+                    * ((0.84 + 0.32 * slope.x + 0.42 * slope.y) / (1. + slope.length_sq()).sqrt())
+                        .abs()
+                        .min(1.);
+            let col = self.color(self.points[face[0]]).gamma_multiply(shade);
+            let color = Color32::from_rgb(col.r(), col.g(), col.b());
+            for y in lo.y as usize..(hi.y.ceil() as usize).min(h) {
+                for x in lo.x as usize..(hi.x.ceil() as usize).min(w) {
+                    let d = pos2(x as f32 + 0.5, y as f32 + 0.5) - p;
+                    let u = cross(d, r - p) / area;
+                    let v = cross(q - p, d) / area;
+                    if u < 0. || v < 0. || u + v > 1. {
+                        continue;
+                    }
+                    let depth = z + u * (zq - z) + v * (zr - z);
+                    let k = y * w + x;
+                    if depth < zbuf[k] {
+                        zbuf[k] = depth;
+                        self.ids[k] = face[if u > v && u > 1. - u - v {
+                            1
+                        } else if v > 1. - u - v {
+                            2
+                        } else {
+                            0
+                        }];
+                        img.pixels[k] = color;
+                    }
+                }
+            }
+        }
         img
     }
     pub fn ui(&mut self, ui: &mut Ui, base: &Path) {
         ui.horizontal_wrapped(|ui| {
             for (i, label) in ["Depth", "Match score", "Intensity"].iter().enumerate() {
+                if !self.faces.is_empty() && i > 0 {
+                    break;
+                }
                 self.dirty |= ui.selectable_value(&mut self.mode, i, *label).changed();
             }
             self.dirty |= ui.checkbox(&mut self.perspective, "Perspective").changed();
@@ -132,7 +198,7 @@ impl Scene {
                 self.picks.clear();
                 self.dirty = true;
             }
-            if ui.button("Export full PLY").clicked() {
+            if self.faces.is_empty() && ui.button("Export full PLY").clicked() {
                 self.message = match depthlab_stereo::export(base, &self.points) {
                     Ok(()) => format!("Saved {}", base.display()),
                     Err(e) => e.to_string(),
@@ -140,9 +206,13 @@ impl Scene {
             }
         });
         ui.horizontal(|ui| {
-            self.dirty |= ui
-                .add(Slider::new(&mut self.size, 1..=5).text("Point size"))
-                .changed();
+            if self.faces.is_empty() {
+                self.dirty |= ui
+                    .add(Slider::new(&mut self.size, 1..=5).text("Point size"))
+                    .changed();
+            } else {
+                ui.label(format!("{} triangles", self.faces.len()));
+            }
             self.dirty |= ui
                 .add(Slider::new(&mut self.clip, 150.0..=1000.).text("Far clip"))
                 .changed();
@@ -219,10 +289,7 @@ impl Scene {
                 .sqrt();
             ui.colored_label(super::MINT, format!("Distance {d:.2} native units"));
         } else {
-            ui.label(format!(
-                "Median Z {:.1} native units    ·    Single pair    ·    No surface fusion",
-                self.center[2]
-            ));
+            ui.label(format!("Median Z {:.1} native units", self.center[2]));
         }
         ui.small(&self.message);
     }

@@ -1,0 +1,131 @@
+//! Replay only. Publish geometry after transport verification.
+use depthlab_stereo::{
+    Point,
+    gpu::Preview,
+    tracking::{Surface, Tracker, rectified},
+};
+use depthlab_usb::{
+    Result,
+    recording::{self, Frame},
+    session::{self, Event},
+};
+use std::{
+    fs::File,
+    io::{Read, Seek, Write},
+    path::Path,
+};
+pub fn build(root: &Path, path: &Path, out: &Path) -> Result<(String, super::viewport::Scene)> {
+    if out.extension().is_none_or(|x| x != "ply") {
+        return Err("expected new .ply output".into());
+    }
+    for suffix in ["ply", "poses.csv", "png", "largest.ply", "largest.png"] {
+        if out.with_extension(suffix).exists() {
+            return Err("choose a fresh output stem".into());
+        }
+    }
+    let model = super::depth::model(root)?;
+    let mut gpu = Preview::new()?;
+    let mut tracker = Tracker::default();
+    let mut map = Surface::default();
+    let mut pairs = super::live::Pairer::default();
+    let mut file = File::open(path)?;
+    let mut magic = [0; 8];
+    file.read_exact(&mut magic)?;
+    file.rewind()?;
+    let mut rows = vec![];
+    let mut times = std::collections::HashMap::new();
+    let mut accept = |f: Frame<'_>| -> Result<()> {
+        let Some(p) = pairs.accept(f)? else {
+            return Ok(());
+        };
+        let pts = gpu.compute(&model, &p.left.data, &p.right.data)?;
+        let mut row = "weak,0,,,,,,,,".to_string();
+        if pts.len() >= 4000 {
+            let cloud = rectified(&model, &pts);
+            if let Some(fix) = tracker.update(&cloud) {
+                map.add(fix.pose, &cloud);
+                let t = fix.pose.translation.vector;
+                let q = fix.pose.rotation.quaternion();
+                row = format!(
+                    "ok,{},{},{},{},{},{},{},{},{}",
+                    fix.support, fix.rms, t.x, t.y, t.z, q.i, q.j, q.k, q.w
+                );
+            } else {
+                row = "lost,0,,,,,,,,".into()
+            }
+        }
+        rows.push((p.left.id, p.left.tick, pts.len(), row));
+        Ok(())
+    };
+    match &magic {
+        b"DLFR0001" => {
+            let r = recording::replay(file, accept)?;
+            if r.missing != [0; 3] || r.repeats_or_resets != [0; 3] || r.queue_drops != [0; 3] {
+                return Err("frame sequence incomplete".into());
+            }
+        }
+        b"DLFR0002" => {
+            let r = session::indexed(
+                file,
+                |_, e| match e {
+                    Event::Usb(f) => accept(f),
+                    Event::Jpeg { .. } => Err("native USB required".into()),
+                    _ => Ok(()),
+                },
+                |i| {
+                    if i.channel == 0 {
+                        times.insert((i.id, i.ticks), i.bracket);
+                    }
+                    Ok(())
+                },
+            )?;
+            println!("{r:?}");
+            r.verify()?;
+        }
+        _ => return Err("expected DLFR".into()),
+    }
+    let mut csv = File::create_new(out.with_extension("poses.csv"))?;
+    writeln!(
+        csv,
+        "id,tick,points,status,support,rms,tx,ty,tz,qx,qy,qz,qw,imu_before,imu_after"
+    )?;
+    for (id, tick, n, row) in &rows {
+        let bracket = times
+            .get(&(*id, *tick))
+            .copied()
+            .flatten()
+            .map_or(",".into(), |(a, b)| format!("{a},{b}"));
+        writeln!(csv, "{id},{tick},{n},{row},{bracket}")?;
+    }
+    let mesh = map.mesh(&model);
+    let msg = format!(
+        "{} tracked / {} lost / {} weak · {} triangles · {}",
+        tracker.accepted,
+        tracker.lost,
+        rows.len() - tracker.accepted - tracker.lost,
+        mesh.faces.len(),
+        out.display()
+    );
+
+    mesh.save(out)?;
+    let largest = mesh.largest();
+    largest.save(&out.with_extension("largest.ply"))?;
+    super::depth::save_image(&mut render(largest), &out.with_extension("largest.png"))?;
+    let mut scene = render(mesh);
+    super::depth::save_image(&mut scene, &out.with_extension("png"))?;
+    Ok((msg, scene))
+}
+fn render(mesh: depthlab_stereo::tracking::Mesh) -> super::viewport::Scene {
+    let mut scene = super::viewport::Scene::new(
+        mesh.vertices
+            .into_iter()
+            .map(|v| Point {
+                xyz: v.into(),
+                intensity: 180,
+                confidence: 1.,
+            })
+            .collect(),
+    );
+    scene.faces = mesh.faces;
+    scene
+}

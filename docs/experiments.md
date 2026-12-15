@@ -482,3 +482,8 @@ E92 repeated the seven-pair export with identical PLY hashes. E93 passed paced r
 ## E94-95 - [IR Rapid](rapid.md)
 
 Repeated host rate tests at 40 and 90 Hz. Four 40 Hz physical trials passed with 159 usable clouds each. Moving repeat had a 55.52-unit median depth excursion. See linked results and restrictions.
+
+
+## E96-97 - [Tracked mesh](tracked-mesh.md)
+
+Host rate sweep, one moving capture and offline correction for quaternion drift. Studio and CLI reproduced a 285245 triangle surface on 159 accepted frames.

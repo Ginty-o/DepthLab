@@ -36,3 +36,8 @@ The guided motion arrived late. In the repeat, frames 1276–1434 produced 159 c
 ## Rate limits
 
 One stereo pair is 3883009 bytes. Each texture frame adds 3456065 bytes. With the observed 27:1 ratio, 40 Hz consumes about 160.44 MB/s. At 90 Hz stereo alone needs 349.47 MB/s. Equal-rate texture would require 660.52 MB/s, over the 625 MB/s raw signaling maximum of a [5 Gbit/s SuperSpeed link](https://www.usb.org/sites/default/files/usb_3_1_language_product_and_packaging_guidelines_final_0.pdf). USB overhead reduces available payload. The period query returned raw 100..100 even for known 20 and 40 Hz operation. It cannot establish an upper bound. [EINSTAR 2 specifications](https://www.einstar.com/pages/download-center-einstar-2) list IR speed in points per second. No physical 90 Hz attempt. Before higher rates, establish supported period and trigger modes, sensor readout and actual USB payload headroom. Avoid extrapolating the projector duty cycle from host processing rates.
+
+
+## E96-97 - [Tracked mesh](tracked-mesh.md)
+
+Rapid now saves native recordings, estimates pose and creates meshes. The four-second illumination and cooling checks remain unchanged.

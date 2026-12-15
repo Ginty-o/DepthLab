@@ -69,6 +69,7 @@ pub fn planes(path: &Path, index: usize) -> Result<(Vec<u8>, Vec<u8>)> {
 }
 pub fn cli(root: &Path, args: &[String]) -> Result<()> {
     match args {
+ [arg,path,out] if arg=="--mesh"=>{let (msg,_)=crate::scan::build(root,Path::new(path),Path::new(out))?;println!("{msg}");}
         [arg,path,start] if arg=="--rate-test"=> crate::live::rate_test(root,Path::new(path),start.parse()?)?,
         [arg, path] if arg == "--replay-depth" => crate::live::audit(root, Path::new(path))?,
         [arg, path, index] if arg == "--benchmark" => {
@@ -135,13 +136,16 @@ pub fn cli(root: &Path, args: &[String]) -> Result<()> {
             );
             depthlab_stereo::export(Path::new(dest), &p)?;
         }
-        _ => return Err("Use --rate-test FILE FIRST, --cloud FILE INDEX NEW.ply, --stationary FILE FIRST NEW.ply, --preview FILE INDEX NEW.png, --benchmark FILE INDEX, --replay-depth FILE or --board-check CSV...".into()),
+        _ => return Err("Use --mesh FILE NEW.ply, --rate-test FILE FIRST, --cloud FILE INDEX NEW.ply, --stationary FILE FIRST NEW.ply, --preview FILE INDEX NEW.png, --benchmark FILE INDEX, --replay-depth FILE or --board-check CSV...".into()),
     }
     Ok(())
 }
 
 fn preview(points: Vec<Point>, dest: &str) -> Result<()> {
     let mut scene = crate::viewport::Scene::new(points);
+    save_image(&mut scene, Path::new(dest))
+}
+pub fn save_image(scene: &mut crate::viewport::Scene, dest: &Path) -> Result<()> {
     let image = scene.render(1000, 720);
     let mut encoder =
         png::Encoder::new(std::io::BufWriter::new(File::create_new(dest)?), 1000, 720);

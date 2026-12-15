@@ -18,6 +18,13 @@ const MAX: usize = 262144;
 pub enum Link {
     Usb = 1,
     Wifi = 2,
+    Rapid = 3,
+    RapidShort = 4,
+}
+impl Link {
+    pub fn rapid(self) -> bool {
+        matches!(self, Self::Rapid | Self::RapidShort)
+    }
 }
 struct Block {
     kind: u8,
@@ -94,6 +101,24 @@ pub fn record(link: Link, seconds: u64, path: &Path) -> Result<Report> {
     if !(2..=30).contains(&seconds) {
         return Err("expected 2..30 seconds".into());
     }
+    if link.rapid() {
+        return Err("use supervised depth recording".into());
+    }
+    write_session(link, seconds, path, |w| match link {
+        #[cfg(windows)]
+        Link::Usb => usb(seconds, w),
+        #[cfg(not(windows))]
+        Link::Usb => Err("USB capture requires Windows".into()),
+        Link::Wifi => crate::wifi::sensors(seconds, w),
+        _ => unreachable!(),
+    })
+}
+pub(crate) fn write_session(
+    link: Link,
+    seconds: u64,
+    path: &Path,
+    capture: impl FnOnce(&Writer) -> Result<()>,
+) -> Result<Report> {
     let file = File::create_new(path)?;
     let (tx, rx) = sync_channel::<Block>(256);
     let worker = std::thread::spawn(move || -> std::io::Result<()> {
@@ -109,13 +134,7 @@ pub fn record(link: Link, seconds: u64, path: &Path) -> Result<Report> {
         start: Instant::now(),
         tx,
     };
-    let result = match link {
-        #[cfg(windows)]
-        Link::Usb => usb(seconds, &w),
-        #[cfg(not(windows))]
-        Link::Usb => Err("USB capture requires Windows".into()),
-        Link::Wifi => crate::wifi::sensors(seconds, &w),
-    };
+    let result = capture(&w);
     if result.is_ok() {
         let _ = w.tx.send(Block {
             kind: 0,
@@ -153,6 +172,8 @@ pub fn indexed(
         let link = match buf[0] {
             1 => Link::Usb,
             2 => Link::Wifi,
+            3 => Link::Rapid,
+            4 => Link::RapidShort,
             _ => return Err("invalid transport".into()),
         };
         let us = u64::from_le_bytes(buf[10..18].try_into()?);

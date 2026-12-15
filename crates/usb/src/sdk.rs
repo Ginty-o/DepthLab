@@ -254,6 +254,43 @@ impl DepthControl {
 pub fn depth_preview(
     mode: DepthMode,
     c: &DepthControl,
+    sink: impl FnMut(Frame<'_>) -> Result<()>,
+) -> Result<()> {
+    depth_inner(mode, c, None, sink)
+}
+#[cfg(windows)]
+pub fn record_rapid(
+    mode: DepthMode,
+    c: &DepthControl,
+    path: &std::path::Path,
+    sink: impl FnMut(Frame<'_>) -> Result<()>,
+) -> Result<crate::session::Report> {
+    use crate::session::{Link, write_session};
+    let link = match mode {
+        DepthMode::RapidInfrared => Link::Rapid,
+        DepthMode::RapidShort => Link::RapidShort,
+        _ => return Err("rapid mode required".into()),
+    };
+    write_session(link, 6, path, |w| {
+        if crate::status::StatusClient::open()?.imu_switch()? != 0 {
+            return Err("IMU busy".into());
+        }
+        let result = depth_inner(mode, c, Some(w), sink);
+        if crate::status::StatusClient::open()?.imu_switch()? != 0 {
+            return Err("IMU off unconfirmed".into());
+        }
+        result?;
+        if c.stopped() {
+            return Err("recording stopped".into());
+        }
+        Ok(())
+    })
+}
+#[cfg(windows)]
+fn depth_inner(
+    mode: DepthMode,
+    c: &DepthControl,
+    writer: Option<&crate::session::Writer>,
     mut sink: impl FnMut(Frame<'_>) -> Result<()>,
 ) -> Result<()> {
     use crate::{button::open_hid, camera::cooling, initialization, live};
@@ -267,7 +304,7 @@ pub fn depth_preview(
         return Ok(());
     }
     let mut dec = crate::recording::Decoder::default();
-    let result = live::depth(c, mode, &mut |bytes| dec.push(bytes, &mut sink));
+    let result = live::depth(c, mode, writer, &mut |bytes| dec.push(bytes, &mut sink));
     initialization::shutdown()?;
     cooling(&open_hid()?, "after")?;
     initialization::idle()?;

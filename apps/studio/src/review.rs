@@ -104,6 +104,7 @@ impl Take {
                 let report = session::replay(file, |_, e| t.event(e))?;
                 report.verify()?;
                 t.source = match report.link {
+                    Some(session::Link::Rapid | session::Link::RapidShort) => "USB Rapid",
                     Some(session::Link::Usb) => "USB",
                     _ => "Wi-Fi",
                 }

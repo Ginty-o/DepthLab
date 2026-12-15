@@ -1,6 +1,10 @@
 # Handoff · 2026-12-15
 
-## Current handoff - E95
+## Current handoff - E97
+
+[Tracked mesh](tracked-mesh.md) covers D6.2 and D7.1. One supervised Rapid recording is available for replay. First live run lost 44 frames. Corrected replay tracked 159/159 useful pairs and reproduced the same mesh and poses in Studio and CLI. Scanner idle. Next validate a second scene, improve drift and add multi-view fusion. Physical rate remains 40 Hz.
+
+## Previous handoff - E95
 
 [IR Rapid](rapid.md) verified at 40 stereo Hz in four supervised runs including motion. USB idle. 90 Hz is a host benchmark only. Next preserve synchronized inputs for offline tracking and validate higher device rates only with corroborated supported modes. No open-ended IR or laser tests.
 

@@ -98,3 +98,8 @@ crates/stereo owns cached warp maps, dense matching, stationary agreement and DX
 ## E94-95 - [IR Rapid](rapid.md)
 
 Add a pipelined CPU warp worker and GPU slope pass. Studio tracks sensor rates separately from throughput. Stream validates sparse texture independently in rapid mode.
+
+
+## E96-97 - [Tracked mesh](tracked-mesh.md)
+
+USB recording uses the session writer alongside the live depth sink. Stereo owns pose estimation and fusion. Studio scan orchestrates verified replay and its viewport rasterizes indexed triangles.

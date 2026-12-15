@@ -185,6 +185,7 @@ pub(crate) fn record(seconds: u64, sink: Raw<'_>) -> Result<()> {
 pub(crate) fn depth(
     control: &crate::sdk::DepthControl,
     mode: crate::sdk::DepthMode,
+    writer: Option<&crate::session::Writer>,
     sink: Raw<'_>,
 ) -> Result<Burst> {
     use crate::camera::Profile;
@@ -204,11 +205,15 @@ pub(crate) fn depth(
         profile,
         Some(seconds),
         None,
-        Some(Tap::Depth(sink, control)),
+        Some(Tap::Depth(sink, control, writer)),
     )
 }
 enum Tap<'a> {
-    Depth(Raw<'a>, &'a crate::sdk::DepthControl),
+    Depth(
+        Raw<'a>,
+        &'a crate::sdk::DepthControl,
+        Option<&'a crate::session::Writer>,
+    ),
     Raw(Raw<'a>),
     Sensors(&'a crate::session::Writer),
     Guide(Raw<'a>, &'a crate::sdk::GuideControl),
@@ -325,7 +330,7 @@ fn run(
     let mut cancelled = false;
     let mut requested = false;
     let depth = match &tap {
-        Some(Tap::Depth(_, c)) => Some(*c),
+        Some(Tap::Depth(_, c, _)) => Some(*c),
         _ => None,
     };
     // Keep the optical trial's bounded raw buffer for the onset and return checks.
@@ -350,7 +355,7 @@ fn run(
         Vec::with_capacity(if stream.is_some() { 0 } else { CAP }),
     ];
     let writer = match &tap {
-        Some(Tap::Sensors(w)) => Some(*w),
+        Some(Tap::Sensors(w) | Tap::Depth(_, _, Some(w))) => Some(*w),
         _ => None,
     };
     let block = |i: usize| {
@@ -669,7 +674,8 @@ fn run(
                 if sizes[i].len() < 12 {
                     sizes[i].push(c.actual_len)
                 }
-                if let Some(Tap::Depth(sink, _)) = tap.as_mut()
+                if let Some(Tap::Depth(sink, _, _)) = tap.as_mut()
+                    && (i == 0 || writer.is_none())
                     && c.actual_len > 0
                 {
                     if i != 0 {

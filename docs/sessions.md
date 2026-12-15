@@ -57,3 +57,8 @@ DLFR0002 starts with those eight ASCII bytes. Each block has link u8 (1 USB, 2 W
 - Kind 1 carries USB image fragments or the mixed Wi-Fi stream. Kind 2 carries USB IMU data. Kind 3 carries ten bytes in cooling.csv column order after host_us, with temperatures interpreted as signed bytes. Kind 0 terminates the file with requested seconds as u64.
 - Event callbacks preserve native USB packets or JPEG bodies, individual motion samples and cooling. Only consume results after successful completion and verification. Host time marks processing of the final fragment and includes buffering and command stalls. Use native ticks for association. Frame channels 0 and 1 are stereo views, 2 is texture. Stacked Wi-Fi images yield two index rows with the same tick. IMU axis columns retain native order and units.
 - Brackets use wrapping 32-bit native ticks, equal endpoints for exact matches, and no interpolation over gaps beyond the observed 12 or 13 ticks. Timing deviations from 500 ± 1 ticks on consecutive frames are reported. They remain available for analysis. Test moving calibrated targets before using these associations for visual odometry.
+
+
+## E96-97 - [Tracked mesh](tracked-mesh.md)
+
+Rapid adds DLFR0002 transport/profile identifiers 3 and 4 for native USB 40 Hz with sparse texture. Original identifiers and validation remain available.

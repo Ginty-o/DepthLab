@@ -36,6 +36,22 @@ pub struct Report {
 }
 impl Report {
     pub fn verify(&self) -> Result<()> {
+        if self.link.is_some_and(Link::rapid) {
+            if self.seconds != 6
+                || self.cooling < 3
+                || self.samples < 4500
+                || self.uncovered != 0
+                || self.motion_gaps != 0
+                || self.missing != [0; 3]
+                || self.frames[0] != self.frames[1] + u64::from(self.unpaired_left)
+                || !(238..=242).contains(&self.frames[1])
+                || self.frames[2] < 8
+                || self.timing_outliers[..2] != [0, 0]
+            {
+                return Err(format!("incomplete rapid capture: {self:?}").into());
+            }
+            return Ok(());
+        }
         if !(2..=30).contains(&self.seconds)
             || self.cooling < 3
             || self.samples < self.seconds as usize * 750
@@ -68,8 +84,17 @@ impl State {
                 return Err("frame order".into());
             }
             self.r.missing[k] += u64::from(d - 1);
-            self.r.timing_outliers[k] +=
-                u64::from(d == 1 && t.wrapping_sub(tick).abs_diff(500) > 1);
+            let dt = t.wrapping_sub(tick);
+            let good = if self.r.link.is_some_and(Link::rapid) {
+                if k == 2 {
+                    dt.abs_diff(6750) <= 1 || dt.abs_diff(7000) <= 1
+                } else {
+                    dt.abs_diff(250) <= 1
+                }
+            } else {
+                dt.abs_diff(500) <= 1
+            };
+            self.r.timing_outliers[k] += u64::from(d == 1 && !good);
         }
         self.prev[k] = Some((id, t));
         self.r.frames[k] += 1;
@@ -134,7 +159,7 @@ impl State {
                 self.r.cooling += 1;
                 return visit(us, Event::Cooling(b.try_into()?));
             }
-            2 if link == Link::Usb => return self.imu(b, false, |e| visit(us, e)),
+            2 if link != Link::Wifi => return self.imu(b, false, |e| visit(us, e)),
             1 => (),
             _ => return Err("unknown input".into()),
         }
@@ -142,7 +167,7 @@ impl State {
         buf.extend_from_slice(b);
         while buf.len() >= 64 {
             let h = Header::parse(&buf[..64]).ok_or("packet header")?;
-            let n = if link == Link::Usb {
+            let n = if link != Link::Wifi {
                 crate::stream::layout(&buf)?.2
             } else {
                 64 + h.declared as usize
@@ -154,7 +179,7 @@ impl State {
                 break;
             }
             let p = &buf[..n];
-            if link == Link::Usb {
+            if link != Link::Wifi {
                 let f = crate::recording::frame(p)?;
                 let key = Some((f.id, f.ticks));
                 match f.channel {
@@ -167,6 +192,7 @@ impl State {
                     1 if self.left.take() != key => return Err("stereo mismatch".into()),
                     _ => (),
                 }
+                self.r.link = Some(link);
                 self.image(f.channel, f.id, f.ticks, us)?;
                 visit(us, Event::Usb(f))?;
             } else if h.kind == 6 {

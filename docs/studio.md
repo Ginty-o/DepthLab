@@ -34,3 +34,8 @@ See the linked controls and verification results. The app now prefers the first 
 ## E94-95 - [IR Rapid](rapid.md)
 
 Use the live rapid checkbox for 40 Hz stereo. A separate short exposure and optional motion guide are available. Preview saves CSV measurements only.
+
+
+## E96-97 - [Tracked mesh](tracked-mesh.md)
+
+Use Track + mesh for native IR and Rapid. Rapid now records native images and IMU automatically with the four-second supervised IR mode.

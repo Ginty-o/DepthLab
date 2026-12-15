@@ -133,3 +133,24 @@ fn rejects_loss_even_with_enough_samples() {
     r.motion_gaps = 1;
     assert!(r.verify().is_err())
 }
+
+#[test]
+fn sparse_texture_is_rapid_only() {
+    let mut r = Report {
+        link: Some(Link::RapidShort),
+        seconds: 6,
+        frames: [239, 239, 9],
+        samples: 4800,
+        cooling: 25,
+        ..Default::default()
+    };
+    r.verify().unwrap();
+    r.link = Some(Link::Usb);
+    assert!(r.verify().is_err());
+    r.link = Some(Link::Rapid);
+    r.uncovered = 1;
+    assert!(r.verify().is_err());
+    r.uncovered = 0;
+    r.timing_outliers[0] = 1;
+    assert!(r.verify().is_err());
+}

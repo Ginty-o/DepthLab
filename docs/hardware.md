@@ -85,3 +85,8 @@ Studio live preview reused reference mono exposure, fixed IR trial, firmware fan
 ## E94-95 - [IR Rapid](rapid.md)
 
 The E44 period and existing IR path now work together for four supervised seconds, with automatic cooling, shutdown checks and period restoration. No device rate above 40 Hz established.
+
+
+## E96-97 - [Tracked mesh](tracked-mesh.md)
+
+USB Rapid acquired IMU and cameras together at 40 stereo Hz. IR off acknowledged at 4007 ms. Target fan 102, raw feedback 255, peak CPU 37 C, USB idle.
