@@ -239,6 +239,7 @@ fn process(
         )
     });
     ready.send(())?;
+    let mut zero = super::zero::Zero::default();
     let mut previous = None;
     let mut first = None;
     let mut stable = 0;
@@ -248,6 +249,9 @@ fn process(
     let mut lost = tracker.lost;
 
     for (ordinal, at, id, tick, planes, dots, secondary) in prepared {
+        if rapid && !hybrid && matches!(ordinal, 0 | 8 | 16) {
+            zero.observe(ordinal, tick, &control.recent_motion());
+        }
         let mut estimate = depthlab_stereo::hybrid::Estimate::default();
         let pts = gpu.borrowed(&m, &planes)?;
         control.processed();
@@ -283,17 +287,23 @@ fn process(
         if track && lit && pts.len() >= 4000 && median > 0. {
             let cloud = depthlab_stereo::tracking::rectified(&m, &pts);
             let gyro = control.recent_motion();
-            let hint = previous.map_or([0.; 3], |t| {
-                if hybrid && !nav.assist.map().is_empty() {
-                    depthlab_stereo::hybrid::rotation(&gyro, t, tick)
-                        .map(Into::into)
-                        .unwrap_or_default()
-                } else {
-                    super::scan::gyro_step(&gyro, t, tick)
-                }
-            });
-            previous = Some(tick);
-            let mut fix = tracker.guided(&cloud, None, hint);
+            let from = previous.replace(tick);
+            let mut fix = if hybrid {
+                let hint = from.map_or([0.; 3], |t| {
+                    if nav.assist.map().is_empty() {
+                        super::scan::gyro_step(&gyro, t, tick)
+                    } else {
+                        depthlab_stereo::hybrid::rotation(&gyro, t, tick)
+                            .map(Into::into)
+                            .unwrap_or_default()
+                    }
+                });
+                tracker.guided(&cloud, None, hint)
+            } else {
+                let spin = from.and_then(|t| zero.step(&gyro, t, tick));
+                estimate.used_gyro = spin.is_some();
+                tracker.markerless(&cloud, None, spin)
+            };
             if hybrid {
                 let sample = depthlab_stereo::hybrid::bridge::Sample {
                     tick,
@@ -1226,7 +1236,10 @@ impl Live {
                         3..=9 => "Slide sideways 4–6 inches",
                         10..=16 => "Slowly arc around the object",
                         17..=22 => "Move closer, then back",
-                        23..=27 => "Pan to hide a few dots, then return",
+                        23..=27 if self.stats.lock().unwrap().hybrid => {
+                            "Pan to hide a few dots, then return"
+                        }
+                        23..=27 => "Pan slightly, keep a corner in view, then return",
                         _ => "Return to start and hold",
                     };
                     ui.label(RichText::new(cue).size(22.).strong().color(super::MINT));

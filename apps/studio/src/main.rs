@@ -17,6 +17,7 @@ mod review;
 mod scan;
 mod trajectory;
 mod viewport;
+mod zero;
 use eframe::egui::*;
 use review::Take;
 use std::{
@@ -270,7 +271,21 @@ impl Studio {
         });
         ui.add(Slider::new(&mut self.project.far, 150.0..=1000.).text("Far limit"));
         ui.checkbox(&mut self.project.gyro, "Gyro hints on rebuild");
-        ui.checkbox(&mut self.project.hybrid,"Marker assist · experimental").on_hover_text("Every-frame marker matching. Five or more irregularly spaced dots. Weak or conflicting geometry can pause fusion. Single-take refinement on Finish.");
+        ui.label("IR tracking");
+        let previous = self.project.hybrid;
+        ui.horizontal_wrapped(|ui| {
+            ui.selectable_value(&mut self.project.hybrid, false, "Markerless");
+            ui.selectable_value(&mut self.project.hybrid, true, "Marker assist");
+        });
+        if previous != self.project.hybrid {
+            self.project.preview = None;
+            self.ready = false;
+        }
+        if self.project.hybrid {
+            ui.small("Optional · keep five or more irregularly spaced dots visible. Marker refinement on Finish is single-take only.");
+        } else {
+            ui.small("No dots needed. Keep corners and surfaces at different depths in view.");
+        }
         if ui
             .checkbox(&mut self.lead, "Live preview before mapping")
             .changed()

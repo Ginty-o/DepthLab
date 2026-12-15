@@ -169,3 +169,7 @@ Native fractional stereo and reverse verification feed the fine volume. The opti
 ## E120 - D16 PCB and STEP comparison
 
 The Rust photo_stack module verifies the recording and exports synchronized raw NV12, planar lookup maps and reference eyes. Numerical tools under scripts perform bounded tile orchestration, analysis-only optical flow, CAD comparison and local packaging. Stripe detection is offline and requires externally matched windows. No capture changes.
+
+## E121 - Markerless IR tracking
+
+Rapid markerless live and rebuild share Tracker::markerless. Zero estimates take-local angular bias from at least two consistent quiet preroll windows. A steady slow rotation can mimic bias. Missing or noisy windows disable zeroing and unsupported intervals omit the gyro prior. No device writes. Use a damped translation prediction, adapt normal support, refresh references earlier and retry geometry on failed inertial seeding. Finish uses the live stereo configuration for Rapid poses and computes detailed points separately for fusion. This costs an extra stereo pass and avoids feeding the evolving volume back into only one solver. Marker-assisted refinement remains single-take.

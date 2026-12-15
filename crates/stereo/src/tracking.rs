@@ -2,6 +2,8 @@
 use super::{F, H, Model, Point, W};
 use nalgebra::{Isometry3, SMatrix, SVector, Vector3};
 pub mod graph;
+#[cfg(test)]
+mod markerless_tests;
 type V = Vector3<f32>;
 pub type Pose = Isometry3<f32>;
 const N: usize = W * H / 2;
@@ -45,6 +47,9 @@ struct Reference {
 }
 impl Reference {
     fn new(points: &[V], world: Pose) -> Self {
+        Self::build(points, world, false)
+    }
+    fn build(points: &[V], world: Pose, dense: bool) -> Self {
         let mut grid = vec![V::zeros(); N];
         let mut normals = grid.clone();
         for &p in points {
@@ -57,7 +62,24 @@ impl Reference {
             if p.z == 0. || i % W < 4 || i % W >= W - 4 {
                 continue;
             }
-            let [a, b, c, d] = [grid[i - 4], grid[i + 4], grid[i - W * 2], grid[i + W * 2]];
+            let [a, b, c, d] =
+                if dense && (7..W - 7).contains(&(i % W)) && (4 * W..N - 4 * W).contains(&i) {
+                    // Vary the normal baseline within a connected depth layer. Do not fill missing centers.
+                    [-1, 1, -(W as isize), W as isize].map(|step| {
+                        let offsets = if step.abs() == 1 {
+                            [5, 4, 6, 3, 2]
+                        } else {
+                            [3, 2, 4, 1, 1]
+                        };
+                        offsets
+                            .into_iter()
+                            .map(|k| grid[i.wrapping_add_signed(k * step)])
+                            .find(|q| (q - p).norm_squared() < (p.z * 0.018).powi(2))
+                            .unwrap_or_default()
+                    })
+                } else {
+                    [grid[i - 4], grid[i + 4], grid[i - W * 2], grid[i + W * 2]]
+                };
             if [a, b, c, d]
                 .iter()
                 .all(|q| (q - p).norm_squared() < (p.z * 0.018).powi(2))
@@ -170,7 +192,10 @@ impl Reference {
         }
         consistent >= 40 && consistent * 2 >= compared && tiles.count_ones() >= 3
     }
-    fn align(&self, src: &[V], mut pose: Pose) -> Option<(Pose, usize, f32)> {
+    fn align(&self, src: &[V], pose: Pose) -> Option<(Pose, usize, f32)> {
+        self.align_prior(src, pose, false)
+    }
+    fn align_prior(&self, src: &[V], mut pose: Pose, inertial: bool) -> Option<(Pose, usize, f32)> {
         let mut quality = None;
         let seed = pose;
         // Left/right depth silhouettes constrain sliding along planar faces.
@@ -257,6 +282,13 @@ impl Reference {
             let a = prior.rotation.scaled_axis() * 300.;
             let t = prior.translation.vector;
             let pull = SVector::<f32, 6>::new(a.x, a.y, a.z, t.x, t.y, t.z).cast::<f64>();
+            if inertial {
+                for i in 0..3 {
+                    let w = count as f64 * 0.004;
+                    h[(i, i)] += w;
+                    rhs[i] += w * pull[i];
+                }
+            }
             let weight = count as f64 * 0.00015;
             rhs += pull * weight;
             h += SMatrix::identity() * weight;
@@ -410,16 +442,33 @@ impl Tracker {
             rms: estimate.rms,
         })
     }
+    pub fn markerless(
+        &mut self,
+        points: &[V],
+        model: Option<&crate::volume::Volume>,
+        gyro: Option<[f32; 3]>,
+    ) -> Option<Fix> {
+        self.advance(points, model, gyro.unwrap_or_default(), gyro.is_some())
+    }
     pub fn guided(
         &mut self,
         points: &[V],
         model: Option<&crate::volume::Volume>,
         rotation: [f32; 3],
     ) -> Option<Fix> {
+        self.advance(points, model, rotation, false)
+    }
+    fn advance(
+        &mut self,
+        points: &[V],
+        model: Option<&crate::volume::Volume>,
+        rotation: [f32; 3],
+        inertial: bool,
+    ) -> Option<Fix> {
         let fix = if points.len() < 4000 {
             None
         } else {
-            self.solve(points, model, rotation)
+            self.solve(points, model, rotation, inertial)
         };
         if let Some(f) = &fix {
             self.step = if self.accepted > 0 && self.failures == 0 {
@@ -441,6 +490,7 @@ impl Tracker {
         points: &[V],
         model: Option<&crate::volume::Volume>,
         rotation: [f32; 3],
+        inertial: bool,
     ) -> Option<Fix> {
         let Some(r) = &self.reference else {
             let r = Reference::new(points, Pose::identity());
@@ -455,17 +505,31 @@ impl Tracker {
         };
         let seed = r.world.inverse() * self.last;
         let prior = V::from(rotation);
-        let predict = prior.norm() < 0.035 && prior.norm() > 0. && self.failures == 0;
+        let gyro_ok = inertial && self.failures == 0 && prior.norm() < 0.08;
+        let predict = gyro_ok || (prior.norm() < 0.035 && prior.norm() > 0. && self.failures == 0);
         let guess = if predict {
             self.predictions += 1;
-            seed * Pose::new(V::zeros(), prior)
+            let shift = self
+                .step
+                .filter(|m| gyro_ok && m.translation.vector.norm() < 10.)
+                .map_or(V::zeros(), |m| m.translation.vector * 0.85);
+            seed * Pose::new(shift, prior)
         } else {
             seed
         };
-        let fit = r.align(points, guess).filter(|(p, _, _)| {
+        let bounded = |(p, _, _): &(Pose, usize, f32)| {
             let change = seed.inverse() * p;
             change.translation.vector.norm() <= 14. && change.rotation.angle() <= 0.06
-        });
+        };
+        let fit = r
+            .align_prior(points, guess, gyro_ok)
+            .filter(bounded)
+            .or_else(|| {
+                if !gyro_ok {
+                    return None;
+                }
+                r.align(points, seed).filter(bounded)
+            });
         // Extrapolate only to initialize ICP. Never integrate a prediction alone.
         let fit = fit.or_else(|| {
             if !(1..=5).contains(&self.failures) {
@@ -503,7 +567,8 @@ impl Tracker {
                 r.world * local,
                 n,
                 e,
-                local.translation.vector.norm() > 12. || local.rotation.angle() > 0.065,
+                local.translation.vector.norm() > if gyro_ok { 9. } else { 12. }
+                    || local.rotation.angle() > if gyro_ok { 0.045 } else { 0.065 },
             )
         } else {
             // Local recovery only. Require substantial overlap and low residual.
@@ -552,7 +617,7 @@ impl Tracker {
         };
         pose.rotation.renormalize();
         if refresh {
-            let mut next = Reference::new(points, pose);
+            let mut next = Reference::build(points, pose, inertial);
             if let Some(m) = model {
                 let projected = m.predict(pose, points);
                 if projected.len() * 2 >= points.len() {

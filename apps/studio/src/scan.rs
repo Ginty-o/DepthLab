@@ -61,6 +61,7 @@ pub fn reconstruct(
     }
     let model = super::depth::model(root)?;
     let mut gpu = Preview::detailed()?;
+    let mut pose_gpu = None;
     let mut tracker = Tracker::default();
     let mut map = Volume::new(project.voxel)?;
     let mut all = vec![];
@@ -72,6 +73,7 @@ pub fn reconstruct(
         let before = tracker.accepted;
         let mut gyro = Vec::new();
         let mut last = None;
+        let mut zero = super::zero::Zero::default();
         let mut window = 0..usize::MAX;
         {
             let mut src = File::open(path)?;
@@ -113,27 +115,44 @@ pub fn reconstruct(
             let Some(p) = pairs.accept(f)? else {
                 return Ok(());
             };
+            if !hybrid && window.start >= 35 {
+                zero.observe(rows.len(), p.left.tick, &gyro);
+            }
             if !window.contains(&rows.len()) {
                 rows.push((p.left.id, p.left.tick, 0, "control,0,,,,,,,,".to_string()));
                 return Ok(());
             }
             let planes = model.prepare(&p.left.data, &p.right.data)?;
-            let pts = gpu.borrowed(&model, &planes)?;
+            // Match the live Rapid pose solver. Reserve detailed stereo for fusion.
+            let live_depth = !hybrid && window.start >= 35;
+            let pts = if live_depth {
+                if pose_gpu.is_none() {
+                    pose_gpu = Some(Preview::with_slopes(true)?);
+                }
+                pose_gpu.as_mut().unwrap().borrowed(&model, &planes)?
+            } else {
+                gpu.borrowed(&model, &planes)?
+            };
             let mut row = "weak,0,,,,,,,,".to_string();
             if pts.len() >= 4000 {
                 let cloud = rectified(&model, &pts);
                 let t = p.left.tick;
-                let rotation = last.map_or([0.; 3], |start| {
-                    if hybrid && !journal.nav.assist.map().is_empty() {
-                        depthlab_stereo::hybrid::rotation(&gyro, start, t)
-                            .map(Into::into)
-                            .unwrap_or_default()
-                    } else {
-                        gyro_step(&gyro, start, t)
-                    }
-                });
-                last = Some(t);
-                let fix = tracker.guided(&cloud, (!hybrid).then_some(&map), rotation);
+                let from = last.replace(t);
+                let fix = if hybrid {
+                    let rotation = from.map_or([0.; 3], |start| {
+                        if journal.nav.assist.map().is_empty() {
+                            gyro_step(&gyro, start, t)
+                        } else {
+                            depthlab_stereo::hybrid::rotation(&gyro, start, t)
+                                .map(Into::into)
+                                .unwrap_or_default()
+                        }
+                    });
+                    tracker.guided(&cloud, None, rotation)
+                } else {
+                    let spin = from.and_then(|start| zero.step(&gyro, start, t));
+                    tracker.markerless(&cloud, None, spin)
+                };
                 row = fix
                     .as_ref()
                     .map_or_else(|| "lost,0,,,,,,,,".into(), super::trajectory::row);
@@ -161,6 +180,11 @@ pub fn reconstruct(
                     );
                     journal.record(t, n, g, e, accepted);
                 } else if let Some(fix) = fix {
+                    let cloud = if live_depth {
+                        rectified(&model, &gpu.borrowed(&model, &planes)?)
+                    } else {
+                        cloud
+                    };
                     let filtered: Vec<_> =
                         cloud.into_iter().filter(|p| p.z <= project.far).collect();
                     map.integrate(fix.pose, &filtered)?;

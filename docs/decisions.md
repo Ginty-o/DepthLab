@@ -243,3 +243,7 @@ Keep photo overlay separate from measured depth. Preserve holes. Match confidenc
 ## E120 - D16 PCB and STEP comparison
 
 Use the supplied KiCad assembly as a nominal comparison. Do not fit scale, infer physical parts from unpopulated footprints, fill surfaces from CAD, or let nonrigid color registration change metric positions. The board substrate excludes the larger surrounding panel. Validate lateral alignment separately before claiming component accuracy.
+
+## E121 - Markerless IR tracking
+
+Keep surface tracking independent of both sticker detection and factory-board calibration. Use aligned gyro as a weak rotation prior after checking geometry. Never count an inertial extrapolation as a measurement. Prefer a 0.004 relative weight to 0.035 based on E118 replay. Preserve marker assist as a separate opt-in and compare after solving. Track scheduled availability, usable coverage, and pose disagreement separately. Do not advance the accuracy claim on the strength of coverage.

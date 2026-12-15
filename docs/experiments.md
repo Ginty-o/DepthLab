@@ -658,3 +658,11 @@ D15.1-10 offline on E118 only. See [D15](d15.md) for method, settings and limits
 ## E120 - D16 PCB and STEP comparison
 
 E118 offline only. See [D16](d16.md) for tests and settings. Local D16-Inspection.html, D16-heights.png, verified16.photo.ply and fused16.png. Full 0.05 grid 1082815 vertices. Shield absolute median discrepancy 0.108 mm, 25.44% within 0.05. Four hole residuals 0.77 to 1.06. Replay final16.csv 1199/1200. Workspace 153 tests plus five explicit GPU tests passed. No physical operation.
+
+## E121 - Markerless IR tracking
+
+Offline only, using --score-markerless. No sticker matches or visual patch assistance. With dots physically present in the E118 images, mlbase had 444/1200 scheduled poses, then 755 losses. ml4b had 1199/1200 (all usable) at 40 Hz with no queue drops. ml4hold E116 had 1198/1200 (one absent, one weak), ml4pre before stickers 1199/1200, ml4can 478/480. All four had poses for every usable frame. Coverage across the four was 4074/4080, below 99.9%. Do not infer motion accuracy from acceptance.
+
+E118 ml4b compared with prior marker-assisted Finish, evaluated only after solving. Disagreement at camera point (60,40,320) mm median/p95/max 1.192/3.623/5.439 mm. E116 vs recovered on only 798 overlapping accepted frames p95 5.078 mm and 5.804 degrees. Older tracking had jumps. Neither reference is truth. With detailed tracking ml4finish p95 live disagreement 4.667 mm. Matching live stereo for pose and detailed stereo for fusion in ml6finish reduced this to 1.675 mm, still 5.42 mm max. Same 1199 poses accepted and 1061136 triangles. Residual discrepancies need investigation including preroll sample availability.
+
+155 workspace tests, strict clippy, formatting, release builds and six explicit release tests passed. Synthetic markerless sweep 1200/1200, p95 scene point error about 0.054 mm under simulated noise, occlusion and intermittent gyro. Flat surface and unsupported-motion controls included. Synthetic results are not hardware accuracy. Private artifacts under local/.

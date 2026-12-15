@@ -1,6 +1,10 @@
 # Handoff · 2026-12-15
 
-## Current handoff - E120
+## Current handoff - E121
+
+Prioritize markerless Rapid before further D16 work. Use target/release/depthlab-studio-markerless.exe. See E121 in experiments and studio. No hardware changes. Next validate a genuinely undotted asymmetric scene with a fresh project, stationary startup, modest arc and return. Compare drift, coverage and visible double edges. Preserve marker-assisted recipes. No claim of 99.9% across scenes or metric accuracy.
+
+## Previous handoff - E120
 
 D16.1-10 offline and synthetic pass. See [D16](d16.md) and E120. Use target/release/depthlab-studio-d16.exe and local/D16-Inspection.html. Near focus, real stripe correspondence, measured height, physical tracking and smaller package relief remain open. No new hardware session. Use the actual assembly photograph to check STEP population before scoring. Preserve all private scans and CAD locally.
 

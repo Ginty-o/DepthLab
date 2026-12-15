@@ -108,3 +108,16 @@ Choose Shallow relief in the offline crop panel for a surface facing the first v
 ## E120 - D16 PCB and STEP comparison
 
 --photo-stack TAKE POSES NEW_DIR CX CY CZ NX NY NZ exports calibrated plane lookups and raw color frames for an offline comparison. Limit 128 texture IDs. [D16](d16.md) covers tiled rebuilding, Python analysis and the local STEP viewer. This is a CLI workflow.
+
+## E121 - Markerless IR tracking
+
+Select Markerless for ordinary Rapid IR scans. New projects already default to it. Existing recipes remember Marker assist. Switching clears cached preview alignment, so choose before the first take. For a clean comparison use a fresh project. Keep the scanner still during startup, then keep overlapping corners, ridges or objects at several depths in view. A blank plane cannot constrain sideways motion. Adding irregular markers and selecting Marker assist remains useful in repetitive scenes. Calibration-board rules are unchanged.
+
+For a local comparison use the following with fresh outputs. Passing a raw Rapid recording to --mesh uses default markerless settings. --score alone is the marker-assisted benchmark. Check the scheduled count against the expected duration because the markerless report can detect interior holes only.
+
+```
+depthlab-studio-markerless.exe --score-markerless TAKE.dlfr trial.csv
+depthlab-studio-markerless.exe --mesh TAKE.dlfr trial.ply
+python scripts/markerless-report.py trial.csv --reference trial.poses.csv
+python scripts/regress-tracking.py 1200 trial.csv --finish trial.poses.csv
+```
