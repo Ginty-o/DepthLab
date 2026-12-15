@@ -41,3 +41,5 @@ See [standalone acquisition](docs/acquisition.md) for bounded USB input checks, 
 - [Decision history](docs/decisions.md)
 - [Experiment log](docs/experiments.md)
 - [Agent instructions](AGENTS.md)
+
+[Independent wireless capture and playback](docs/wireless-results.md) covers E79. Short direct AP ambient acquisition works without vendor software. Keep camera data private.

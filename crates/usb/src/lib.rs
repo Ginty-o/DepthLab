@@ -114,3 +114,4 @@ pub mod sdk;
 pub mod steps;
 pub mod stream;
 pub mod texture;
+pub mod wifi;

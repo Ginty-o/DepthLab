@@ -10,6 +10,18 @@ type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 fn main() -> Result<()> {
     let a: Vec<_> = env::args_os().collect();
     match (a.get(1).and_then(|x| x.to_str()), a.len()) {
+        (Some("wireless-loopback"), 3) => println!(
+            "{:?}",
+            depthlab_usb::wifi::relay::loopback(std::fs::File::open(&a[2])?)?
+        ),
+        (Some("wireless-replay"), 3) => println!(
+            "{:?}",
+            depthlab_usb::wifi::images::replay(std::fs::File::open(&a[2])?, |_| Ok(()))?
+        ),
+        (Some("wireless"), 5) if a[2] == "ambient" && a[3] == "--monitor-fan" => {
+            depthlab_usb::wifi::ambient(Path::new(&a[4]))?
+        }
+        (Some("wireless"), 3) => depthlab_usb::wifi::run(a[2].to_str().unwrap_or(""))?,
         (Some("import-raw"), 4) => println!(
             "{:?}",
             depthlab_usb::recording::import(std::fs::File::open(&a[2])?, Path::new(&a[3]))?
@@ -327,7 +339,7 @@ fn main() -> Result<()> {
         }
         _ => {
             return Err(
-                "Usage: depthlab import-raw EP83 NEW.dlfr | play FILE.dlfr [NEW.bin] | usb [--record-ambient SECONDS --monitor-fan NEW.dlfr | --chart PLAN --monitor-fan NEW_DIR | --camera-steps PLAN --monitor-fan | --white-pulse-chart [1000|2000|3000] --monitor-fan NEW_DIR | --optics-test texture|ir --monitor-fan | --camera-test PROFILE --monitor-fan | --audible-cue calibration|failure | --calibration-info NEW_DIR | --saved-white-balance | --white-balance | --fan | --fan-pulse | --select-usb | --init-check | --early-stop | --check-claim | --listen SECONDS | --check-button | --status | --health | --monitor | --ranges | --modes | --indicator-test | --keys | --watch-keys | --camera-limits | --ambient NEW_DIR | --ir-test NEW_DIR | --texture-light-test NEW_DIR | --imu-test NEW.bin | --imu-motion NEW.bin] | ccf PROFILE_DIR | stack EP83.bin NEW.png | texture EP83.bin NEW.png | verify-burst EP83.bin | color-frame EP83.bin INDEX NEW.png [R,G,B] | inspect EP83.bin [NEW_DIR] | verify-imu CAPTURE.bin | imu-csv CAPTURE.bin | trace LOG | audit PROJECT | frame PROJECT INDEX NEW.png"
+                "Usage: depthlab wireless-replay WIFI.bin | import-raw EP83 NEW.dlfr | play FILE.dlfr [NEW.bin] | usb [--record-ambient SECONDS --monitor-fan NEW.dlfr | --chart PLAN --monitor-fan NEW_DIR | --camera-steps PLAN --monitor-fan | --white-pulse-chart [1000|2000|3000] --monitor-fan NEW_DIR | --optics-test texture|ir --monitor-fan | --camera-test PROFILE --monitor-fan | --audible-cue calibration|failure | --calibration-info NEW_DIR | --saved-white-balance | --white-balance | --fan | --fan-pulse | --select-usb | --init-check | --early-stop | --check-claim | --listen SECONDS | --check-button | --status | --health | --monitor | --ranges | --modes | --indicator-test | --keys | --watch-keys | --camera-limits | --ambient NEW_DIR | --ir-test NEW_DIR | --texture-light-test NEW_DIR | --imu-test NEW.bin | --imu-motion NEW.bin] | ccf PROFILE_DIR | stack EP83.bin NEW.png | texture EP83.bin NEW.png | verify-burst EP83.bin | color-frame EP83.bin INDEX NEW.png [R,G,B] | inspect EP83.bin [NEW_DIR] | verify-imu CAPTURE.bin | imu-csv CAPTURE.bin | trace LOG | audit PROJECT | frame PROJECT INDEX NEW.png"
                     .into(),
             );
         }

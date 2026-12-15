@@ -95,3 +95,7 @@ Measure each layer independently. E74 lost both service sockets before Windows l
 ## D23 • Separate recorder policy from characterization
 
 Keep native timestamps. Report texture jitter separately when IDs are consecutive. Leave existing diagnostic checks strict. A bounded writer can drop whole frames with explicit counters. Keep network sources independent of USB via Controls and Acquisition. See [scope](sdk-review.md).
+
+## D24 • Preserve wireless JPEGs and use distinct session timing
+
+A silent session closed in 5.508 s twice. Poll at one second when idle. Never reuse a failed session or silently restart capture. Use a five-second capture control timeout because camera stop took longer than 1.5 seconds. Preserve both streams and associate by native timestamps. No unverified transcoding to USB geometry.

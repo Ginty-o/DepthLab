@@ -1,6 +1,10 @@
 # Handoff · 2026-12-14
 
-## Current handoff • E76–78
+## Current handoff • E79
+
+Read [Track A](wireless-results.md). Independent direct Wi-Fi control, cooling, two three-second ambient trials, compressed JPEG replay and loopback verified. 55 tests pass. Wi-Fi restored to disconnected. Check actual USB channel before any health query. No scene reconstruction, extra battery studies, endurance or button repeats. Continue with synchronized sensors and bounded JPEG acquisition.
+
+## Previous handoff • E76–78
 
 Read [SDK scope](sdk-review.md) and [wireless plan](wireless-plan.md) first. These supersede previous test backlog suggestions. 52 tests pass, live recording and offline replay verified. Start W0 offline before requesting cable changes. Separate board calibration with simultaneous IMU from wireless work. Endurance and battery studies removed. No further button or lighting repeats requested.
 

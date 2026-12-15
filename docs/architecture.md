@@ -46,3 +46,7 @@ E52–60 add CCF parsing to exstar, fixed firmware, calibration and cue operatio
 ## SDK and recording
 
 [Control and capture interfaces](sdk-review.md) live in depthlab-usb for now. The CLI consumes sdk::Controls and sdk::Acquisition. The recording module accepts packet callbacks from USB or another producer. DLFR playback requires no device. Keep future transport-specific network ownership outside the recorder.
+
+## Direct scanner AP
+
+The wifi module under depthlab-usb contains separate wire, capture, images and loopback relay modules. JPEGs have independent IDs and different geometry from USB. Use wifi::images::replay with a Read source and a callback. Keep network transport out of the JPEG parser.

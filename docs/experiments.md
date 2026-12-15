@@ -422,3 +422,7 @@ See [owner-assisted results](physical-tests.md) for audio, keys, indicators, dis
 ## E76–78 • SDK and evidence review
 
 See [recording and replay, Hub timing and offline calibration](sdk-review.md). E76a supervised ambient, E76b raw import, E77 stopped UI and archive analysis, E78 board and white-reference replay.
+
+## E79 • Independent wireless control and images
+
+See [results](wireless-results.md) for the control protocol, first stop timeout, repeat captures, TCP loopback and reconnect.

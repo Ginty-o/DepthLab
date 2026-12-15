@@ -22,3 +22,5 @@ The question is whether a Rust client can maintain an independent scanner sessio
 | W6 • Indirect LAN | Exercise a loopback producer and consumer before another PC is available. Later test a local USB host relaying recorded frames over an authenticated connection to a configured endpoint. | No assumptions about broadcast discovery, same subnet or direct scanner access. Sequence numbering, reconnect generation, bounded queues and explicit drops. Raw reference around 147 MB/s exceeds gigabit. Compare local recording, compressed preview and faster wired links. |
 
 W0 and W3 software preparation precede asking the owner to move cables. W2 only needs repeating if the archives lack a specific reference. The scanner joining a home access point remains unverified. Do not change its network settings based on inference.
+
+[E79 results](wireless-results.md) supersede the initial offline backlog. Direct AP capture and loopback are verified. A real two-host relay remains future work.
