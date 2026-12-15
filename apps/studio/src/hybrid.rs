@@ -105,10 +105,13 @@ pub fn run(
         gyro.clear();
     }
     let mut state = Hybrid::default();
+    let mut assist = depthlab_stereo::hybrid::Assist::default();
+    let adaptive = source.is_some() && !marker_only;
     let mut views = vec![];
     let mut indices = vec![];
+    let mut blocked = vec![];
     let mut log = String::from(
-        "tick,dots,inliers,rms,geometry,gyro,prediction_only,recovered,conflict,px,py,pz\n",
+        "tick,dots,inliers,rms,geometry,gyro,prediction_only,recovered,conflict,px,py,pz,blocked,map_size\n",
     );
     let (mut gaps, mut hints, mut conflicts, mut recovered) = (0, 0, 0, 0);
     for (i, (tick, c, geo, dots)) in frames.iter().enumerate() {
@@ -116,24 +119,38 @@ pub fn run(
             continue;
         }
         let usable = source.is_none() || c[2].parse::<usize>()? >= 4000;
-        let f = state.update(
-            *tick,
-            if usable { dots } else { &[] },
-            *geo,
-            &gyro,
-            source.is_none() || marker_only,
-        );
+        let f = if adaptive {
+            let strength = c.get(18).and_then(|v| v.parse().ok()).unwrap_or(0.05);
+            assist.update(
+                *tick,
+                if usable { dots } else { &[] },
+                *geo,
+                &gyro,
+                strength,
+            )
+        } else {
+            state.update(
+                *tick,
+                if usable { dots } else { &[] },
+                *geo,
+                &gyro,
+                source.is_none() || marker_only,
+            )
+        };
+        if f.blocked {
+            blocked.push(i);
+        }
         gaps += usize::from(f.prediction.is_some());
         hints += usize::from(f.used_gyro);
         conflicts += usize::from(f.conflict);
-        recovered += usize::from(f.recovered && f.count >= 5);
+        recovered += usize::from(f.recovered && f.obs.is_some());
         let rot = f
             .prediction
             .map(|p| p.rotation.scaled_axis())
             .map(|v| format!("{},{},{}", v.x, v.y, v.z))
             .unwrap_or(",,".into());
         log += &format!(
-            "{tick},{},{},{},{},{},{},{},{},{rot}\n",
+            "{tick},{},{},{},{},{},{},{},{},{rot},{},{}\n",
             dots.len(),
             f.count,
             f.rms,
@@ -141,14 +158,28 @@ pub fn run(
             f.used_gyro,
             f.prediction.is_some(),
             f.recovered,
-            f.conflict
+            f.conflict,
+            f.blocked,
+            if adaptive {
+                assist.map().len()
+            } else {
+                state.map().len()
+            }
         );
         if let Some(obs) = f.obs {
             indices.push(i);
             views.push(obs);
         }
     }
-    let mut map = state.map().to_vec();
+    for i in blocked {
+        let c = &mut frames[i].1;
+        c[3] = "lost".into();
+        c[4] = "0".into();
+        for v in &mut c[5..13] {
+            v.clear()
+        }
+    }
+    let mut map = if adaptive { assist.map() } else { state.map() }.to_vec();
     println!(
         "{} frames, {} marker poses, gyro hints {hints}, prediction-only {gaps}, relocalized {recovered}, conflicts {conflicts}",
         frames.len(),

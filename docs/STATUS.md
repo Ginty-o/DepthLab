@@ -1,6 +1,10 @@
 # Handoff · 2026-12-15
 
-## Current handoff - E112
+## Current handoff - E113
+
+[D12.1–9 offline implementation](adaptive.md) passed saved Test B replay and normal single-take Finish with marker assist, 414 accepted and 66 withheld. No USB access. D12.10 supervised live validation remains. Private results in local/D12-report.html, d12finish.ply and d12isolate.object.ply. Check marker reliability at steep angles, the dark object, the new overlay and export button. Keep the old recordings read-only.
+
+## Previous handoff - E112
 
 Test B completed, USB idle. See [Test B](hybrid.md#e112--test-b) and experiments.md. The captured Studio version missed the illuminated markers. Revised detection and a separate marker-only reconstruction corrected severe vertical stretching offline. The regular hybrid policy still favors slipping geometry on conflict. Next work should gate fusion on observable geometry and persistent marker disagreement, then validate with the saved take before another physical scan. The dark tape measure is incomplete. Private outputs local/e112-comparison.html and local/e112-corrected.ply.
 

@@ -211,3 +211,7 @@ Keep assistance opt-in. Anchor Rapid to measured geometry before using marker-on
 ## E112 · Test B
 
 Keep the marker-only comparison separate from normal hybrid tracking. Fixed markers exposed tangential slip despite geometry acceptance. A high count of accepted frames cannot validate the map. Preserve both outputs and compare the same supported views. Avoid switching directly between divergent coordinate frames on a conflict.
+
+## E113 · Adaptive tracking and tabletop replay
+
+Separate geometry from accepted fusion poses so marker corrections cannot hide disagreement with the baseline. Use discrete confidence gates and retain the marker-free path. Do not silently enable the low-light layer on all scans. Its physical coverage gain is small. Keep independent full and object exports. Restrict the verification claim to saved replay and synthetic fixtures.

@@ -1,5 +1,8 @@
 //! Static constellation in rectified coordinates. Predictions never authorize fusion.
+#[path = "assist.rs"]
+mod assist;
 use crate::{markers, tracking::Pose};
+pub use assist::Assist;
 use nalgebra::Vector3;
 pub type V = Vector3<f32>;
 fn transform(p: Pose, x: V) -> V {
@@ -43,6 +46,7 @@ pub struct Hybrid {
     last: Option<Pose>,
     tick: Option<u32>,
     age: u32,
+    recent: Vec<usize>,
 }
 #[derive(Clone)]
 pub struct Observation {
@@ -58,6 +62,7 @@ pub struct Estimate {
     pub count: usize,
     pub rms: f32,
     pub conflict: bool,
+    pub blocked: bool,
     pub recovered: bool,
     pub obs: Option<Observation>,
 }
@@ -133,7 +138,14 @@ impl Hybrid {
                     .and_then(|(g, _)| markers::register(&self.map, dots, g))
             })
             .or_else(|| {
-                let f = markers::relocate(&self.map, dots);
+                let f = if self.map.len() > 16 {
+                    // Limit triangle matching to recent identities. Verify against the full map.
+                    let active: Vec<_> = self.recent.iter().map(|&i| self.map[i]).collect();
+                    markers::relocate(&active, dots)
+                        .and_then(|(p, _, _)| markers::register(&self.map, dots, p))
+                } else {
+                    markers::relocate(&self.map, dots)
+                };
                 out.recovered = f.is_some();
                 f
             });

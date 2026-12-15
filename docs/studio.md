@@ -84,3 +84,7 @@ Enable **Marker assist · experimental** before scanning. See [the workflow and 
 ## E112 · Test B
 
 See [Test B](hybrid.md#e112--test-b) for offline marker-only and matched-pose mesh commands. Strong disagreement can still leave the ordinary display tracking a sliding surface.
+
+## E113 · Adaptive tracking and tabletop replay
+
+[D12 adaptive tracking](adaptive.md) supersedes the original marker sampling policy. Enable Marker assist on a new single take. The tabletop button becomes available after Finish.

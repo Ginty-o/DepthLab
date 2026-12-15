@@ -52,6 +52,7 @@ pub fn reconstruct(
     let mut map = Volume::new(project.voxel)?;
     let mut all = vec![];
     let mut hybrid = false;
+    let mut constraints = std::collections::HashMap::new();
     for (part, path) in project.takes.iter().enumerate() {
         tracker.new_take();
         let before = tracker.accepted;
@@ -109,6 +110,9 @@ pub fn reconstruct(
                 let rotation = last.map_or([0.; 3], |start| gyro_step(&gyro, start, p.left.tick));
                 last = Some(p.left.tick);
                 if let Some(fix) = tracker.guided(&cloud, Some(&map), rotation) {
+                    if hybrid {
+                        constraints.insert(p.left.tick, tracker.constraint().0);
+                    }
                     let filtered: Vec<_> =
                         cloud.into_iter().filter(|p| p.z <= project.far).collect();
                     map.integrate(fix.pose, &filtered)?;
@@ -173,7 +177,8 @@ pub fn reconstruct(
     let mut csv = File::create_new(&raw)?;
     writeln!(
         csv,
-        "id,tick,points,status,support,rms,tx,ty,tz,qx,qy,qz,qw,imu_before,imu_after,take,texture_id,texture_dt_ticks"
+        "id,tick,points,status,support,rms,tx,ty,tz,qx,qy,qz,qw,imu_before,imu_after,take,texture_id,texture_dt_ticks{}",
+        if hybrid { ",constraint" } else { "" }
     )?;
     let mut total = 0;
     for (part, (rows, times, texture)) in all.iter().enumerate() {
@@ -186,7 +191,16 @@ pub fn reconstruct(
                 .map_or(",".into(), |(a, b)| format!("{a},{b}"));
             let color =
                 texture_at(texture, *tick).map_or(",".into(), |(id, dt)| format!("{id},{dt}"));
-            writeln!(csv, "{id},{tick},{n},{row},{bracket},{},{color}", part + 1)?;
+            let extra = if hybrid {
+                format!(",{}", constraints.get(tick).unwrap_or(&0.))
+            } else {
+                String::new()
+            };
+            writeln!(
+                csv,
+                "{id},{tick},{n},{row},{bracket},{},{color}{extra}",
+                part + 1
+            )?;
         }
     }
     drop(csv);
@@ -198,10 +212,13 @@ pub fn reconstruct(
             let (rebuilt, accepted) =
                 reintegrate(take, &text, &model, &mut gpu, project.voxel, project.far)?;
             map = rebuilt;
-            if accepted < tracker.accepted || accepted > tracker.accepted + tracker.lost {
+            if accepted > total {
                 return Err("hybrid pose count mismatch".into());
             }
-            tracker.lost -= accepted - tracker.accepted;
+            tracker.lost = text
+                .lines()
+                .filter(|r| r.split(',').nth(3) == Some("lost"))
+                .count();
             tracker.accepted = accepted;
         }
     }
@@ -354,8 +371,11 @@ pub fn pose_mesh(
     source: &Path,
     out: &Path,
     marker_only: bool,
+    shadow: bool,
 ) -> Result<()> {
-    if out.extension().is_none_or(|v| v != "ply")
+    if out.with_extension("object.ply").exists()
+        || out.with_extension("object.png").exists()
+        || out.extension().is_none_or(|v| v != "ply")
         || out.exists()
         || out.with_extension("png").exists()
     {
@@ -369,11 +389,16 @@ pub fn pose_mesh(
         source.to_path_buf()
     };
     let model = super::depth::model(root)?;
+    let mut gpu = if shadow {
+        Preview::shadow()?
+    } else {
+        Preview::detailed()?
+    };
     let (map, n) = reintegrate(
         take,
         &std::fs::read_to_string(poses)?,
         &model,
-        &mut Preview::detailed()?,
+        &mut gpu,
         1.,
         550.,
     )?;
@@ -383,6 +408,14 @@ pub fn pose_mesh(
         mesh.faces.len()
     );
     mesh.save(out)?;
+    if let Some((object, n, d)) = mesh.tabletop() {
+        println!(
+            "table normal {n:?} distance {d:.2} isolated triangles {}",
+            object.faces.len()
+        );
+        object.save(&out.with_extension("object.ply"))?;
+        super::depth::save_image(&mut render(object), &out.with_extension("object.png"))?;
+    }
     let mut scene = render(mesh);
     scene.scanner_view(model.view(depthlab_stereo::tracking::Pose::identity()));
     super::depth::save_image(&mut scene, &out.with_extension("png"))?;

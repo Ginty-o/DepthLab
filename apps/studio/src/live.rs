@@ -120,6 +120,7 @@ struct Stats {
     far: f32,
     rapid: bool,
     feedback: bool,
+    cue_lost: bool,
 
     building: bool,
     surface: Option<super::viewport::Scene>,
@@ -167,9 +168,9 @@ fn process(
     let (tx, prepared) = mpsc::sync_channel(1);
     let hybrid = stats.lock().unwrap().hybrid && track;
     let cpu = thread::spawn(move || -> std::result::Result<(), String> {
-        for (idx, pair) in rx.into_iter().enumerate() {
-            let dots = (hybrid && idx.is_multiple_of(4)).then(|| {
-                depthlab_stereo::markers::windowed(&model, &pair.left.data, &pair.right.data)
+        for pair in rx {
+            let dots = hybrid.then(|| {
+                depthlab_stereo::markers::rapid(&model, &pair.left.data, &pair.right.data)
             });
             let planes = model
                 .prepare(&pair.left.data, &pair.right.data)
@@ -210,7 +211,10 @@ fn process(
     let mut previous = None;
     let mut first = None;
     let mut stable = 0;
-    let mut assist = depthlab_stereo::hybrid::Hybrid::default();
+    let mut misses = 0usize;
+    let mut assist = depthlab_stereo::hybrid::Assist::default();
+    let mut accepted = tracker.accepted;
+    let mut lost = tracker.lost;
     for (at, id, tick, planes, dots) in prepared {
         let mut estimate = depthlab_stereo::hybrid::Estimate::default();
         let pts = gpu.prepared(&m, planes)?;
@@ -260,15 +264,26 @@ fn process(
                     dots.as_deref().unwrap_or_default(),
                     fix.as_ref().map(|f| (f.pose, f.rms)),
                     &gyro,
-                    false,
+                    tracker.constraint().0,
                 );
-                fix = tracker.anchor(&cloud, fix, &estimate);
+                fix = estimate.measured.and_then(|pose| {
+                    if estimate.count > 0 {
+                        Some(depthlab_stereo::tracking::Fix {
+                            pose,
+                            support: estimate.count,
+                            rms: estimate.rms,
+                        })
+                    } else {
+                        fix
+                    }
+                });
             }
             status = match fix {
                 Some(f) => {
                     stable += 1;
+                    accepted += 1;
                     pose = Some(f.pose);
-                    if (stable == 1 || tracker.accepted.is_multiple_of(4))
+                    if (stable == 1 || accepted.is_multiple_of(4))
                         && let Some(w) = worker.as_mut()
                     {
                         w.offer(f.pose, &pts, far);
@@ -279,7 +294,7 @@ fn process(
                             .first_cloud_ms
                             .get_or_init(|| start.elapsed().as_millis());
                     }
-                    if far > 0. && (stable == 1 || tracker.accepted.is_multiple_of(3)) {
+                    if far > 0. && (stable == 1 || accepted.is_multiple_of(3)) {
                         let preview = coverage.observe(&m, f.pose, &cloud, far);
                         if !preview.is_empty() {
                             accumulated = Some(preview);
@@ -287,12 +302,13 @@ fn process(
                     }
                     format!(
                         "Tracking · {} frames · residual {:.2} · travel {:.1}",
-                        tracker.accepted,
+                        accepted,
                         f.rms,
                         f.pose.translation.vector.norm()
                     )
                 }
                 None => {
+                    lost += 1;
                     stable = 0;
                     if tracker.accepted == 0 {
                         "Finding initial alignment · hold steady".into()
@@ -306,8 +322,9 @@ fn process(
         }
         if lit && track && tracker.accepted > 0 && (pts.len() < 4000 || median <= 0.) {
             tracker.update(&[]);
+            lost += 1;
             if hybrid {
-                estimate = assist.update(tick, &[], None, &control.recent_motion(), false);
+                estimate = assist.update(tick, &[], None, &control.recent_motion(), 0.);
             }
             stable = 0;
             previous = None;
@@ -343,7 +360,9 @@ fn process(
                 camera = Some(super::navigation::camera(&m, &pts));
             }
         }
-        if estimate.prediction.is_some() {
+        if estimate.blocked {
+            status = "Tracking lost · fusion paused · show more dots".into();
+        } else if estimate.prediction.is_some() {
             status = "IMU prediction only · fusion paused".into();
         }
         if let Some(d) = dots.as_ref()
@@ -355,10 +374,13 @@ fn process(
             let mut s = stats.lock().unwrap();
             s.sampled += 1;
             s.markers += d.len();
-            s.corrected += usize::from(estimate.count >= 5);
+            s.corrected += usize::from(estimate.obs.is_some());
             s.conflicts += usize::from(estimate.conflict);
-            let quality = if estimate.conflict {
-                "conflict · geometry only".to_owned()
+            let (strength, axis) = tracker.constraint();
+            let quality = if estimate.blocked {
+                "paused · uncertain".to_owned()
+            } else if estimate.conflict {
+                format!("{} matched · pose conflict", estimate.count)
             } else if estimate.count >= 5 {
                 format!("{} matched · {:.2} mm RMS", estimate.count, estimate.rms)
             } else if preview {
@@ -368,11 +390,30 @@ fn process(
             } else {
                 "no lock".into()
             };
-            s.quality = format!("{} dots · {quality} · depth fill {fill}%", d.len());
+            let warning = if strength < 0.035 && !preview {
+                format!(" · weak {}", ["X", "Y", "Z"][axis])
+            } else {
+                String::new()
+            };
+            s.quality = format!("{} dots · {quality}{warning} · fill {fill}%", d.len());
+        }
+        if lit && track {
+            if pose.is_some() {
+                misses = 0;
+            } else if accepted > 0 {
+                misses += 1;
+            }
+            if !hybrid && pose.is_some() && tracker.constraint().0 < 0.035 {
+                status.push_str(&format!(
+                    " · weak {} axis",
+                    ["X", "Y", "Z"][tracker.constraint().1]
+                ));
+            }
         }
         let ms = at.elapsed().as_secs_f32() * 1000.;
         let mut s = stats.lock().unwrap();
-        if lit || preview || !track {
+        // Hold the last accepted camera on loss instead of jumping back to the origin.
+        if pose.is_some() || preview || !track || (lit && s.view.is_none()) {
             s.view = Some(m.view(pose.unwrap_or_else(depthlab_stereo::tracking::Pose::identity)));
         }
         if lit && track {
@@ -384,19 +425,19 @@ fn process(
         if stable == 1 && s.tracking.starts_with("Tracking lost") {
             s.returns += 1;
         }
-        s.tracked = tracker.accepted;
-        if tracker.failures == 1 {
+        s.tracked = accepted;
+        if misses == 1 {
             println!("miss start {id}");
         }
-        if tracker.failures == 0 && s.lost > 0 && stable == 1 {
+        if misses == 0 && lost > 0 && stable == 1 {
             println!("return {id}");
         }
-        s.lost = tracker.lost;
+        s.lost = lost;
         if !status.is_empty() {
-            if s.feedback
-                && (tracker.failures == 3
-                    || (stable == 1 && s.tracking.starts_with("Tracking lost")))
-            {
+            if misses >= 3 {
+                s.cue_lost = true;
+            }
+            if s.feedback && (misses == 3 || (stable == 1 && s.cue_lost)) {
                 #[cfg(windows)]
                 {
                     #[link(name = "user32")]
@@ -405,9 +446,12 @@ fn process(
                     }
                     // Standard asynchronous system cue, no volume or device changes.
                     unsafe {
-                        MessageBeep(if tracker.failures > 0 { 48 } else { 64 });
+                        MessageBeep(if misses > 0 { 48 } else { 64 });
                     }
                 }
+            }
+            if stable == 1 {
+                s.cue_lost = false;
             }
             s.tracking = status;
         }
@@ -855,6 +899,7 @@ pub struct Live {
     fused: Option<super::viewport::Scene>,
     inset: Option<eframe::egui::TextureHandle>,
     use_fused: bool,
+    isolation: String,
     limit: u64,
     sweep: bool,
     control: Arc<DepthControl>,
@@ -975,6 +1020,7 @@ impl Live {
         });
         Self {
             use_fused: true,
+            isolation: String::new(),
             crop: None,
             fused: None,
             inset: None,
@@ -1218,7 +1264,14 @@ impl Live {
                     if summary.is_empty() {
                         ui.small("Gold arrow = camera · inset = live depth");
                     } else {
-                        ui.small(summary);
+                        let color = if summary.contains("paused") || summary.contains("no lock") {
+                            Color32::LIGHT_RED
+                        } else if summary.contains("weak") || summary.contains("conflict") {
+                            Color32::YELLOW
+                        } else {
+                            Color32::LIGHT_GREEN
+                        };
+                        ui.colored_label(color, summary);
                     }
                     ui.label(format!(
                         "{} poses · {} fused views · {revisions} updates",
@@ -1250,8 +1303,18 @@ impl Live {
                         picks.unwrap(),
                     ));
                 }
-                ui.small("Pick opposite corners on the mesh to refine a region offline.");
+                if ui.button("Export tabletop object").on_hover_text("Upright scenes only. Keep the nearest supported cluster. Original mesh stays intact.").clicked() && let Some(scene)=&self.scene{
+ let mesh=depthlab_stereo::tracking::Mesh{vertices:scene.points.iter().map(|p|p.xyz.into()).collect(),faces:scene.faces.clone()};
+ self.isolation=match mesh.tabletop(){
+ Some((object,_,_))=>{let dst=self.dest.with_extension("object.ply");match object.save(&dst){Ok(())=>format!("Saved {} triangles to {}",object.faces.len(),dst.display()),Err(e)=>e.to_string()}},
+ None=>"No reliable table or object found".into()
+ };
+ }
+ ui.small("Pick two corners for crop.");
             });
+        }
+        if !self.isolation.is_empty() {
+            ui.small(&self.isolation);
         }
         let show_mesh =
             self.use_fused && self.fused.is_some() && !final_mesh && (track.valid || building);

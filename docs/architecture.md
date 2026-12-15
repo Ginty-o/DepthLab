@@ -141,3 +141,7 @@ The stereo hybrid module owns measured poses, bounded gyro predictions and joint
 ## E112 · Test B
 
 Studio scan shares single-take integration between Finish, marker-only diagnostic and explicit pose table replay. Hybrid clears geometry estimates for the independent marker solve. See [Test B](hybrid.md#e112--test-b).
+
+## E113 · Adaptive tracking and tabletop replay
+
+The stereo crate owns ellipse detection, reference constraints, the Assist state machine, shader and tabletop clustering. Studio runs one geometry tracker as an independent baseline and passes only the measured, accepted output to live fusion. The reviewed geometry table feeds the equivalent offline policy. See [D12](adaptive.md).

@@ -19,9 +19,26 @@ fn project(p: V) -> Option<usize> {
 fn center(points: &[V]) -> V {
     points.iter().copied().sum::<V>() / points.len().max(1) as f32
 }
+// Eigenvalue ratio of the point-to-plane translation block. Axis is camera-local.
+fn constraint(normals: &[V]) -> (f32, usize) {
+    let mut h = nalgebra::Matrix3::<f32>::zeros();
+    for n in normals.iter().step_by(7) {
+        h += n * n.transpose();
+    }
+    if h.trace() < 30. {
+        return (0., 0);
+    }
+    let eig = h.symmetric_eigen();
+    let i = eig.eigenvalues.imin();
+    (
+        eig.eigenvalues[i].max(0.) / eig.eigenvalues.max(),
+        eig.eigenvectors.column(i).iamax(),
+    )
+}
 #[derive(Clone)]
 struct Reference {
     center: V,
+    constraint: (f32, usize),
     grid: Vec<V>,
     normals: Vec<V>,
     world: Pose,
@@ -53,6 +70,7 @@ impl Reference {
         }
         Self {
             center: center(points),
+            constraint: constraint(&normals),
             grid,
             normals,
             world,
@@ -328,6 +346,10 @@ pub fn rectified(m: &Model, points: &[Point]) -> Vec<V> {
     points.iter().map(|p| a * V::from(p.xyz)).collect()
 }
 impl Tracker {
+    /// Return relative translation support and the closest camera axis to its weakest direction.
+    pub fn constraint(&self) -> (f32, usize) {
+        self.reference.as_ref().map_or((0., 0), |r| r.constraint)
+    }
     /// Retain spatial references but never coast across an operator pause.
     pub fn new_take(&mut self) {
         self.step = None;
@@ -815,4 +837,15 @@ mod tests {
         assert_eq!(t.relocalizations, 1);
         assert!(recovered.pose.translation.vector.norm() < 0.1);
     }
+}
+
+#[test]
+fn constraint_reports_vertical_slip() {
+    let mut normals = vec![V::z(); 1200];
+    normals.extend(vec![V::x(); 600]);
+    let (ratio, axis) = constraint(&normals);
+    assert_eq!(axis, 1);
+    assert!(ratio < 0.001);
+    normals.extend(vec![V::y(); 400]);
+    assert!(constraint(&normals).0 > 0.25);
 }

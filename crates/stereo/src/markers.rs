@@ -3,15 +3,23 @@ use crate::{Model, tracking::Pose};
 use nalgebra::{Matrix3, UnitQuaternion, Vector3};
 type V = Vector3<f32>;
 pub fn triangulate(m: &Model, left: &[u8], right: &[u8]) -> Vec<V> {
-    detect_pair(m, left, right, false)
+    detect_pair(m, left, right, false, false)
 }
 pub fn windowed(m: &Model, left: &[u8], right: &[u8]) -> Vec<V> {
-    detect_pair(m, left, right, true)
+    detect_pair(m, left, right, true, false)
 }
-fn detect_pair(m: &Model, left: &[u8], right: &[u8], fast: bool) -> Vec<V> {
+pub fn rapid(m: &Model, left: &[u8], right: &[u8]) -> Vec<V> {
+    detect_pair(m, left, right, true, true)
+}
+fn detect_pair(m: &Model, left: &[u8], right: &[u8], fast: bool, rapid: bool) -> Vec<V> {
     let detect = |side, raw: &[u8]| {
         let rings = if fast {
-            crate::marker_windows::find(raw)
+            let bright = crate::ellipse::find(raw);
+            if rapid || bright.len() >= 3 {
+                bright
+            } else {
+                crate::marker_windows::find(raw)
+            }
         } else {
             let boosted: Vec<_> = raw.iter().map(|v| v.saturating_mul(8)).collect();
             depthlab_core::board::annuli(&boosted, 1536, &(2..120).step_by(2).collect::<Vec<_>>())
@@ -108,13 +116,16 @@ pub fn register(reference: &[V], points: &[V], seed: Pose) -> Option<(Pose, usiz
     };
     let mut best = vec![];
     // Deterministic, bounded three-point hypotheses.
-    for i in 0..pairs.len().min(100) {
+    'hypotheses: for i in 0..pairs.len().min(100) {
         for step in 1..=6 {
             let pick = |k: usize| pairs[(i + k * step) % pairs.len()];
             if let Some(p) = fit(&[pick(0), pick(1), pick(3)]) {
                 let good = inliers(p);
                 if good.len() > best.len() {
                     best = good;
+                    if best.len() == pairs.len() {
+                        break 'hypotheses;
+                    }
                 }
             }
         }

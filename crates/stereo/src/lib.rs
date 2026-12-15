@@ -1,5 +1,6 @@
 //! Native USB stereo. The rectified camera sits at the left optical center.
 pub mod detail_bench;
+mod ellipse;
 mod fine_volume;
 pub mod gpu;
 pub mod hybrid;
@@ -9,6 +10,7 @@ mod matching;
 pub mod native;
 #[cfg(test)]
 mod phase_test;
+mod tabletop;
 pub mod tracking;
 pub mod volume;
 use depthlab_calibration::{Result, Rig, rotation, translation};

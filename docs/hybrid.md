@@ -1,5 +1,7 @@
 # Marker assist in Studio · E111
 
+See [the current D12 workflow](adaptive.md). The following E111 notes describe the original sampling and conflict policy.
+
 Enable **Marker assist · experimental** in the project before starting a new scan. Existing projects load with assist disabled. DLPROJECT2 saves the selection. Keep the scanner still at first so depth and at least five irregularly spaced markers can establish a common reference. Use a light backing with dark rings and bright centers. Keep the same constellation fixed relative to the subject. Aim for eight or more visible dots. Symmetric patterns can alias during motion.
 
 ## During acquisition

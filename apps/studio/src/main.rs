@@ -266,7 +266,7 @@ impl Studio {
         });
         ui.add(Slider::new(&mut self.project.far, 150.0..=1000.).text("Far limit"));
         ui.checkbox(&mut self.project.gyro, "Gyro hints on rebuild");
-        ui.checkbox(&mut self.project.hybrid,"Marker assist · experimental").on_hover_text("Live marker overlay and pose correction. Joint refinement on Finish for a single Rapid take. Use five or more irregularly spaced dots.");
+        ui.checkbox(&mut self.project.hybrid,"Marker assist · experimental").on_hover_text("Every-frame marker matching. Five or more irregularly spaced dots. Weak or conflicting geometry can pause fusion. Single-take refinement on Finish.");
         if ui
             .checkbox(&mut self.lead, "Live preview before mapping")
             .changed()

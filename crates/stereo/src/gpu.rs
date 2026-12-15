@@ -30,6 +30,9 @@ impl Preview {
     pub fn detailed() -> Result<Self> {
         Self::create(5)
     }
+    pub fn shadow() -> Result<Self> {
+        Self::create(6)
+    }
     fn create(passes: u32) -> Result<Self> {
         let instance = Instance::default();
         let adapter = pollster::block_on(instance.request_adapter(&RequestAdapterOptions {
@@ -147,6 +150,9 @@ impl Preview {
                     (a[j][0] - d + delta).abs() < 1.5
                 })
                 .count();
+                if pass == 5 && (count < 7 || c < 0.90) {
+                    continue;
+                }
                 if count >= 5 && (pass < 2 || (count >= 6 && c >= 0.86)) {
                     let j = i + i / W * W;
                     points.push(m.point(j, d, c, l[j]));
@@ -230,4 +236,41 @@ mod tests {
                 .is_empty()
         );
     }
+}
+
+#[cfg(test)]
+#[test]
+#[ignore = "explicit GPU verification"]
+fn faint_texture_with_blank_and_unrelated_controls() {
+    let m = Model::new(&depthlab_calibration::synthetic::reference()).unwrap();
+    let mut gpu = Preview::shadow().unwrap();
+    let plane = |d: usize, seed: u32| {
+        let mut a = vec![6.; W * H];
+        for y in 120..350 {
+            for x in 320..600 {
+                let k = (seed + (y * W + x) as u32).wrapping_mul(2654435761);
+                a[y * W + x - d] =
+                    6. + ((k ^ (k >> 13)).wrapping_mul(2246822519) % 5) as f32 * 0.46;
+            }
+        }
+        a
+    };
+    let pts = gpu
+        .prepared(&m, Rectified(plane(0, 0), plane(160, 0)))
+        .unwrap();
+    let correct = crate::tracking::rectified(&m, &pts)
+        .into_iter()
+        .filter(|p| (660. * m.baseline / p.z as f64 - 160.).abs() < 0.5)
+        .count();
+    let unrelated = gpu
+        .prepared(&m, Rectified(plane(0, 0), plane(160, 90000)))
+        .unwrap()
+        .len();
+    println!("faint {correct}/{} unrelated {unrelated}", pts.len());
+    assert!(correct > 10000 && correct * 100 >= pts.len() * 99 && unrelated < 10);
+    assert!(
+        gpu.prepared(&m, Rectified(vec![6.; W * H], vec![6.; W * H]))
+            .unwrap()
+            .is_empty()
+    );
 }

@@ -10,7 +10,7 @@ fn main(@builtin(global_invocation_id) id:vec3u){
  let slope=layer==1u;
  // A 2:1 local compression in the other eye becomes 1:2 on reverse search.
  let dx=select(2,select(1,4,rev==(layer==2u)),layer==2u||layer==3u);
- let variance=select(2500.,625.,layer==4u);
+ let variance=select(select(2500.,625.,layer==4u),120.,layer==5u);
  // dy=2 steps and disparity gradient -1.5. Reverse changes the shift sign.
  let stride=1536+select(0,select(3,-3,rev),slope);
  let i=y*768+x;
@@ -32,7 +32,7 @@ fn main(@builtin(global_invocation_id) id:vec3u){
   sq+=p*p;
  }
  let varl=25.*sq-sum*sum;
- if(varl<variance){return;}
+ if(varl<variance || (layer==5u && (sum>25.*24. || varl>=2500.))){return;}
  var best=-1.;
  var second=-1.;
  var bd=0;
