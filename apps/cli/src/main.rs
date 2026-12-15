@@ -35,6 +35,11 @@ fn main() -> Result<()> {
         #[cfg(windows)]
         (Some("usb"), 3) if a[2] == "--fan-pulse" => depthlab_usb::status::fan::pulse()?,
         #[cfg(windows)]
+        (Some("usb"), 3) if a[2] == "--white-balance" => {
+            let [r, g, b] = depthlab_usb::status::StatusClient::open()?.white_balance()?;
+            println!("texture_rgb_raw={r},{g},{b}");
+        }
+        #[cfg(windows)]
         (Some("usb"), 3) if a[2] == "--fan" => {
             let (target, actual) = depthlab_usb::status::StatusClient::open()?.fan()?;
             println!("Fan raw target={target} actual={actual}");
@@ -258,7 +263,7 @@ fn main() -> Result<()> {
         }
         _ => {
             return Err(
-                "Usage: depthlab usb [--chart PLAN --monitor-fan NEW_DIR | --camera-steps PLAN --monitor-fan | --white-pulse-chart [1000|2000|3000] --monitor-fan NEW_DIR | --optics-test texture|ir --monitor-fan | --camera-test PROFILE --monitor-fan | --fan | --fan-pulse | --select-usb | --init-check | --early-stop | --check-claim | --listen SECONDS | --check-button | --status | --health | --monitor | --ranges | --modes | --indicator-test | --keys | --watch-keys | --camera-limits | --ambient NEW_DIR | --ir-test NEW_DIR | --texture-light-test NEW_DIR | --imu-test NEW.bin | --imu-motion NEW.bin] | stack EP83.bin NEW.png | texture EP83.bin NEW.png | verify-burst EP83.bin | color-frame EP83.bin INDEX NEW.png [R,G,B] | inspect EP83.bin [NEW_DIR] | imu-csv CAPTURE.bin | trace LOG | audit PROJECT | frame PROJECT INDEX NEW.png"
+                "Usage: depthlab usb [--chart PLAN --monitor-fan NEW_DIR | --camera-steps PLAN --monitor-fan | --white-pulse-chart [1000|2000|3000] --monitor-fan NEW_DIR | --optics-test texture|ir --monitor-fan | --camera-test PROFILE --monitor-fan | --white-balance | --fan | --fan-pulse | --select-usb | --init-check | --early-stop | --check-claim | --listen SECONDS | --check-button | --status | --health | --monitor | --ranges | --modes | --indicator-test | --keys | --watch-keys | --camera-limits | --ambient NEW_DIR | --ir-test NEW_DIR | --texture-light-test NEW_DIR | --imu-test NEW.bin | --imu-motion NEW.bin] | stack EP83.bin NEW.png | texture EP83.bin NEW.png | verify-burst EP83.bin | color-frame EP83.bin INDEX NEW.png [R,G,B] | inspect EP83.bin [NEW_DIR] | imu-csv CAPTURE.bin | trace LOG | audit PROJECT | frame PROJECT INDEX NEW.png"
                     .into(),
             );
         }

@@ -54,6 +54,7 @@ Fixed reads use report ID 0x30, family 03 03, operation, length, optional select
 | 16 | Selector then two big-endian max/min pairs, USB and Wi-Fi | Both 100..100. E14 used 50000 in a different write. Relationship unresolved. Never use these as trigger bounds |
 | 17 / 18 | Selector then big-endian maximum and minimum, exposure / gain | 08 exposure 100–8300, gain 0–2380. 10 exposure 1000–3008, gain 0–4761. Raw units |
 | 19 | Selector then width and height, big-endian | 08 = 1536 × 1264, 10 = 1920 × 1200. Control selectors differ from image header IDs |
+| 81 | Selector 10 then raw R/G/B bytes in reply | E49�50. Read during active texture capture. Idle status 252 observed. Distinct from saved floating-point gains |
 
 Button data codes observed were 0 idle, 1 tap, 2 double tap and 3 sustained plus hold. Preserve other codes. A one-sample pulse does not measure finger contact time. The vendor application assigns different functions by context.
 

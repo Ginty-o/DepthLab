@@ -144,3 +144,15 @@ Offline example using E48 trial 16 and the trial 14 white square RGB means round
 ~~~
 
 Use zero-based texture frame index, excluding mono packets and the unverified final packet. Native orientation. Optional positive RGB reference bytes map each channel of the reference to 210 for display headroom, after provisional UV decoding and clamping. This adjustment can clip and cannot recover lost highlights. Measure original planes. Re-estimate reference when illumination changes.
+
+## B2.6 · Live texture white balance
+
+The fixed Windows HID query usb --white-balance requests live RGB bytes with no trigger. An idle scanner returned status 252 in E50 and could temporarily report connection state 1. Treat errors as unavailable data. Never substitute the host calibration file. Wait for state 0 before the next test.
+
+With the camera.md ambient setup, operator present, clear vents and EXStar closed, use a fresh label for each independent session.
+
+~~~powershell
+./scripts/Test-CameraSteps.ps1 -Scenario benchWB -Plan white-balance
+~~~
+
+This is a five-second camera acquisition. The shared initialization sets wired mode, camera mode, period and trigger. The white-balance plan omits exposure and gain writes, leaves illumination off and monitors stock cooling. Five fixed reads on the same HID handle are scheduled from 750 ms at 800 ms intervals. Reported times include reply latency. Confirm the frame verdict, idle and quiet. No raw images saved by the wrapper. No calibration reload, RGB writes or split-reset needed for this observation-only plan. See calibration.md for E49 live versus stored representations.

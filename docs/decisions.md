@@ -75,3 +75,7 @@ Restrict the monitored chart to three previously observed texture exposures. Pre
 ## D18 · 2026-12-14 · Observe vendor calibration passively
 
 Keep USB exclusive to EXStar during owner calibration. Compare private snapshots by hash and correlate logged readbacks with device-save messages. Do not restore mixed generations from the host cache. The observed baseline discrepancy makes timestamp-only selection unreliable.
+
+## D19 · 2026-12-14 · Separate the live white balance query from camera activation
+
+A plain status query must never silently start a camera when the device returns an error. Use an explicit ambient camera plan to issue the same query in-band, skipping exposure and gain setters. Preserve raw bytes. Live values can differ from the last EXStar calibration readback.

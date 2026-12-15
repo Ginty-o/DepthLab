@@ -22,6 +22,7 @@ enum Property {
 }
 #[derive(Clone, Copy)]
 enum Query {
+    WhiteBalance,
     FanTarget,
     FanActual,
     Connection,
@@ -34,6 +35,7 @@ enum Query {
 impl Query {
     fn code(self) -> u8 {
         match self {
+            Self::WhiteBalance => 0x81,
             Self::FanTarget => 0x50,
             Self::FanActual => 0x51,
             Self::Connection => 5,
@@ -53,6 +55,7 @@ impl Query {
             | Self::Keys
             | Self::Imu
             | Self::Mode => None,
+            Self::WhiteBalance => Some(Sensor::B as u8),
             Self::Camera(s, _) => Some(s as u8),
         }
     }
@@ -85,6 +88,7 @@ impl Query {
         let data = &b[5..len - 1];
 
         let expected = match self {
+            Self::WhiteBalance => 4,
             Self::Connection => 2,
             Self::Keys => 3,
             Self::FanTarget | Self::FanActual | Self::Imu | Self::Mode => 1,
@@ -113,6 +117,10 @@ impl Query {
         self.decode(&buf[..n])
     }
 }
+pub(crate) fn read_white_balance(hid: &hidapi::HidDevice) -> Result<[u8; 3]> {
+    let data = Query::WhiteBalance.request(hid)?;
+    Ok([data[1], data[2], data[3]])
+}
 fn sum(bytes: &[u8]) -> u8 {
     bytes.iter().fold(0u8, |a, b| a.wrapping_add(*b))
 }
@@ -140,6 +148,10 @@ impl StatusClient {
     }
     pub fn camera_mode(&mut self) -> Result<u8> {
         Ok(Query::Mode.request(&self.hid)?[0])
+    }
+    /// Live texture RGB register bytes, distinct from the saved floating-point gains.
+    pub fn white_balance(&mut self) -> Result<[u8; 3]> {
+        read_white_balance(&self.hid)
     }
     pub fn fan(&mut self) -> Result<(u8, u8)> {
         Ok((
@@ -255,6 +267,26 @@ mod tests {
                 .decode(&[3, 3, 22, 15, 0, 16, 0, 100, 0, 100, 0, 100, 0, 100, 203])
                 .is_ok()
         );
+    }
+    #[test]
+    fn white_balance_queries() {
+        let q = Query::WhiteBalance;
+        assert_eq!(q.report()[..7], [0x30, 3, 3, 0x81, 6, 16, 0x9d]);
+        assert_eq!(
+            q.decode(&[3, 3, 129, 10, 0, 16, 115, 128, 105, 253])
+                .unwrap(),
+            [16, 115, 128, 105]
+        );
+        let b = [48, 3, 3, 129, 10, 0, 16, 113, 128, 105, 251, 0];
+        assert_eq!(q.decode(&b).unwrap(), [16, 113, 128, 105]);
+        assert!(q.decode(&b[..10]).is_err());
+        for (i, v) in [(6, 8), (5, 1), (3, 128)] {
+            let mut bad = b;
+            bad[i] = v;
+            bad[10] = sum(&bad[1..10]);
+            assert!(q.decode(&bad).is_err());
+        }
+        assert!(q.decode(&[3, 3, 129, 10, 0, 16, 113, 128, 105, 0]).is_err());
     }
     #[test]
     fn fan_queries() {

@@ -13,6 +13,7 @@ use hidapi::HidDevice;
 pub(crate) enum Plan {
     Pre,
     Inherit,
+    WhiteBalance,
     Mono,
     Gain,
     Color,
@@ -28,7 +29,7 @@ impl Plan {
     pub(crate) fn initial(self) -> Option<(u16, u16, u16)> {
         match self {
             Self::Pre | Self::Short | Self::Split => Some((650, 400, 1000)),
-            Self::Inherit => None,
+            Self::Inherit | Self::WhiteBalance => None,
             Self::BrightGain => Some((8000, 400, 3000)),
             _ => Some((2000, 400, 3000)),
         }
@@ -69,6 +70,7 @@ pub fn capture(name: &str, dir: Option<&std::path::Path>) -> Result<()> {
         "bracket"=>Plan::Bracket,
         "bright-gain"=>Plan::BrightGain,
         "pre" => Plan::Pre,
+        "white-balance" => Plan::WhiteBalance,
         "inherit" => Plan::Inherit,
         "mono" => Plan::Mono,
         "gain" => Plan::Gain,
@@ -79,7 +81,7 @@ pub fn capture(name: &str, dir: Option<&std::path::Path>) -> Result<()> {
         "split" => Plan::Split,
         "split-reset" => Plan::SplitReset,
         _ => return Err(
-            "Expected bracket, bright-gain, pre, inherit, mono, gain, color, short, fast, split, split-reset or reset"
+            "Expected white-balance, bracket, bright-gain, pre, inherit, mono, gain, color, short, fast, split, split-reset or reset"
                 .into(),
         ),
     };
@@ -132,6 +134,8 @@ fn fixed_profiles() {
     assert_eq!(Plan::Bracket.changes().2.last(), Some(&2000));
     assert_eq!(Plan::BrightGain.changes().2.last(), Some(&400));
     assert_eq!(Plan::Pre.initial(), Some((650, 400, 1000)));
+    assert_eq!(Plan::WhiteBalance.initial(), None);
+    assert!(Plan::WhiteBalance.changes().2.is_empty());
     assert_eq!(Plan::Inherit.initial(), None);
     assert_eq!(Plan::Gain.changes().2.last(), Some(&400));
     assert_eq!(Plan::Color.changes().2.last(), Some(&3000));

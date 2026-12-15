@@ -235,6 +235,7 @@ fn run(
         send(&h, &crate::camera::report(18, 16, color))?;
     }
     let mut change = 0;
+    let mut reads = 0;
     let optical = monitor == Some(3) && light != Light::Ambient;
     let mut pulse = pulse::Pulse::begin(&h, if optical { Light::Ambient } else { light })?;
     let mut onset: Option<Duration> = None;
@@ -258,6 +259,15 @@ fn run(
     {
         if let Some(p) = plan {
             p.advance(&h, t.elapsed().as_millis(), data[0].len(), &mut change)?;
+        }
+        if plan == Some(Plan::WhiteBalance)
+            && reads < 5
+            && t.elapsed().as_millis() >= 750 + 800 * reads
+            && !data[0].is_empty()
+        {
+            let [r, g, b] = crate::status::read_white_balance(&h)?;
+            println!("texture_rgb_raw={r},{g},{b} ms={}", t.elapsed().as_millis());
+            reads += 1;
         }
         if optical && !ended {
             if let Some(start) = onset {
@@ -331,6 +341,9 @@ fn run(
         }
         if let Some(p) = plan {
             p.advance(&h, t.elapsed().as_millis(), data[0].len(), &mut change)?;
+        }
+        if plan == Some(Plan::WhiteBalance) && reads != 5 {
+            return Err("Incomplete white balance reads".into());
         }
         if optical && !ended {
             return Err("Missed optical window".into());
