@@ -72,6 +72,7 @@ pub fn cli(root: &Path, args: &[String]) -> Result<()> {
  [arg,path,out] if arg=="--illumination"=>crate::evidence::compare(Path::new(path),Path::new(out))?,
  [arg,path,out] if arg=="--mesh"=>{let (msg,_)=crate::scan::build(root,Path::new(path),Path::new(out))?;println!("{msg}");}
         [arg,path,start] if arg=="--rate-test"=> crate::live::rate_test(root,Path::new(path),start.parse()?)?,
+        [arg,path] if arg=="--stress-scan"=>crate::live::stress(root, Path::new(path))?,
         [arg, path] if arg == "--replay-depth" => crate::live::audit(root, Path::new(path))?,
         [arg, path, index] if arg == "--benchmark" => {
             let m = model(root)?;
@@ -137,7 +138,7 @@ pub fn cli(root: &Path, args: &[String]) -> Result<()> {
             );
             depthlab_stereo::export(Path::new(dest), &p)?;
         }
-        _ => return Err("Use --mesh FILE NEW.ply, --rate-test FILE FIRST, --cloud FILE INDEX NEW.ply, --stationary FILE FIRST NEW.ply, --preview FILE INDEX NEW.png, --benchmark FILE INDEX, --replay-depth FILE or --board-check CSV...".into()),
+        _ => return Err("Use --stress-scan FILE, --mesh FILE NEW.ply, --rate-test FILE FIRST, --cloud FILE INDEX NEW.ply, --stationary FILE FIRST NEW.ply, --preview FILE INDEX NEW.png, --benchmark FILE INDEX, --replay-depth FILE or --board-check CSV...".into()),
     }
     Ok(())
 }

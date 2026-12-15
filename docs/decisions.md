@@ -165,3 +165,8 @@ Keep the verified hardware rate. Preserve raw inputs before mesh generation. Use
 ## E98-E100
 
 Move preparation before Scan and avoid loading a large recording at launch. Require white fill alongside IR for mapping, retaining dark reference frames for response checks. Keep unobserved surfaces open. See [volume projects](volume.md).
+
+
+## E101
+
+Skip mesh building on pause. Keep spatial references but discard velocity across takes. Damped prediction initializes the geometric fit after a short gap. Full velocity failed on the second injected outage. See [scan sessions](volume.md).

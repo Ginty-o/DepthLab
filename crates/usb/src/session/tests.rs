@@ -176,3 +176,32 @@ fn pause_marker_matches_stream_and_cannot_repeat() {
             .contains("invalid pause marker")
     );
 }
+
+#[test]
+fn continuous_budget_and_pause_tail() {
+    let mut r = Report {
+        link: Some(Link::RapidFill),
+        seconds: 32,
+        frames: [1279, 1279, 47],
+        samples: 25600,
+        cooling: 129,
+        ..Default::default()
+    };
+    r.verify().unwrap();
+    assert_eq!(r.mapping_end(), 1235);
+    r.link = Some(Link::RapidShort);
+    assert!(r.verify().is_err());
+    r.link = Some(Link::RapidFill);
+    r.frames = [355, 355, 13];
+    assert!(r.verify().is_err());
+    r.pause_pair = Some(311);
+    r.verify().unwrap();
+    assert_eq!(r.mapping_end(), 311);
+    r.pause_pair = Some(340);
+    assert!(r.verify().is_err());
+    r.pause_pair = Some(u64::MAX);
+    assert!(r.verify().is_err());
+    r.pause_pair = Some(311);
+    r.cooling = 5;
+    assert!(r.verify().is_err());
+}

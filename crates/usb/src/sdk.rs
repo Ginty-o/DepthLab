@@ -199,10 +199,29 @@ pub enum DepthMode {
     Infrared,
     RapidInfrared,
     RapidShort,
-    RapidFill,
+    RapidFill(ScanLimit),
+}
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ScanLimit {
+    #[default]
+    Check = 4,
+    Short = 12,
+    Extended = 30,
+}
+impl DepthMode {
+    pub fn session_seconds(self) -> u64 {
+        if let Self::RapidFill(limit) = self {
+            limit as u64 + 2
+        } else {
+            6
+        }
+    }
 }
 #[derive(Default)]
 pub struct DepthControl {
+    pub ready_at: std::sync::OnceLock<std::time::Instant>,
+    pub first_pair_ms: std::sync::OnceLock<u128>,
+    pub light_start: std::sync::OnceLock<std::time::Instant>,
     pub scan_start: std::sync::OnceLock<std::time::Instant>,
     pub first_cloud_ms: std::sync::OnceLock<u128>,
     pub key_start: std::sync::atomic::AtomicBool,
@@ -334,7 +353,7 @@ pub fn depth_preview(
     c: &DepthControl,
     sink: impl FnMut(Frame<'_>) -> Result<()>,
 ) -> Result<()> {
-    if mode == DepthMode::RapidFill {
+    if matches!(mode, DepthMode::RapidFill(_)) {
         return Err("dual illumination requires monitored recording".into());
     }
     depth_inner(mode, c, None, sink)
@@ -350,10 +369,10 @@ pub fn record_rapid(
     let link = match mode {
         DepthMode::RapidInfrared => Link::Rapid,
         DepthMode::RapidShort => Link::RapidShort,
-        DepthMode::RapidFill => Link::RapidFill,
+        DepthMode::RapidFill(_) => Link::RapidFill,
         _ => return Err("rapid mode required".into()),
     };
-    write_session(link, 6, path, |w| {
+    write_session(link, mode.session_seconds(), path, |w| {
         let result = depth_inner(mode, c, Some(w), sink);
         if crate::status::StatusClient::open()?.imu_switch()? != 0 {
             return Err("IMU off unconfirmed".into());

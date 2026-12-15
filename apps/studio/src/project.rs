@@ -4,8 +4,15 @@ use std::{
     io::Write,
     path::{Path, PathBuf},
 };
-#[derive(Clone, Debug)]
+#[derive(Clone, Default)]
+pub struct PreviewState {
+    pub tracker: depthlab_stereo::tracking::Tracker,
+    pub coverage: depthlab_stereo::tracking::Coverage,
+    pub far: f32,
+}
+#[derive(Clone)]
 pub struct Project {
+    pub preview: Option<std::sync::Arc<PreviewState>>,
     pub takes: Vec<PathBuf>,
     pub voxel: f32,
     pub far: f32,
@@ -15,6 +22,7 @@ impl Default for Project {
     fn default() -> Self {
         Self {
             takes: vec![],
+            preview: None,
             voxel: 1.,
             far: 550.,
             gyro: true,
@@ -29,6 +37,7 @@ impl Project {
         {
             return Err("expected a new DLFR take, maximum 16".into());
         }
+        self.preview = None;
         self.takes.push(path.to_owned());
         Ok(())
     }
@@ -63,6 +72,7 @@ impl Project {
         };
         let mut p = Self {
             takes: vec![],
+            preview: None,
             voxel: size.parse()?,
             far: far.parse()?,
             gyro: gyro.parse()?,

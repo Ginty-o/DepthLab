@@ -56,6 +56,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 files: library(&local),
                 seconds: 3,
                 contrast: true,
+                limit: Default::default(),
                 key_start: true,
                 sounds: true,
                 short_ir: true,
@@ -84,6 +85,7 @@ type Job = thread::JoinHandle<Result<(PathBuf, Take), String>>;
 struct Studio {
     live: Option<live::Live>,
     project: project::Project,
+    limit: depthlab_usb::sdk::ScanLimit,
     key_start: bool,
     sounds: bool,
     tools: bool,
@@ -224,7 +226,29 @@ impl Studio {
                 self.ready = false;
             }
         });
-        ui.small("IR + white   /   40 fps   /   4 s");
+        ui.small("IR + white   /   40 fps");
+        ui.label("Auto-stop after");
+        use depthlab_usb::sdk::ScanLimit::*;
+        ui.horizontal(|ui| {
+            for limit in [Check, Short, Extended] {
+                if ui
+                    .selectable_value(&mut self.limit, limit, format!("{} s", limit as u64))
+                    .changed()
+                {
+                    self.ready = false;
+                }
+            }
+        });
+        ui.small(format!(
+            "~{:.1} GB per take · Space pauses",
+            (self.limit as u64 + 2) as f32 * 0.16
+        ));
+        if self.limit != Check {
+            ui.colored_label(
+                Color32::YELLOW,
+                "Experimental · verify the shorter run first.",
+            );
+        }
         ui.horizontal(|ui| {
             ui.label("Voxel");
             for v in [0.75, 1., 1.5] {
@@ -241,7 +265,8 @@ impl Studio {
             "EXStar closed, vents clear, fan audible. I’m monitoring.",
         );
         let title = match (self.key_start, count) {
-            (true, _) => "Prepare scanner",
+            (true, 0) => "Prepare scanner",
+            (true, _) => "Prepare to resume",
             (false, 0) => "Start scan",
             _ => "Resume scan",
         };
@@ -258,7 +283,7 @@ impl Studio {
             self.play = None;
             self.live = Some(live::Live::start_with_guide(
                 self.root.clone(),
-                live::Source::Usb(depthlab_usb::sdk::DepthMode::RapidFill),
+                live::Source::Usb(depthlab_usb::sdk::DepthMode::RapidFill(self.limit)),
                 false,
                 self.project.clone(),
                 self.key_start,
@@ -278,7 +303,11 @@ impl Studio {
                     false,
                 ));
             }
-            ui.small("Resume near the previous view. Every sweep saves a new project revision.");
+            ui.small(if self.project.preview.is_some() {
+                "Previous view retained · resume near it. Finish rebuilds all takes."
+            } else {
+                "Resume near the previous view. Finish aligns the saved takes."
+            });
         }
     }
     fn sidebar(&mut self, ui: &mut Ui) {

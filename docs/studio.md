@@ -44,3 +44,8 @@ Use Track + mesh for native IR and Rapid. Rapid now records native images and IM
 ## E98-E100
 
 Scan opens without auto-loading a recording. Prepare scanner waits for a physical tap after setup. Rebuild and inspect the full surface and largest component offline. See [volume projects](volume.md).
+
+
+## E101
+
+Select 4, 12 or 30 seconds in Scan. A valid pause saves without rebuilding. Back to resume or finish returns to the project. The live preview checkpoint lasts only in this process. See [scan sessions](volume.md).

@@ -46,3 +46,8 @@ Rapid now saves native recordings, estimates pose and creates meshes. The four-s
 ## E98-E100
 
 The original IR-only diagnostic remains separate. Studio Scan uses RapidFill with dual command acknowledgements, camera response gates, stock cooling and bounded shutdown. Physical verification pending. See [volume projects](volume.md).
+
+
+## E101
+
+E101 extends only the supervised dual-light path. Hardware validation remains pending. Use the four-second default first. See [scan sessions](volume.md).

@@ -44,6 +44,7 @@ pub fn build_project(
     let mut map = Volume::new(project.voxel)?;
     let mut all = vec![];
     for (part, path) in project.takes.iter().enumerate() {
+        tracker.new_take();
         let before = tracker.accepted;
         let mut gyro = Vec::new();
         let mut last = None;
@@ -62,7 +63,7 @@ pub fn build_project(
                 })?;
                 audit.verify()?;
                 if audit.link.is_some_and(session::Link::rapid) {
-                    window = 35..audit.pause_pair.unwrap_or(195) as usize;
+                    window = 35..audit.mapping_end() as usize;
                 }
                 if !project.gyro {
                     gyro.clear();
@@ -104,6 +105,10 @@ pub fn build_project(
                 } else {
                     row = "lost,0,,,,,,,,".into()
                 }
+            } else if tracker.accepted > 0 {
+                row = "lost,0,,,,,,,,".into();
+                tracker.update(&[]);
+                last = None;
             }
             rows.push((p.left.id, p.left.tick, pts.len(), row));
             Ok(())
@@ -158,8 +163,12 @@ pub fn build_project(
         }
     }
     println!(
-        "model updates {} gyro seeds {} recoveries {}",
-        tracker.model_updates, tracker.predictions, tracker.relocalizations
+        "model updates {} gyro seeds {} recoveries {} offset {} bridged {}",
+        tracker.model_updates,
+        tracker.predictions,
+        tracker.relocalizations,
+        tracker.offset_recoveries,
+        tracker.bridged
     );
     let mesh = map.mesh(&model);
     let msg = format!(

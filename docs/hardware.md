@@ -95,3 +95,8 @@ USB Rapid acquired IMU and cameras together at 40 stereo Hz. IR off acknowledged
 ## E98-E100
 
 E99 confirmed IR on both mono cameras and acknowledged shutdown at 4006 ms. Combined white and IR commands have only been tested in software. See [volume projects](volume.md).
+
+
+## E101
+
+No E101 scanner operation. Dual illumination, latency, optical shutdown and physical pause remain pending. Preserve stock cooling and confirm shutdown before extending duration. See [scan sessions](volume.md).

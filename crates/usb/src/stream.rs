@@ -96,7 +96,7 @@ impl Stream {
             }
             if let Some(levels) = &mut self.rapid {
                 if i == 1 {
-                    if levels.len() >= 250 {
+                    if levels.len() >= 1290 {
                         return Err("Rapid preview exceeded budget".into());
                     }
                     levels.push([self.channels[0].mean, self.channels[1].mean]);
@@ -155,15 +155,15 @@ impl Stream {
     pub fn finish_paused(&self, at: usize) -> Result<()> {
         verify_lit(
             self.rapid.as_ref().ok_or("expected IR")?,
-            at.saturating_sub(8).min(184),
+            at.saturating_sub(8),
         )
     }
     pub fn finish(&self, seconds: u64) -> Result<()> {
         if let Some(levels) = &self.rapid {
-            if seconds != 6 || self.pairs.abs_diff(seconds * 40) > 4 {
+            if !matches!(seconds, 6 | 14 | 32) || self.pairs.abs_diff(seconds * 40) > 4 {
                 return Err(format!("Rapid pair count failed {}", self.summary()).into());
             }
-            return verify_rapid(levels);
+            return verify_lit(levels, seconds as usize * 40 - 56);
         }
         if self.pairs < 5
             || self.pairs.abs_diff(self.channels[2].count) > 1
@@ -174,15 +174,16 @@ impl Stream {
         Ok(())
     }
 }
-// 0.85 s dark, 4 s lit, then dark. Ignore edges for pipeline lag.
+// Original short trial fixture.
+#[cfg(test)]
 fn verify_rapid(levels: &[[f64; 2]]) -> Result<()> {
     verify_lit(levels, 184)
 }
 fn verify_lit(levels: &[[f64; 2]], end: usize) -> Result<()> {
-    if !(56..=184).contains(&end) {
+    if !(56..=1240).contains(&end) {
         return Err("Insufficient illuminated frames before pause".into());
     }
-    if !(236..=244).contains(&levels.len()) {
+    if levels.len() < end + 36 || levels.len() > 1284 {
         return Err("Incomplete rapid trial".into());
     }
     let avg =
@@ -334,6 +335,26 @@ mod tests {
         let c = &mut s.channels[0];
         c.accept(1, 0, &[0, 1]).unwrap();
         assert!(c.accept(2, 440, &[1, 2]).is_err());
+    }
+    #[test]
+    fn extended_light_windows() {
+        for seconds in [14, 32] {
+            let mut s = Stream::rapid();
+            s.pairs = seconds * 40 - 1;
+            let n = s.pairs as usize;
+            let levels = s.rapid.as_mut().unwrap();
+            levels.resize(n, [3., 4.]);
+            levels[36..n - 44].fill([36., 41.]);
+            s.finish(seconds).unwrap();
+            assert!(s.finish(6).is_err());
+            let v = s.rapid.as_mut().unwrap();
+            v[310..].fill([3., 4.]);
+            v.truncate(354);
+            s.finish_paused(310).unwrap();
+            assert!(s.finish_paused(330).is_err());
+            s.rapid.as_mut().unwrap()[342..].fill([36., 41.]);
+            assert!(s.finish_paused(310).is_err());
+        }
     }
     #[test]
     fn channel_integrity() {

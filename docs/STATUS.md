@@ -1,6 +1,10 @@
 # Handoff · 2026-12-15
 
-## Current handoff - E100
+## Current handoff - E101
+
+[D8.1, D8.2 and initial D9](volume.md) add prepared timing, supervised 4/12/30-second scan budgets, early pause with a dark tail, live preview continuity and short-gap tracking recovery. Offline work only since E99. Run the updated release build for the next supervised four-second dual-light check. The previous Studio instance may still be open. Close it normally before starting the new binary. Verify shutdown before any extension.
+
+## E100
 
 [Volume projects](volume.md) covers D7.2 and D8. E99 ended idle. Owner requested offline work only after the first sweep. E100 replay tracked 159 usable pairs and exported checked meshes. No new physical run. Future supervised checks include prepared tap latency, simultaneous IR and white response, pause and real second-take alignment. Preserve existing cooling and stop checks.
 

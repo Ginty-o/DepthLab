@@ -13,7 +13,14 @@ fn project(p: V) -> Option<usize> {
     ((0..W as i32).contains(&x) && (0..H as i32 / 2).contains(&y))
         .then(|| y as usize * W + x as usize)
 }
+// A translation proposal only. Occlusion can move the center even when the
+// camera stays fixed, so verify against an independent sample after ICP.
+fn center(points: &[V]) -> V {
+    points.iter().copied().sum::<V>() / points.len().max(1) as f32
+}
+#[derive(Clone)]
 struct Reference {
+    center: V,
     grid: Vec<V>,
     normals: Vec<V>,
     world: Pose,
@@ -44,10 +51,42 @@ impl Reference {
             }
         }
         Self {
+            center: center(points),
             grid,
             normals,
             world,
         }
+    }
+    fn recover_offset(&self, points: &[V], mean: V) -> Option<(Pose, usize, f32)> {
+        let shift = self.center - mean;
+        if !(6.0..=45.0).contains(&shift.norm()) {
+            return None;
+        }
+        let (p, n, e) = self.align(points, Pose::new(shift, V::zeros()))?;
+        if e > 0.48
+            || n * 17 * 2 < points.len()
+            || p.rotation.angle() > 0.08
+            || p.translation.vector.norm() > 45.
+            || (p.translation.vector - shift).norm() > 8.
+        {
+            return None;
+        }
+        // Keep every validation ray separate from the 17-stride fit.
+        let mut tested = 0;
+        let mut good = 0;
+        let mut occupied = 0u16;
+        for &s in points.iter().skip(8).step_by(17) {
+            tested += 1;
+            let q = p * s + p.translation.vector;
+            if let Some(i) = project(q)
+                && self.grid[i].z > 0.
+                && (q.z - self.grid[i].z).abs() < 1.5
+            {
+                good += 1;
+                occupied |= 1 << ((i % W) * 4 / W + (i / W) * 4 / (H / 2) * 4);
+            }
+        }
+        (good * 5 >= tested * 3 && occupied.count_ones() >= 4).then_some((self.world * p, n, e))
     }
     fn align(&self, src: &[V], mut pose: Pose) -> Option<(Pose, usize, f32)> {
         let mut quality = None;
@@ -149,12 +188,15 @@ impl Reference {
         quality
     }
 }
-#[derive(Default)]
+#[derive(Default, Clone)]
 pub struct Tracker {
     reference: Option<Reference>,
     last: Pose,
+    step: Option<Pose>,
+    pub bridged: usize,
     bank: std::collections::VecDeque<Reference>,
     pub relocalizations: usize,
+    pub offset_recoveries: usize,
     pub predictions: usize,
     pub model_updates: usize,
     pub failures: usize,
@@ -168,7 +210,7 @@ pub struct Fix {
     pub rms: f32,
 }
 /// Lightweight decimated world-space preview. The final volume replays all pairs.
-#[derive(Default)]
+#[derive(Default, Clone)]
 pub struct Coverage {
     cells: std::collections::HashMap<[i32; 3], Point>,
 }
@@ -200,6 +242,11 @@ pub fn rectified(m: &Model, points: &[Point]) -> Vec<V> {
     points.iter().map(|p| a * V::from(p.xyz)).collect()
 }
 impl Tracker {
+    /// Retain spatial references but never coast across an operator pause.
+    pub fn new_take(&mut self) {
+        self.step = None;
+        self.failures = 0;
+    }
     pub fn update(&mut self, points: &[V]) -> Option<Fix> {
         self.guided(points, None, [0.; 3])
     }
@@ -215,6 +262,11 @@ impl Tracker {
             self.solve(points, model, rotation)
         };
         if let Some(f) = &fix {
+            self.step = if self.accepted > 0 && self.failures == 0 {
+                Some(self.last.inverse() * f.pose)
+            } else {
+                None
+            };
             self.last = f.pose;
             self.accepted += 1;
             self.failures = 0
@@ -253,6 +305,38 @@ impl Tracker {
             let change = seed.inverse() * p;
             change.translation.vector.norm() <= 14. && change.rotation.angle() <= 0.06
         });
+        // Extrapolate only to initialize ICP. Never integrate a prediction alone.
+        let fit = fit.or_else(|| {
+            if !(1..=5).contains(&self.failures) {
+                return None;
+            }
+            let step = self.step?;
+            // Dampen the last velocity over a gap. Abrupt motion often slows
+            // before the subject becomes visible again.
+            let step = Pose::new(
+                step.translation.vector * 0.75,
+                step.rotation.scaled_axis() * 0.75,
+            );
+            let mut extrapolated = seed;
+            for _ in 0..=self.failures {
+                extrapolated *= step;
+            }
+            let change = seed.inverse() * extrapolated;
+            if change.translation.vector.norm() > 32. || change.rotation.angle() > 0.12 {
+                return None;
+            }
+            let (pose, n, e) = r.align(points, extrapolated)?;
+            let correction = extrapolated.inverse() * pose;
+            if e > 1.0
+                || n * 17 * 7 < points.len()
+                || correction.translation.vector.norm() > 9.
+                || correction.rotation.angle() > 0.04
+            {
+                return None;
+            }
+            self.bridged += 1;
+            Some((pose, n, e))
+        });
         let (mut pose, support, rms, refresh) = if let Some((local, n, e)) = fit {
             (
                 r.world * local,
@@ -278,7 +362,19 @@ impl Tracker {
                         && p.rotation.angle() < 0.06)
                         .then_some((k.world * p, n, e))
                 })
-                .min_by(|a, b| a.2.total_cmp(&b.2))?;
+                .min_by(|a, b| a.2.total_cmp(&b.2));
+            let best = if let Some(best) = best {
+                best
+            } else {
+                let mean = center(points);
+                // Limit fallback cost. Try the current view and one rotating anchor.
+                let alternate = self.bank.get((self.failures / 3) % self.bank.len().max(1));
+                let fix = r
+                    .recover_offset(points, mean)
+                    .or_else(|| alternate?.recover_offset(points, mean))?;
+                self.offset_recoveries += 1;
+                fix
+            };
             self.relocalizations += 1;
             (best.0, best.1, best.2, true)
         };
@@ -482,6 +578,38 @@ mod tests {
                 V::new(x, y, 660.) * (z / 660.)
             })
             .collect();
+        let mut moving = Tracker::default();
+        let along = |z: f32| {
+            points
+                .iter()
+                .map(|p| p - V::new(0., 0., z))
+                .collect::<Vec<_>>()
+        };
+        moving.update(&points).unwrap();
+        moving.update(&along(6.)).unwrap();
+        for _ in 0..3 {
+            assert!(moving.update(&[]).is_none());
+        }
+        let moved = moving.update(&along(25.)).unwrap();
+        assert_eq!(moving.bridged, 1);
+        assert!((moved.pose.translation.vector.z - 25.).abs() < 0.25);
+        moving.new_take();
+        assert!(moving.step.is_none());
+        let mut gap = Tracker::default();
+        gap.update(&points).unwrap();
+        for _ in 0..3 {
+            assert!(gap.update(&[]).is_none());
+        }
+        let offset = V::new(14., -6., 23.);
+        let moved: Vec<_> = points.iter().map(|p| p - offset).collect();
+        let after = gap.update(&moved).unwrap();
+        assert_eq!(gap.offset_recoveries, 1);
+        assert!((after.pose.translation.vector - offset).norm() < 0.2);
+        let mut unrelated = moved.clone();
+        for (i, p) in unrelated.iter_mut().enumerate() {
+            p.z += if i % 2 == 0 { 25. } else { -25. };
+        }
+        assert!(gap.update(&unrelated).is_none());
         let flat: Vec<_> = points.iter().map(|p| p * (300. / p.z)).collect();
         assert!(t.update(&flat).is_none());
         t.update(&points).unwrap();

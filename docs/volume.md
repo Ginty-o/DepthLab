@@ -1,6 +1,18 @@
 # D7.2 and D8 · Volume projects
 
-## Workflow
+## E101 current workflow
+
+The following changes supersede the E98-E100 timing and preview details below.
+
+- The Scan panel offers 4, 12 and 30 seconds of continuous active mapping at 40 Hz. Four seconds remains the default for checking dual illumination. The full acquisition budget includes two additional seconds for the ambient baseline and shutdown checks. A 30-second take is roughly 5.1 GB. Allow extra room for mesh exports. The link guard scales its disk check with duration.
+- Prepare scanner overlaps GPU startup with the link guard. Wait for Ready, then tap Scan. Report preparation separately from trigger-to-first-pair, both illumination acknowledgements and first tracked pose. Preparation excludes the time spent waiting for the operator. Trigger time starts when software recognizes the tap.
+- Pause with Scan or Space after the brightness response appears and at least a second of mapping. This shuts off both lights, records a type 4 marker, collects about 1.1 seconds of dark frames, checks shutdown and verifies the file before publication. Very early pauses can fail validation. Esc cancels. Normal expiry builds the mesh automatically. Paused takes skip the mesh build. Back to resume or finish returns to the Scan panel. Prepare to resume starts a new verified acquisition. Start near the last view. Finish rebuilds all takes directly without waiting through real-time playback of the last take.
+- Live reference frames and decimated coverage persist in RAM across successful takes within the same Studio project. Changing the far limit clears the cached preview points. No velocity or IMU extrapolation crosses the pause. Reopening a recipe restores raw take references only. Finish always rebuilds from those recordings.
+- DLFR0002 tag 5 retains the maximum budget in its trailer. The actual paused length comes from verified pair counts. A paused dual-light file needs 32 to 56 pairs after its marker. Unpaused mapping ends at budget times 40 minus 45 pairs. Older IR-only recordings retain their original six-second budget. The Studio reader and mesh builder share the same end calculation.
+- Two active-light checks apply. The first requires camera response within 1050 ms. Extended capture also requires a fresh responsive color frame and recent stereo brightness within each 1.5-second interval. Target reflectance or occlusion can cause a conservative stop. This is indirect optical evidence. The stock cooling, stop guards, frame watchdog and supervised operation remain in effect.
+- Physical verification pending. Start with 4 seconds on a stationary target. Check trigger timing, brightness, thermal telemetry and shutdown. Then try 12 seconds with a pause and resume. Verify overlap and shutdown before trying 30 seconds. These bounded takes are not unlimited acquisition.
+
+## E98-E100 workflow
 
 Start the release Studio application. Scan is the default tab. Diagnostics preserves the earlier ambient and snapshot controls. The E100 Scan workspace requires the IR dot projector and visible white fill together during active mapping. This combination awaits supervised verification. No laser mode is requested. Confirm the conditions in [Rapid](rapid.md) before each supervised run. Keep the operator behind the scanner with vents clear, fan audible, EXStar closed and a supported matte target, people, pets and reflective objects clear of the optical path. Power off if shutdown is uncertain.
 
@@ -42,3 +54,18 @@ To reproduce illumination evidence run ./target/release/depthlab-studio.exe --il
 The earlier 400 cutoff clipped the main surface around 418 to 426. Default now 550. Intentional dark controls and acquisition are distinct from tracking failures. Live status tolerates three missed frames before signaling loss. Invalid poses do not update the map. Gyro signs are empirical from 39 four-pair intervals of E99 with correlations against visual rotations of -0.998 and 0.969 for raw channels 4 and 3 respectively. Validate on independent motion before treating these as calibrated.
 
 Rebuild local/e98near.dlproj with pitch 0.75 and cutoff 440. Updated E99 replay has 79 control, one weak and 159 accepted rows, 158 gyro seeds, 11 model corrections and no lost poses. Full surface 179513 vertices and 347116 triangles. Largest component 73289 vertices and 145206 triangles. Both exports passed finite vertex and distinct in-range index checks. Workspace tests passed 101 cases. A continuous trajectory split into two files still needs a real pause and resume trial with independent starts.
+
+
+## E101 offline tracking evidence
+
+Run the following from the repository root with a release build and private recordings present. Choose fresh output names for mesh runs.
+
+~~~powershell
+./target/release/depthlab-studio.exe --stress-scan local/preview-1797351388263.dlfr
+./target/release/depthlab-studio.exe --mesh local/e98near.dlproj local/recheck.ply
+./target/release/depthlab-studio.exe --mesh local/split98/split.dlproj local/split98/recheck.ply
+~~~
+
+Stress uses the live GPU worker with 128 saved lit pairs played forward and backward at 40 Hz. It blanks frames 200-202, 600-602 and 1000-1002. It does not use IMU, device I/O, the recorder or the GUI. First frame settles. Initial run lost 75 frames, including 66 additional misses through frame 668. Full velocity extrapolation also failed. Using 75 percent of the last pose step to seed ICP over one to five missing frames recovered at 203, 603 and 1003 on both repeat runs. Each processed 1200 pairs, dropped zero and tracked 1190, with only the nine blanks lost. Worker p95 was 21.19 and 21.59 ms. This uses the development scene. Acceptance is not ground truth for drift.
+
+When local reference fitting fails, a bounded center shift can initialize ICP. Require support, low error and broad depth agreement on rays withheld from fitting. Synthetic checks cover changed translation, interrupted motion, a rejected unrelated surface and reset at take boundaries. The original E99 mesh still had 159 accepted poses and 347116 triangles with the same SHA-256 as E100. Split legacy replay had 159 accepted and 116804 triangles. These results do not verify a real restart or independent scene matching.

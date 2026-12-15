@@ -108,3 +108,8 @@ USB recording uses the session writer alongside the live depth sink. Stereo owns
 ## E98-E100
 
 Studio owns project recipes and the live map. Stereo owns local registration and sparse volume fusion. USB owns trigger preparation, pause timing and optical checks. See [volume projects](volume.md).
+
+
+## E101
+
+ScanLimit selects a bounded active duration. Project stores a RAM-only preview checkpoint. The verified file and immutable recipe remain authoritative. See [scan sessions](volume.md).

@@ -99,6 +99,12 @@ impl Pairer {
 }
 #[derive(Default)]
 struct Stats {
+    preview: Option<Arc<super::project::PreviewState>>,
+    keep_preview: bool,
+    replay_end: usize,
+    tracked: usize,
+    lost: usize,
+    returns: usize,
     project: Option<super::project::Project>,
     far: f32,
     rapid: bool,
@@ -162,9 +168,17 @@ fn process(
         }
         Ok(())
     });
+    let cached = stats.lock().unwrap().preview.take();
+    let super::project::PreviewState {
+        mut tracker,
+        mut coverage,
+        far: old_far,
+    } = cached.as_deref().cloned().unwrap_or_default();
+    tracker.new_take();
+    if old_far != stats.lock().unwrap().far {
+        coverage = Default::default();
+    }
     ready.send(())?;
-    let mut tracker = depthlab_stereo::tracking::Tracker::default();
-    let mut coverage = depthlab_stereo::tracking::Coverage::default();
     let far = stats.lock().unwrap().far;
     let rapid = stats.lock().unwrap().rapid;
     let mut previous = None;
@@ -184,8 +198,10 @@ fn process(
         let mut status = String::new();
         let lit = !rapid
             || control.active_ir.load(std::sync::atomic::Ordering::Acquire)
-            || (control.stage.load(std::sync::atomic::Ordering::Acquire) == 0
-                && (35..195).contains(&stats.lock().unwrap().frames));
+            || (control.stage.load(std::sync::atomic::Ordering::Acquire) == 0 && {
+                let s = stats.lock().unwrap();
+                (35..s.replay_end).contains(&s.frames)
+            });
         if track && lit && pts.len() >= 4000 && median > 0. {
             let cloud = depthlab_stereo::tracking::rectified(&m, &pts);
             let hint = previous.map_or([0.; 3], |t| {
@@ -225,6 +241,17 @@ fn process(
                 }
             };
         }
+        if lit && track && tracker.accepted > 0 && (pts.len() < 4000 || median <= 0.) {
+            tracker.update(&[]);
+            stable = 0;
+            previous = None;
+            status = if tracker.failures >= 3 {
+                "Tracking lost · return to the previous view"
+            } else {
+                "Depth weak · hold steady"
+            }
+            .into();
+        }
         if lit && track && median > 0. && far > 0. && accumulated.is_none() && tracker.accepted == 0
         {
             accumulated = Some(pts.clone());
@@ -235,6 +262,17 @@ fn process(
         }
         let ms = at.elapsed().as_secs_f32() * 1000.;
         let mut s = stats.lock().unwrap();
+        if stable == 1 && s.tracking.starts_with("Tracking lost") {
+            s.returns += 1;
+        }
+        s.tracked = tracker.accepted;
+        if tracker.failures == 1 {
+            println!("miss start {id}");
+        }
+        if tracker.failures == 0 && s.lost > 0 && stable == 1 {
+            println!("return {id}");
+        }
+        s.lost = tracker.lost;
         if !status.is_empty() {
             if s.feedback
                 && (tracker.failures == 3
@@ -277,6 +315,14 @@ fn process(
         }
     }
     cpu.join().map_err(|_| "rectification worker panic")??;
+    let mut s = stats.lock().unwrap();
+    if s.keep_preview && tracker.accepted > 0 && !control.stopped() {
+        s.preview = Some(Arc::new(super::project::PreviewState {
+            tracker,
+            coverage,
+            far,
+        }));
+    }
     Ok(())
 }
 fn run(
@@ -286,6 +332,7 @@ fn run(
     stats: Shared,
     record: Option<&Path>,
 ) -> Result<String> {
+    let preparation = Instant::now();
     let session = if let Source::Replay(path) = &source {
         use std::io::Read;
         let mut header = [0; 9];
@@ -294,8 +341,14 @@ fn run(
     } else {
         None
     };
-    if matches!(session, Some(3..=5)) {
-        stats.lock().unwrap().rapid = true;
+    if matches!(session, Some(3..=5))
+        && let Source::Replay(path) = &source
+    {
+        let report = depthlab_usb::session::replay(std::fs::File::open(path)?, |_, _| Ok(()))?;
+        report.verify()?;
+        let mut s = stats.lock().unwrap();
+        s.rapid = true;
+        s.replay_end = report.mapping_end() as usize;
     }
     let (tx, rx) = mpsc::sync_channel(3);
     let (ready, wait) = mpsc::channel();
@@ -308,7 +361,7 @@ fn run(
     let mut p = Pairer {
         rapid: matches!(
             source,
-            Source::Usb(DepthMode::RapidInfrared | DepthMode::RapidShort | DepthMode::RapidFill)
+            Source::Usb(DepthMode::RapidInfrared | DepthMode::RapidShort | DepthMode::RapidFill(_))
         ) || matches!(session, Some(3..=5)),
         ..Default::default()
     };
@@ -316,6 +369,10 @@ fn run(
     let paced = matches!(source, Source::Replay(_));
     let mut submit = |f: Frame<'_>| -> Result<()> {
         if let Some(mut pair) = p.accept(f)? {
+            if let Some(trigger) = c.scan_start.get() {
+                c.first_pair_ms
+                    .get_or_init(|| trigger.elapsed().as_millis());
+            }
             if paced {
                 let deadline = *start.get_or_insert_with(Instant::now)
                     + Duration::from_millis((p.count - 1) as u64 * if p.rapid { 25 } else { 50 });
@@ -330,7 +387,9 @@ fn run(
         #[cfg(windows)]
         if !paced {
             c.stage.store(1, std::sync::atomic::Ordering::Release);
-            super::capture::guard(&root)?;
+            if let Source::Usb(mode) = source {
+                super::capture::guard(&root, mode.session_seconds())?;
+            }
         }
         if wait.recv().is_err() || c.stopped() {
             return Ok(());
@@ -404,7 +463,23 @@ fn run(
     } else {
         0.
     };
-    let timing = c
+    let mut timing = String::new();
+    if let Some(ready) = c.ready_at.get() {
+        timing.push_str(&format!(
+            " · prepared {} ms",
+            ready.duration_since(preparation).as_millis()
+        ));
+    }
+    if let Some(first) = c.first_pair_ms.get() {
+        timing.push_str(&format!(" · trigger to pair {first} ms"));
+    }
+    if let (Some(light), Some(trigger)) = (c.light_start.get(), c.scan_start.get()) {
+        timing.push_str(&format!(
+            " · lights {} ms",
+            light.duration_since(*trigger).as_millis()
+        ));
+    }
+    timing += &c
         .first_cloud_ms
         .get()
         .map_or(String::new(), |ms| format!(" · trigger to pose {ms} ms"));
@@ -481,6 +556,86 @@ pub fn rate_test(root: &Path, path: &Path, start: usize) -> Result<()> {
     }
     Ok(())
 }
+/// Exercise the same paced worker as live capture, without hardware or storage writes.
+/// Bounce over lit frames, blank three consecutive frames at 5, 15 and 25 seconds.
+pub fn stress(root: &Path, path: &Path) -> Result<()> {
+    use depthlab_usb::session::{self, Event};
+    let mut pairs = Pairer {
+        rapid: true,
+        ..Default::default()
+    };
+    let mut frames = Vec::new();
+    let report = session::replay(std::fs::File::open(path)?, |_, ev| {
+        if let Event::Usb(f) = ev
+            && let Some(pair) = pairs.accept(f)?
+            && (48..=175).contains(&pairs.count)
+        {
+            frames.push(pair);
+        }
+        Ok(())
+    })?;
+    report.verify()?;
+    if !report.link.is_some_and(session::Link::rapid)
+        || report.mapping_end() < 180
+        || frames.len() != 128
+    {
+        return Err("need four seconds of Rapid stereo".into());
+    }
+    let stats = Shared::default();
+    stats.lock().unwrap().far = 550.;
+    let (tx, rx) = mpsc::sync_channel(3);
+    let (ready, wait) = mpsc::channel();
+    let s = stats.clone();
+    let base = root.to_owned();
+    let worker = thread::spawn(move || {
+        process(&base, rx, s, ready, Arc::default(), true, true).map_err(|e| e.to_string())
+    });
+    wait.recv()?;
+    let start = Instant::now();
+    for i in 0..1200u32 {
+        let n = i as usize % 254;
+        let f = &frames[n.min(254 - n)];
+        let plane = |p: &Plane| Plane {
+            id: i,
+            tick: i * 250,
+            data: if (200..203).contains(&(i % 400)) {
+                vec![0; p.data.len()]
+            } else {
+                p.data.clone()
+            },
+        };
+        let (left, right) = (plane(&f.left), plane(&f.right));
+        thread::sleep(
+            (start + Duration::from_millis(i as u64 * 25))
+                .saturating_duration_since(Instant::now()),
+        );
+        pairs.enqueue(
+            &tx,
+            Pair {
+                left,
+                right,
+                at: Instant::now(),
+            },
+        )?;
+    }
+    drop(tx);
+    worker.join().map_err(|_| "worker panic")??;
+    let mut s = stats.lock().unwrap();
+    s.times.sort_by(f32::total_cmp);
+    println!(
+        "30s real-pair stress · {} processed · {} dropped · {} tracked · {} lost · {} recoveries · p95 {:.2} ms",
+        s.frames,
+        pairs.drops,
+        s.tracked,
+        s.lost,
+        s.returns,
+        s.times[s.frames * 95 / 100]
+    );
+    if s.frames != 1200 || s.returns != 3 || s.lost != 9 || s.tracked != 1190 {
+        return Err("stress criteria missed".into());
+    }
+    Ok(())
+}
 pub fn audit(root: &Path, path: &Path) -> Result<()> {
     let stats = Shared::default();
     stats.lock().unwrap().far = 400.;
@@ -514,6 +669,7 @@ fn write_trace(stats: &Stats, path: &Path) -> Result<()> {
     Ok(())
 }
 pub struct Live {
+    limit: u64,
     sweep: bool,
     control: Arc<DepthControl>,
     stats: Shared,
@@ -538,9 +694,13 @@ impl Live {
         let stats = Shared::default();
         let control = Arc::<DepthControl>::default();
         let (c, s) = (control.clone(), stats.clone());
+        let limit = match &source {
+            Source::Usb(m) => m.session_seconds() - 2,
+            _ => 0,
+        };
         let title = match &source {
             Source::Replay(_) => "Depth replay".to_owned(),
-            Source::Usb(DepthMode::RapidFill) => "USB · IR + white".into(),
+            Source::Usb(DepthMode::RapidFill(_)) => "USB · IR + white".into(),
             Source::Usb(DepthMode::RapidShort) => "USB · 40 fps IR · 650".into(),
             Source::Usb(DepthMode::RapidInfrared) => "USB · 40 fps IR".into(),
             Source::Usb(m) => format!("USB · {m:?}"),
@@ -554,12 +714,16 @@ impl Live {
         ));
         let rapid = matches!(
             source,
-            Source::Usb(DepthMode::RapidShort | DepthMode::RapidInfrared | DepthMode::RapidFill)
+            Source::Usb(DepthMode::RapidShort | DepthMode::RapidInfrared | DepthMode::RapidFill(_))
         );
         {
             let mut s = stats.lock().unwrap();
             if rapid || matches!(source, Source::Replay(_)) {
                 s.far = project.far;
+            }
+            if matches!(source, Source::Usb(DepthMode::RapidFill(_))) {
+                s.preview = project.preview.take();
+                s.keep_preview = true;
             }
             s.rapid = rapid;
             control
@@ -575,25 +739,36 @@ impl Live {
         };
         let replay = matches!(source, Source::Replay(_));
         let job = thread::spawn(move || {
-            let mut result = run(
-                root.clone(),
-                source,
-                c.clone(),
-                s.clone(),
-                rapid.then_some(path.as_path()),
-            )
-            .map_err(|e| e.to_string())?;
+            let finish_only = replay && project.takes.contains(&path);
+            let mut result = if finish_only {
+                "Offline rebuild".to_owned()
+            } else {
+                run(
+                    root.clone(),
+                    source,
+                    c.clone(),
+                    s.clone(),
+                    rapid.then_some(path.as_path()),
+                )
+                .map_err(|e| e.to_string())?
+            };
             if rapid && let Err(e) = write_trace(&s.lock().unwrap(), &log) {
                 result.push_str(&format!(" · CSV failed: {e}"));
             }
             if (rapid || replay) && !c.stopped() && path.exists() {
-                s.lock().unwrap().building = true;
+                s.lock().unwrap().building = !c.paused();
                 if !project.takes.contains(&path) {
                     project.add(&path).map_err(|e| e.to_string())?;
+                    project.preview = s.lock().unwrap().preview.take();
                 }
                 let recipe = dest_mesh.with_extension("dlproj");
                 project.save(&recipe).map_err(|e| e.to_string())?;
                 s.lock().unwrap().project = Some(project.clone());
+                if c.paused() {
+                    return Ok(format!(
+                        "{result} · Saved. Resume near this view or Finish to mesh."
+                    ));
+                }
                 match super::scan::build_project(&root, &project, &dest_mesh) {
                     Ok((msg, pts)) => {
                         result.push_str(&format!(" / {msg}"));
@@ -605,6 +780,7 @@ impl Live {
             Ok(result)
         });
         Self {
+            limit,
             sweep,
             control,
             stats,
@@ -640,7 +816,7 @@ impl Live {
             if active {
                 ui.ctx().request_repaint_after(Duration::from_millis(15));
                 if !building
-                    && (ui.button("Stop  ·  Esc").clicked()
+                    && (ui.button("Cancel take · Esc").clicked()
                         || closing
                         || ui.input(|i| i.key_pressed(Key::Escape)))
                 {
@@ -650,7 +826,13 @@ impl Live {
                     ui.label("Stopping…");
                 }
             } else {
-                back = ui.button("Back to project").clicked();
+                back = ui
+                    .button(if self.control.paused() && self.project().is_some() {
+                        "Back to resume or finish"
+                    } else {
+                        "Back to project"
+                    })
+                    .clicked();
             }
             if let Some((cpu, fan)) = self.control.cooling() {
                 ui.label(format!(
@@ -662,7 +844,7 @@ impl Live {
                     .ir_ack_ms
                     .load(std::sync::atomic::Ordering::Relaxed);
                 if ms > 0 {
-                    ui.label(format!("IR off ACK · {ms} ms"));
+                    ui.label(format!("Lights off ACK · {ms} ms"));
                 }
             }
         });
@@ -694,6 +876,15 @@ impl Live {
                 _ => "Preparing…",
             });
         } else if active && stage == 4 {
+            if let Some(start) = self.control.light_start.get() {
+                let t = start.elapsed().as_secs_f32().min(self.limit as f32);
+                ui.add(
+                    eframe::egui::ProgressBar::new(t / self.limit as f32).text(format!(
+                        "{t:.1} / {} s   ·   Scan or Space to pause",
+                        self.limit
+                    )),
+                );
+            }
             let fill = self
                 .control
                 .fill_ack
@@ -713,7 +904,7 @@ impl Live {
                 },
             );
         } else if settling {
-            ui.label("Capture complete · checking shutdown and building surface…");
+            ui.label("Lights off · checking shutdown and saving…");
         }
         if active
             && self
@@ -726,7 +917,7 @@ impl Live {
         {
             self.control.pause();
         }
-        if self.control.paused() {
+        if active && self.control.paused() {
             ui.label("Pause requested · Wait for shutdown. Resume from the project panel.");
         }
         if self.sweep && active && !self.stats.lock().unwrap().building {

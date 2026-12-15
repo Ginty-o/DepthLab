@@ -36,17 +36,34 @@ pub struct Report {
     pub unpaired_left: bool,
 }
 impl Report {
+    pub fn mapping_end(&self) -> u64 {
+        self.pause_pair
+            .unwrap_or_else(|| self.seconds.saturating_mul(40).saturating_sub(45))
+    }
     pub fn verify(&self) -> Result<()> {
         if self.link.is_some_and(Link::rapid) {
-            if self.seconds != 6
-                || self.cooling < 3
-                || self.samples < 4500
+            let fill = self.link == Some(Link::RapidFill);
+            let count = self.frames[1];
+            if !(self.seconds == 6 || fill && matches!(self.seconds, 14 | 32)) {
+                return Err("invalid Rapid budget".into());
+            }
+            let max = self.seconds * 40;
+            let length_ok = match self.pause_pair {
+                Some(at) if fill => {
+                    (64..=max - 36).contains(&at)
+                        && (at + 32..=at + 56).contains(&count)
+                        && count <= max + 2
+                }
+                _ => count.abs_diff(max) <= 2,
+            };
+            if !length_ok
+                || self.cooling < if fill { (count / 12) as usize } else { 3 }
+                || self.samples < if fill { (count * 18) as usize } else { 4500 }
                 || self.uncovered != 0
                 || self.motion_gaps != 0
                 || self.missing != [0; 3]
                 || self.frames[0] != self.frames[1] + u64::from(self.unpaired_left)
-                || !(238..=242).contains(&self.frames[1])
-                || self.frames[2] < 8
+                || self.frames[2] < if fill { (count / 30).max(3) } else { 8 }
                 || self.timing_outliers[..2] != [0, 0]
             {
                 return Err(format!("incomplete rapid capture: {self:?}").into());
@@ -159,7 +176,7 @@ impl State {
             4 if link.rapid() && self.r.pause_pair.is_none() => {
                 let at = u64::from_le_bytes(b.try_into()?);
                 if !matches!(self.r.frames[1].checked_sub(at), Some(0 | 1))
-                    || !(64..=204).contains(&at)
+                    || !(64..=if link == Link::RapidFill { 1244 } else { 204 }).contains(&at)
                 {
                     return Err("invalid pause marker".into());
                 }

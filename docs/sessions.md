@@ -67,3 +67,8 @@ Rapid adds DLFR0002 transport/profile identifiers 3 and 4 for native USB 40 Hz w
 ## E98-E100
 
 RapidFill uses discriminator 5. Pause block 4 stores the complete stereo pair count as little-endian u64. Project recipes reference local recordings. See [volume projects](volume.md).
+
+
+## E101
+
+RapidFill uses 6, 14 or 32 seconds of total budget. The marker and measured post-pause dark tail determine actual duration when paused. Older Rapid profiles still require six seconds. See [scan sessions](volume.md).

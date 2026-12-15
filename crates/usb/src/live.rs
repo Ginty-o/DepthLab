@@ -192,7 +192,7 @@ pub(crate) fn depth(
     use crate::sdk::DepthMode::*;
     let (light, profile, seconds) = match mode {
         Infrared => (Light::Infrared, Profile::Reference, 3),
-        RapidShort | RapidFill => (Light::Infrared, Profile::ShortMono, 6),
+        RapidShort | RapidFill(_) => (Light::Infrared, Profile::ShortMono, mode.session_seconds()),
         RapidInfrared => (Light::Infrared, Profile::Reference, 6),
         Ambient => (Light::Ambient, Profile::Reference, 15),
         AmbientShort => (Light::Ambient, Profile::ShortMono, 15),
@@ -205,7 +205,12 @@ pub(crate) fn depth(
         profile,
         Some(seconds),
         None,
-        Some(Tap::Depth(sink, control, writer, mode == RapidFill)),
+        Some(Tap::Depth(
+            sink,
+            control,
+            writer,
+            matches!(mode, RapidFill(_)),
+        )),
     )
 }
 enum Tap<'a> {
@@ -308,8 +313,9 @@ fn run(
     stage("mode")?;
 
     const PERIOD25: &[u8] = &[48, 3, 16, 17, 10, 8, 0, 0, 97, 168, 63];
-    let rapid =
-        matches!(tap, Some(Tap::Depth(..))) && monitor == Some(6) && light == Light::Infrared;
+    let rapid = matches!(tap, Some(Tap::Depth(..)))
+        && matches!(monitor, Some(6 | 14 | 32))
+        && light == Light::Infrared;
     let fast = rapid || plan == Some(crate::steps::Plan::Fast);
     let mut restore = RestorePeriod(&h, fast);
     send(&h, if fast { PERIOD25 } else { PERIOD50 })?;
@@ -402,6 +408,7 @@ fn run(
     stage("pretrigger")?;
     if recording {
         let c = depth.unwrap();
+        let _ = c.ready_at.set(Instant::now());
         c.await_scan(&h)?;
         if c.stopped() {
             return Err("Cancelled while preparing".into());
@@ -451,7 +458,7 @@ fn run(
     let mut restart_step = 0;
     let mut wb = crate::white::Trial::new(&h);
     let optical = rapid || (monitor == Some(3) && light != Light::Ambient);
-    let duration = Duration::from_millis(if rapid { 4000 } else { 400 });
+    let duration = Duration::from_millis(if rapid { (seconds - 2) * 1000 } else { 400 });
     if steady
         && guide
             .unwrap()
@@ -486,7 +493,10 @@ fn run(
     };
     let mut scan_ready = false;
     let mut paused_at = None;
+    let mut drain_until = None;
     let mut ambient = 0.;
+    let mut response_at = Duration::ZERO;
+    let mut responding_texture = 0;
     let mut next_key = Duration::ZERO;
     let mut key_poll =
         matches!(profile, crate::camera::Profile::KeyStream).then(key_stream::Poll::default);
@@ -510,6 +520,9 @@ fn run(
         && data[0].len() <= cap - BLOCK
         && data[1].len() <= CAP - BLOCK
     {
+        if drain_until.is_some_and(|until| t.elapsed() >= until) {
+            break;
+        }
         if depth.is_some_and(|c| c.stopped()) {
             requested = true;
             break;
@@ -616,9 +629,19 @@ fn run(
             && let Some(start) = onset
         {
             let c = depth.unwrap();
-            if stream.as_ref().is_some_and(|s| s.light_response(ambient)) {
+            let current = stream.as_ref().unwrap();
+            let texture = current.texture_stats().0;
+            if texture != responding_texture && current.light_response(ambient) {
+                responding_texture = texture;
+                response_at = t.elapsed();
                 c.optical_response
                     .store(true, std::sync::atomic::Ordering::Release);
+            } else if response_at != Duration::ZERO
+                && t.elapsed().saturating_sub(response_at) > Duration::from_millis(1500)
+            {
+                return Err(
+                    "Sustained camera brightness response lost. Stopping both lights.".into(),
+                );
             } else if t.elapsed() >= start + Duration::from_millis(1050)
                 && !c
                     .optical_response
@@ -652,6 +675,9 @@ fn run(
                         if rapid && c.paused() {
                             let pairs = stream.as_ref().unwrap().pairs();
                             paused_at = Some(pairs as usize);
+                            if fill {
+                                drain_until = Some(t.elapsed() + Duration::from_millis(1100));
+                            }
                             if let Some(w) = writer {
                                 w.push(4, &pairs.to_le_bytes())?;
                             }
@@ -703,6 +729,7 @@ fn run(
                         .store(4, std::sync::atomic::Ordering::Release);
                 }
                 if let Some(c) = depth {
+                    let _ = c.light_start.set(Instant::now());
                     c.active_ir
                         .store(true, std::sync::atomic::Ordering::Release);
                 }

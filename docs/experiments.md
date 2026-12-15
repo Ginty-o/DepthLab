@@ -492,3 +492,8 @@ Host rate sweep, one moving capture and offline correction for quaternion drift.
 ## E98-E100
 
 E98 synthetic volume and split replay passed. E99 recorded one IR sweep. E100 offline replay tracked 159 useful frames. See the linked reproduction commands, counts and evidence limits. See [volume projects](volume.md).
+
+
+## E101
+
+Paced GPU replay lost 75 frames before the gap correction and nine intentional blanks afterward in two runs. Original E99 PLY hash matched. See reproduction steps and limitations. See [scan sessions](volume.md).
