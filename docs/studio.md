@@ -145,3 +145,7 @@ See [D20](d20.md) for the map agreement bar, --score-complete, --score-recovery,
 ## E128 - D21 revisit and dimensional checks
 
 See [D21](d21.md). Watch for advisory drift warnings on Rapid revisits. Select two broad parallel patches for the step and optional signed error. --landmarks, --score-detail-paced and --score-detail-recovery are offline. Studio still uses the conservative tracker for live mapping.
+
+## E129 - D22 drift and accuracy
+
+Markerless offers Experimental sparse recovery. Enabling it saves DLPROJECT4 and clears the prior preview. With Live fused mesh selected, Experimental · last corrected snapshot appears after a successful rebuild. Uncheck to return to the raw fused view. Snapshots lag and may cover only a subset of the scene. Finish uses the project tracking mode. Offline --close-loops and --close-inertial create separate pose files. See [D22](d22.md).

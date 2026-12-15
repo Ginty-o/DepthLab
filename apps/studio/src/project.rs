@@ -15,6 +15,7 @@ pub struct PreviewState {
 #[derive(Clone)]
 pub struct Project {
     pub dense_preview: bool,
+    pub recovery: bool,
     pub preview: Option<std::sync::Arc<PreviewState>>,
     pub takes: Vec<PathBuf>,
     pub voxel: f32,
@@ -27,6 +28,7 @@ impl Default for Project {
     fn default() -> Self {
         Self {
             dense_preview: false,
+            recovery: false,
             takes: vec![],
             preview: None,
             voxel: 1.,
@@ -50,7 +52,12 @@ impl Project {
         Ok(())
     }
     pub fn save(&self, path: &Path) -> Result<()> {
-        let mut text = if self.auto {
+        let mut text = if self.recovery && !self.hybrid && !self.auto {
+            format!(
+                "DLPROJECT4 {} {} {} recovery\n",
+                self.voxel, self.far, self.gyro
+            )
+        } else if self.auto {
             format!(
                 "DLPROJECT3 {} {} {} true true\n",
                 self.voxel, self.far, self.gyro
@@ -86,13 +93,16 @@ impl Project {
             .split_whitespace()
             .collect();
         let (size, far, gyro, hybrid, auto) = match parts[..] {
-            ["DLPROJECT1", s, f, g] => (s, f, g, false, false),
+            ["DLPROJECT4", s, f, g, "recovery"] | ["DLPROJECT1", s, f, g] => {
+                (s, f, g, false, false)
+            }
             ["DLPROJECT2", s, f, g, h] => (s, f, g, h.parse()?, false),
             ["DLPROJECT3", s, f, g, h, a] => (s, f, g, h.parse()?, a.parse()?),
             _ => return Err("unknown project".into()),
         };
         let mut p = Self {
             dense_preview: false,
+            recovery: parts[0] == "DLPROJECT4",
             takes: vec![],
             preview: None,
             voxel: size.parse()?,
@@ -142,6 +152,13 @@ mod tests {
         assert!(old.hybrid && !old.auto);
         std::fs::write(&path, "DLPROJECT3 1 550 true false true\ntake one.dlfr\n").unwrap();
         assert!(Project::load(&path).is_err());
+        std::fs::remove_file(&path).unwrap();
+        p.hybrid = false;
+        p.auto = false;
+        p.recovery = true;
+        p.save(&path).unwrap();
+        let r = Project::load(&path).unwrap();
+        assert!(r.recovery && !r.hybrid && !r.auto && !old.recovery);
         std::fs::remove_file(path).unwrap();
     }
 }

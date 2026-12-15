@@ -698,3 +698,7 @@ See [D19](d19.md) for E91 repeatability, E118 per-view registration, E122 and E1
 ## E128 - D21 revisit and dimensional checks
 
 [D21](d21.md) E128 recorded six paced takes and native-resolution CAD, board, gyro and synthetic checks. 174 workspace tests and six additional release tests passed. Formatting, strict Clippy and release build passed. Synthetic rigid correction p50/p95 0.016/0.029 mm with known correspondences and injected outliers. Node syntax checks passed on both HTML viewers. No physical UI, hardware or vendor test.
+
+## E129 - D22 drift and accuracy
+
+[D22](d22.md) records native trajectory optimization, two detector families, five-fold validation, reversible snapshots, simulated motion and paired step checks, full-resolution stereo and two CAD variants. No hardware access. The six-take suite measures availability separately from alignment. Formatting, strict Clippy, 176 default workspace tests, six explicit release stereo tests and release build passed. The D22 comparison viewer passed Node syntax checking.

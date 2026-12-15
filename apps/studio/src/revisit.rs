@@ -18,7 +18,11 @@ pub struct Monitor {
     pub status: Arc<Mutex<String>>,
 }
 impl Monitor {
-    pub fn start(model: Arc<Model>) -> (Self, thread::JoinHandle<()>) {
+    pub fn start(
+        model: Arc<Model>,
+        feed: super::fusion::Feed,
+        far: f32,
+    ) -> (Self, thread::JoinHandle<()>) {
         let (tx, rx) = mpsc::sync_channel(10);
         let status = Arc::new(Mutex::new(String::new()));
         let label = status.clone();
@@ -26,7 +30,10 @@ impl Monitor {
             let mut color = VecDeque::new();
             let mut depth = VecDeque::new();
             let mut archive: VecDeque<(u32, Pose, View)> = VecDeque::new();
-            let mut paired = 0;
+            let mut edges = Vec::<depthlab_stereo::tracking::closure::Edge>::new();
+            let mut history = VecDeque::new();
+            let mut revisions = 0;
+            let mut paired = 0usize;
             let mut loops = 0;
             let mut alerts = 0;
             let eye = model.view(Pose::identity());
@@ -68,7 +75,7 @@ impl Monitor {
                 paired += 1;
                 let mut errors = vec![];
                 for (old, base, view) in &archive {
-                    if t.wrapping_sub(*old) > 30000
+                    if t > *old
                         && let Some(link) = next.register(view)
                     {
                         let mut e: Vec<_> = link
@@ -81,8 +88,75 @@ impl Monitor {
                             })
                             .collect();
                         e.sort_unstable_by(f32::total_cmp);
-                        errors.push(e[e.len() / 2]);
+                        if e[e.len() / 2] < 30. && link.pairs.len() >= 10 {
+                            edges.push(depthlab_stereo::tracking::closure::Edge {
+                                old: *old,
+                                new: t,
+                                pairs: link
+                                    .pairs
+                                    .iter()
+                                    .map(|&(a, b)| {
+                                        (
+                                            *base * b + base.translation.vector,
+                                            p * a + p.translation.vector,
+                                        )
+                                    })
+                                    .collect(),
+                            });
+                        }
+                        if t - *old > 30000 {
+                            errors.push(e[e.len() / 2]);
+                        }
                     }
+                }
+                if far > 0. {
+                    let points: Vec<_> = pts
+                        .iter()
+                        .filter(|q| q.confidence >= 0.84 && q.xyz[2] <= far)
+                        .step_by(2)
+                        .take(30000)
+                        .copied()
+                        .collect();
+                    if points.len() >= 500 {
+                        history.push_back((t, p, rectified(&model, &points)));
+                    }
+                    if history.len() > 48 {
+                        history.pop_front();
+                    }
+                    let start = history.front().map_or(t, |h| h.0);
+                    edges.retain(|e| e.old >= start && t.saturating_sub(e.old) <= 320000);
+                    if edges.len() > 1200 {
+                        edges.drain(..edges.len() - 1200);
+                    }
+                    if errors.len() >= 2
+                        && paired.is_multiple_of(3)
+                        && let Some(sol) = depthlab_stereo::tracking::closure::solve(&edges)
+                        && let Ok(mut volume) = depthlab_stereo::volume::Volume::preview(2.5)
+                    {
+                        let mut used = 0;
+                        for (tick, pose, v) in &history {
+                            if !sol.knots.contains_key(tick) {
+                                continue;
+                            }
+                            let q = sol.at(*tick) * pose;
+                            let (hits, total) = volume.agreement(q, v);
+                            if total >= 160 && hits * 3 < total || volume.integrate(q, v).is_err() {
+                                used = 0;
+                                break;
+                            }
+                            used += 1;
+                        }
+                        if used >= 4 {
+                            let mesh = volume.mesh(&model);
+                            if !mesh.faces.is_empty() {
+                                revisions += 1;
+                                let scene = super::scan::render(mesh);
+                                feed.lock().unwrap().corrected = Some(scene);
+                            }
+                        }
+                    }
+                } else {
+                    edges.clear();
                 }
                 errors.sort_unstable_by(f32::total_cmp);
                 let label_text = if errors.len() >= 2 {
@@ -116,7 +190,7 @@ impl Monitor {
                 }
             }
             println!(
-                "RGB-D paired {paired}, retained {}, verified revisits {loops}, drift alerts {alerts}",
+                "RGB-D paired {paired}, corrected snapshots {revisions}, retained {}, verified revisits {loops}, drift alerts {alerts}",
                 archive.len()
             );
         });

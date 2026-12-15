@@ -271,3 +271,7 @@ Keep weak depth as tentative hints only in experimental replay. Sustained poses 
 ## E128 - D21 revisit and dimensional checks
 
 Keep sparse recovery and detailed retry as explicit replay experiments. Weak-depth recovery improved availability but local poses still drift. Refit extrinsics regressed held-out stereo spacing. Keep FAST and do not promote empirical gyro offsets. No automatic correction to live geometry. See [D21](d21.md).
+
+## E129 - D22 drift and accuracy
+
+Adopt gated same-pair stereo retries for markerless Rapid. Keep sparse recovery opt-in and the corrected preview reversible. Never silently promote its poses to Finish. Retain the existing subpixel matcher and finish defaults. Hold out whole view pairs from both detectors because same-edge data overlapped. A matched physical reference is still required for absolute accuracy. See [D22](d22.md).

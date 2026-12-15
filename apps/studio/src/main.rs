@@ -1,4 +1,5 @@
 mod capture;
+mod closure;
 mod depth;
 mod evidence;
 mod fair;
@@ -295,6 +296,13 @@ impl Studio {
         } else if self.project.hybrid {
             ui.small("Optional · keep five or more irregularly spaced dots visible. Marker refinement on Finish is single-take only.");
         } else {
+            if ui
+                .checkbox(&mut self.project.recovery, "Experimental sparse recovery")
+                .changed()
+            {
+                self.project.preview = None;
+                self.ready = false;
+            }
             ui.small("No dots needed. Keep corners and surfaces at different depths in view.");
         }
         if ui

@@ -217,6 +217,53 @@ impl DepthMode {
         }
     }
 }
+type GyroSample = (u32, [i16; 3]);
+// 1.6 s at 800 Hz covers the 32-pair queue plus preroll. A reader copying
+// history must never prevent a concurrent USB callback from enqueueing.
+const MOTION_HISTORY: usize = 1280;
+struct MotionBuffer {
+    send: std::sync::mpsc::SyncSender<GyroSample>,
+    state: std::sync::Mutex<(
+        std::sync::mpsc::Receiver<GyroSample>,
+        std::collections::VecDeque<GyroSample>,
+    )>,
+    dropped: std::sync::atomic::AtomicBool,
+}
+impl Default for MotionBuffer {
+    fn default() -> Self {
+        let (send, recv) = std::sync::mpsc::sync_channel(MOTION_HISTORY);
+        Self {
+            send,
+            state: std::sync::Mutex::new((
+                recv,
+                std::collections::VecDeque::with_capacity(MOTION_HISTORY),
+            )),
+            dropped: Default::default(),
+        }
+    }
+}
+#[test]
+fn gyro_history_survives_lag_and_rejects_overflow() {
+    let c = DepthControl::default();
+    let g = c.gyro.state.lock().unwrap();
+    for i in 0..900 {
+        c.push_motion(i, [0; 3]);
+    }
+    drop(g);
+    assert_eq!(c.recent_motion().len(), 900);
+    for i in 900..1700 {
+        c.push_motion(i, [0; 3]);
+    }
+    let v = c.recent_motion();
+    assert_eq!(v.len(), MOTION_HISTORY);
+    assert_eq!(v[0].0, 420);
+    for i in 0..=MOTION_HISTORY {
+        c.push_motion(i as u32, [0; 3]);
+    }
+    assert!(c.recent_motion().is_empty());
+    c.push_motion(4100, [0; 3]);
+    assert_eq!(c.recent_motion().len(), 1);
+}
 #[derive(Default)]
 pub struct DepthControl {
     pub preview_only: std::sync::atomic::AtomicBool,
@@ -232,7 +279,7 @@ pub struct DepthControl {
     pub stage: std::sync::atomic::AtomicU8,
     pub optical_response: std::sync::atomic::AtomicBool,
     pub fill_ack: std::sync::atomic::AtomicBool,
-    gyro: std::sync::Mutex<std::collections::VecDeque<(u32, [i16; 3])>>,
+    gyro: MotionBuffer,
     pause: std::sync::atomic::AtomicBool,
     pub active_ir: std::sync::atomic::AtomicBool,
     stop: std::sync::atomic::AtomicBool,
@@ -244,15 +291,29 @@ pub struct DepthControl {
 }
 impl DepthControl {
     pub fn push_motion(&self, tick: u32, axes: [i16; 3]) {
-        if let Ok(mut g) = self.gyro.try_lock() {
-            if g.len() >= 256 {
-                g.pop_front();
-            }
-            g.push_back((tick, axes));
+        if self.gyro.send.try_send((tick, axes)).is_err() {
+            self.gyro
+                .dropped
+                .store(true, std::sync::atomic::Ordering::Release);
         }
     }
     pub fn recent_motion(&self) -> Vec<(u32, [i16; 3])> {
-        self.gyro.lock().unwrap().iter().copied().collect()
+        let mut g = self.gyro.state.lock().unwrap();
+        let (recv, history) = &mut *g;
+        for sample in recv.try_iter().take(MOTION_HISTORY) {
+            if history.len() >= MOTION_HISTORY {
+                history.pop_front();
+            }
+            history.push_back(sample);
+        }
+        if self
+            .gyro
+            .dropped
+            .swap(false, std::sync::atomic::Ordering::AcqRel)
+        {
+            history.clear();
+        }
+        history.iter().copied().collect()
     }
     #[cfg(windows)]
     pub(crate) fn motion_block(&self, b: &[u8]) {

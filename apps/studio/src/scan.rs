@@ -15,6 +15,25 @@ use std::{
     io::{Read, Seek, Write},
     path::Path,
 };
+pub fn agrees(m: &depthlab_stereo::Model, pts: &[Point], more: &[Point]) -> bool {
+    if !(2500..4000).contains(&pts.len()) || more.len() < 4000 {
+        return false;
+    }
+    let mut grid = vec![0f32; depthlab_stereo::W * depthlab_stereo::H];
+    for p in more {
+        if let Some(i) = m.ray_index(p) {
+            grid[i] = p.xyz[2];
+        }
+    }
+    let agree = pts
+        .iter()
+        .filter(|p| {
+            m.ray_index(p)
+                .is_some_and(|i| (grid[i] - p.xyz[2]).abs() < 1.0)
+        })
+        .count();
+    agree * 4 >= pts.len() * 3
+}
 pub fn build(root: &Path, path: &Path, out: &Path) -> Result<(String, super::viewport::Scene)> {
     let project = if path.extension().is_some_and(|e| e == "dlproj") {
         super::project::Project::load(path)?
@@ -70,6 +89,7 @@ pub fn reconstruct(
     let mut constraints = std::collections::HashMap::new();
     for (part, path) in project.takes.iter().enumerate() {
         tracker.new_take();
+        tracker.recovery_experiment = project.recovery && !project.hybrid;
         let before = tracker.accepted;
         let mut gyro = Vec::new();
         let mut last = None;
@@ -125,7 +145,7 @@ pub fn reconstruct(
             let planes = model.prepare(&p.left.data, &p.right.data)?;
             // Match the live Rapid pose solver. Reserve detailed stereo for fusion.
             let live_depth = (!hybrid || project.auto) && window.start >= 35;
-            let pts = if live_depth {
+            let mut pts = if live_depth {
                 if pose_gpu.is_none() {
                     pose_gpu = Some(Preview::with_slopes(true)?);
                 }
@@ -133,6 +153,12 @@ pub fn reconstruct(
             } else {
                 gpu.borrowed(&model, &planes)?
             };
+            if live_depth && !hybrid && (2500..4000).contains(&pts.len()) {
+                let more = gpu.borrowed(&model, &planes)?;
+                if agrees(&model, &pts, &more) {
+                    pts = more;
+                }
+            }
             let mut row = "weak,0,,,,,,,,".to_string();
             if pts.len() >= 4000 {
                 let cloud = rectified(&model, &pts);
@@ -193,7 +219,11 @@ pub fn reconstruct(
                 row = "lost,0,,,,,,,,".into();
                 if !hybrid || project.auto {
                     let spin = last.and_then(|t| zero.step(&gyro, t, p.left.tick));
-                    tracker.missing(spin);
+                    if tracker.recovery_experiment && live_depth && pts.len() >= 2500 {
+                        tracker.sparse_hint(&rectified(&model, &pts), spin);
+                    } else {
+                        tracker.missing(spin);
+                    }
                     last = Some(p.left.tick);
                 } else {
                     tracker.update(&[]);

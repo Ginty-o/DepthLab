@@ -138,6 +138,38 @@ def estimate(a):
     return np.where((w>.25)&(var<.15),z,np.nan)
 
 
+def edge_consensus(even, odd, aligned, prior):
+    # Require both observation sets to see the same jump and direction.
+    # Preserve the native crossing at disagreement or missing support.
+    edge = np.zeros_like(prior, dtype=bool)
+    for axis in (0,1):
+        for delta in (2,5):
+            a,b = [v[delta:]-v[:-delta] for v in (even.swapaxes(0,axis),odd.swapaxes(0,axis))]
+            agree = (a*b>0) & (np.minimum(abs(a),abs(b))>.08)
+            dest = edge.swapaxes(0,axis)
+            dest[:-delta] |= agree
+            dest[delta:] |= agree
+    good = np.isfinite(prior) & (abs(even-odd)<.10) & np.isfinite(aligned)
+    return np.where(good,aligned,prior), edge & np.isfinite(prior)
+
+
+def stabilize(z, edge):
+    # Average only across low-scatter patches away from two-fold edge responses.
+    valid=np.isfinite(z)
+    x=np.where(valid,z,0.).astype(float)
+    result=z.copy()
+    guard=cv2.dilate(edge.astype('uint8'),np.ones((5,5),np.uint8))>0
+    for width in (11,31,65,121):
+        def blur(a):
+            return cv2.blur(a.astype(float),(width,width),borderType=cv2.BORDER_CONSTANT)
+        count=blur(valid)
+        mean=blur(x)/np.maximum(count,1e-6)
+        spread=blur(x*x)/np.maximum(count,1e-6)-mean*mean
+        ok=valid & ~guard & (count>.85) & (spread<.12**2) & (abs(x-mean)<.16)
+        result[ok]=x[ok]+.7*(mean[ok]-x[ok])
+    return result
+
+
 def main():
     p=argparse.ArgumentParser()
     p.add_argument('file')
@@ -145,7 +177,13 @@ def main():
     p.add_argument('dest')
     p.add_argument('plane',type=float,nargs=6)
     p.add_argument('--validated',action='store_true')
+    p.add_argument('--edge-aware',action='store_true')
+    p.add_argument('--planar',action='store_true')
     a=p.parse_args()
+    if a.planar and not a.edge_aware:
+        p.error('planar requires --edge-aware')
+    if a.edge_aware and not a.validated:
+        p.error('edge-aware requires --validated')
     header,v,f=tiles['read'](a.original)
     prior,x,y=prepare(v,a.plane)
     if Path(a.dest+'.npz').exists() or Path(a.dest+'.photo.ply').exists():
@@ -165,6 +203,12 @@ def main():
     z=np.where(reliable,aligned,prior)
     finish=runpy.run_path(str(Path(__file__).with_name('relief-finish.py')))['finish']
     pred=finish(np.where(np.isfinite(prior),z,np.nan))
+    if a.edge_aware:
+        keep,edge=edge_consensus(even,odd,aligned,prior)
+        pred[edge]=keep[edge]
+        if a.planar:
+            pred=stabilize(pred,edge)
+        print('protected edge sites',edge.sum())
     dz=np.clip(pred[y,x]-prior[y,x],-.2,.2)
     # Split each edge's available clearance between its two incident vertices.
     limit=np.full(len(v),.2)

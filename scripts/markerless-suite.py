@@ -59,9 +59,11 @@ def main():
             parser.error('--recovery needs --run')
         mode = '--score-recovery' if args.complete else '--score-recovery-paced'
     if args.detail:
-        if not args.run or not args.recovery:
-            parser.error('--detail needs --run and --recovery')
+        if not args.run or (args.complete and not args.recovery):
+            parser.error('--detail needs --run. Complete mode also requires --recovery')
         mode = '--score-detail-recovery' if args.complete else '--score-detail-paced'
+        if not args.recovery:
+            mode = '--score-detail-default-paced'
     if args.output:
         print("Replay mode", mode, flush=True)
         args.output.mkdir()

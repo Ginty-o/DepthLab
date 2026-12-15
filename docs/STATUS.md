@@ -1,6 +1,10 @@
 # Handoff · 2026-12-15
 
-## Current handoff - E128
+## Current handoff - E129
+
+[D22](d22.md) offline. Use target/release/depthlab-studio-d22g.exe and local/D22-Comparison.html. Experimental sparse recovery is opt-in. Final paced replay 6472/6480, no usable losses. Mixed offline closure improved 186/186 held-out revisits but median residuals are 0.45–0.61 mm. Native snapshots remain advisory. No scanner operations. Next use an independently measured step and repeatable return, then matched unscaled EXStar PLY crops. No physical accuracy claim.
+
+## Previous handoff - E128
 
 [D21](d21.md) offline. Studio build target/release/depthlab-studio-d21final.exe. Inspect local/D21-Recovery.html. 6472/6480 scheduled poses in experimental paced replay. Drift remains. Conservative live tracker plus advisory visual check. No device operations. Next measure a physical step, return to a repeatable stop, compare paired vendor data.
 

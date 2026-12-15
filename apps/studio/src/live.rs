@@ -268,7 +268,7 @@ fn process(
     let mut lost = tracker.lost;
 
     for (ordinal, at, id, tick, planes, dots, secondary) in prepared {
-        if rapid && (!hybrid || auto) && matches!(ordinal, 0 | 8 | 16) {
+        if rapid && (!hybrid || auto) && matches!(ordinal, 0 | 8 | 16 | 24 | 32) {
             zero.observe(ordinal, tick, &control.recent_motion());
         }
         let mut estimate = depthlab_stereo::hybrid::Estimate::default();
@@ -281,24 +281,9 @@ fn process(
             && let Some(second) = detail.as_mut()
         {
             let more = second.borrowed(&m, &planes)?;
-            if more.len() >= 4000 {
-                let mut grid = vec![0f32; depthlab_stereo::W * depthlab_stereo::H];
-                for p in &more {
-                    if let Some(i) = m.ray_index(p) {
-                        grid[i] = p.xyz[2];
-                    }
-                }
-                let agree = pts
-                    .iter()
-                    .filter(|p| {
-                        m.ray_index(p)
-                            .is_some_and(|i| (grid[i] - p.xyz[2]).abs() < 1.0)
-                    })
-                    .count();
-                if agree * 4 >= pts.len() * 3 {
-                    rescued += 1;
-                    pts = more;
-                }
+            if super::scan::agrees(&m, &pts, &more) {
+                rescued += 1;
+                pts = more;
             }
         }
         control.processed();
@@ -667,11 +652,17 @@ fn run(
     }
     // Permit transient scheduling bursts. USB still uses nonblocking enqueue.
     let complete = matches!(source, Source::Replay(_)) && stats.lock().unwrap().complete_replay;
-    let (tx, rx) = mpsc::sync_channel(if complete { 2 } else { 16 });
+    let (tx, rx) = mpsc::sync_channel(if complete { 2 } else { 32 });
     let (ready, wait) = mpsc::channel();
     let control = c.clone();
     let (monitor, job) = if stats.lock().unwrap().rapid {
-        let (watch, job) = super::revisit::Monitor::start(Arc::new(super::depth::model(&root)?));
+        let state = stats.lock().unwrap();
+        let (watch, job) = super::revisit::Monitor::start(
+            Arc::new(super::depth::model(&root)?),
+            state.fusion.clone(),
+            state.far,
+        );
+        drop(state);
         stats.lock().unwrap().monitor = watch.clone();
         (watch, Some(job))
     } else {
@@ -1038,6 +1029,13 @@ pub fn audit_range(
     let s = stats.lock().unwrap();
     if let Some(path) = output {
         write_trace(&s, path)?;
+        if let Some(scene) = s.fusion.lock().unwrap().corrected.as_ref() {
+            let mesh = depthlab_stereo::tracking::Mesh {
+                vertices: scene.points.iter().map(|p| p.xyz.into()).collect(),
+                faces: scene.faces.clone(),
+            };
+            mesh.save(&path.with_extension("snapshot.ply"))?;
+        }
     }
     if let Some(mut scene) = s.fusion.lock().unwrap().surface.take()
         && let Some(view) = s.view
@@ -1116,6 +1114,8 @@ pub struct Live {
     fused: Option<super::viewport::Scene>,
     inset: Option<eframe::egui::TextureHandle>,
     use_fused: bool,
+    corrected: Option<super::viewport::Scene>,
+    show_corrected: bool,
     isolation: String,
     limit: u64,
     sweep: bool,
@@ -1171,6 +1171,7 @@ impl Live {
         {
             let mut s = stats.lock().unwrap();
             s.hybrid = project.hybrid;
+            s.recovery_experiment = project.recovery && !project.hybrid;
             s.auto = project.auto;
             s.dense_preview = project.dense_preview;
             if rapid || matches!(source, Source::Replay(_)) {
@@ -1182,6 +1183,7 @@ impl Live {
                 s.timed_seconds = (!lead).then_some(limit as u32);
             }
             s.rapid = rapid;
+            s.detail_retry = (rapid || matches!(source, Source::Replay(_))) && !s.hybrid;
             control
                 .key_start
                 .store(key && rapid, std::sync::atomic::Ordering::Release);
@@ -1240,6 +1242,8 @@ impl Live {
         });
         Self {
             use_fused: true,
+            corrected: None,
+            show_corrected: false,
             isolation: String::new(),
             crop: None,
             fused: None,
@@ -1477,6 +1481,9 @@ impl Live {
         }
         let (scene, count, revisions, err, (hits, total), withheld) = {
             let mut f = feed.lock().unwrap();
+            if let Some(snapshot) = f.corrected.take() {
+                self.corrected = Some(snapshot);
+            }
             (
                 f.surface.take(),
                 f.frames,
@@ -1564,6 +1571,12 @@ impl Live {
                     }
                     if !final_mesh && self.fused.is_some() {
                         ui.checkbox(&mut self.use_fused, "Live fused mesh");
+                        if self.corrected.is_some() && self.use_fused {
+                            ui.checkbox(
+                                &mut self.show_corrected,
+                                "Experimental · last corrected snapshot",
+                            );
+                        }
                     }
                     if let Some(e) = err {
                         ui.colored_label(Color32::YELLOW, e);
@@ -1626,7 +1639,9 @@ impl Live {
         }
         let show_mesh =
             self.use_fused && self.fused.is_some() && !final_mesh && (track.valid || building);
-        if let Some(scene) = if show_mesh {
+        if let Some(scene) = if show_mesh && self.show_corrected && self.corrected.is_some() {
+            &mut self.corrected
+        } else if show_mesh {
             &mut self.fused
         } else {
             &mut self.scene

@@ -8,7 +8,7 @@ pub struct Zero {
 }
 impl Zero {
     pub fn observe(&mut self, ordinal: usize, t: u32, s: &Samples) {
-        if !matches!(ordinal, 0 | 8 | 16) {
+        if !matches!(ordinal, 0 | 8 | 16 | 24 | 32) {
             return;
         }
         let end = s.partition_point(|(k, _)| (k.wrapping_sub(t) as i32) < 0);
@@ -37,8 +37,20 @@ impl Zero {
         if self.windows.len() < 2 {
             return V::zeros();
         }
-        let avg = self.windows.iter().copied().sum::<V>() / self.windows.len() as f32;
-        if self.windows.iter().all(|w| (w - avg).norm() < 0.0015) {
+        let mut group = self.windows.clone();
+        if group.len() >= 4 {
+            let mut center = V::zeros();
+            for k in 0..3 {
+                group.sort_by(|a, b| a[k].total_cmp(&b[k]));
+                center[k] = (group[group.len() / 2][k] + group[(group.len() - 1) / 2][k]) * 0.5;
+            }
+            group.retain(|x| (x - center).norm() < 0.0015);
+            if group.len() + 1 < self.windows.len() {
+                return V::zeros();
+            }
+        }
+        let avg = group.iter().copied().sum::<V>() / group.len() as f32;
+        if group.iter().all(|w| (w - avg).norm() < 0.0015) {
             avg
         } else {
             V::zeros()
@@ -67,6 +79,11 @@ mod tests {
         let step = z.step(&samples, 5000, 5250).unwrap();
         assert!(V::from(step).norm() < 1e-8);
         assert!(z.step(&samples, 5000, 5500).is_none());
+        let b = z.bias();
+        z.windows.extend([b, V::zeros()]);
+        assert!((z.bias() - b).norm() < 1e-7);
+        z.windows.push(V::zeros());
+        assert_eq!(z.bias(), V::zeros());
         let mut broken = samples.clone();
         broken.remove(405);
         assert!(z.step(&broken, 5000, 5250).is_none());

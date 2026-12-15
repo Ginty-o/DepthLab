@@ -15,6 +15,7 @@ use std::{
 #[derive(Default)]
 pub struct Output {
     pub surface: Option<Scene>,
+    pub corrected: Option<Scene>,
     pub frames: usize,
     pub revisions: usize,
     pub triangles: usize,
