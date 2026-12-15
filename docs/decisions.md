@@ -71,3 +71,7 @@ Use a separate explicit command sharing the existing texture pulse. Record only 
 ## D17 · 2026-12-14 · Separate exposure tests from display correction
 
 Restrict the monitored chart to three previously observed texture exposures. Preserve the reference default and light timing. Offer optional offline per-channel preview scaling so the raw evidence remains comparable while hardware gain semantics and recovery remain unresolved.
+
+## D18 · 2026-12-14 · Observe vendor calibration passively
+
+Keep USB exclusive to EXStar during owner calibration. Compare private snapshots by hash and correlate logged readbacks with device-save messages. Do not restore mixed generations from the host cache. The observed baseline discrepancy makes timestamp-only selection unreliable.

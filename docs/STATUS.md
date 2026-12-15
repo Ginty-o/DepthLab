@@ -35,3 +35,5 @@ E46 · Full chart visible. Stationary mono 8000/400 and brief white texture puls
 E47 · Printed 100 mm bar measured 100 mm. Reported chart distance 326 mm. Use trial 11 after small chart movement. All three views complete. Ambient only, idle.
 
 E48 · At the 326 mm setup texture 2000 gave highest checker contrast twice. See camera.md for offline color-frame preview and supervised white chart syntax. Reference restored, idle. 38 offline tests passed. EXStar hardware white balance write logged historically. Readback, auto control, gamma and matching vendor output remain open.
+
+E49 · Owner completed EXStar board and separate white balance calibration. See [calibration observations](calibration.md) before using cached files. Binary poses changed while readable files lagged. Next verify read-only gain retrieval after vendor release of USB. No independent device writes.
