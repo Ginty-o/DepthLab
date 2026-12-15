@@ -212,9 +212,34 @@ pub struct Fix {
 /// Lightweight decimated world-space preview. The final volume replays all pairs.
 #[derive(Default, Clone)]
 pub struct Coverage {
+    level: u8,
     cells: std::collections::HashMap<[i32; 3], Point>,
 }
 impl Coverage {
+    fn insert(&mut self, point: Point) {
+        if self.cells.len() >= 160_000 {
+            // Merge neighbouring cells in place of permanently freezing the map.
+            // Only the display is thinned. Rebuild uses the immutable native pairs.
+            self.level += 1;
+            let pitch = 1.5 * 2f32.powi(self.level as i32);
+            let mut cells = std::collections::HashMap::with_capacity(160_000);
+            for old in self.cells.values() {
+                cells.insert(old.xyz.map(|x| (x / pitch).round() as i32), *old);
+            }
+            self.cells = cells;
+            if self.cells.len() >= 160_000 {
+                self.insert(point);
+                return;
+            }
+        }
+        let pitch = 1.5 * 2f32.powi(self.level as i32);
+        self.cells
+            .insert(point.xyz.map(|x| (x / pitch).round() as i32), point);
+    }
+    pub fn resolution_level(&self) -> u8 {
+        self.level
+    }
+
     pub fn observe(&mut self, m: &Model, pose: Pose, cloud: &[V], far: f32) -> Vec<Point> {
         let r = m.axes.cast::<f32>();
         for &p in cloud.iter().step_by(4) {
@@ -222,17 +247,11 @@ impl Coverage {
                 continue;
             }
             let w = r * (pose * p + pose.translation.vector);
-            if self.cells.len() >= 160000 {
-                break;
-            }
-            self.cells.insert(
-                w.map(|a| (a / 1.5).round() as i32).into(),
-                Point {
-                    xyz: w.into(),
-                    confidence: 1.,
-                    intensity: 180,
-                },
-            );
+            self.insert(Point {
+                xyz: w.into(),
+                confidence: 1.,
+                intensity: 180,
+            });
         }
         self.cells.values().copied().collect()
     }
@@ -565,6 +584,23 @@ mod tests {
         let big = mesh.largest();
         assert_eq!(big.vertices.len(), 4);
         assert_eq!(big.faces, vec![[0, 1, 2], [1, 0, 3]]);
+    }
+    #[test]
+    fn full_preview_keeps_new_views() {
+        let mut c = Coverage::default();
+        let point = |x, y| Point {
+            xyz: [x, y, 300.],
+            confidence: 1.,
+            intensity: 180,
+        };
+        for i in 0..160000 {
+            c.insert(point((i % 400) as f32 * 1.5, (i / 400) as f32 * 1.5));
+        }
+        assert_eq!(c.cells.len(), 160000);
+        c.insert(point(-150., 0.));
+        assert!(c.cells.len() < 160000 && c.level == 1);
+        assert!(c.cells.values().any(|p| p.xyz[0] == -150.));
+        assert!(c.cells.values().any(|p| p.xyz[0] > 500.));
     }
     #[test]
     fn known_motion_loss_and_return() {

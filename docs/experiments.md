@@ -497,3 +497,8 @@ E98 synthetic volume and split replay passed. E99 recorded one IR sweep. E100 of
 ## E101
 
 Paced GPU replay lost 75 frames before the gap correction and nine intentional blanks afterward in two runs. Original E99 PLY hash matched. See reproduction steps and limitations. See [scan sessions](volume.md).
+
+
+## E102
+
+The 30 s recording verified continuous stereo across a frozen display. Project alignment failed between the initial two takes. See [E102](volume.md) for timing, optical evidence, real-data replay and limits.

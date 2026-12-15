@@ -934,7 +934,7 @@ fn run(
         if optical && !ended {
             return Err("Missed optical window".into());
         }
-        if elapsed.as_secs() < seconds {
+        if !crate::stream::window_complete(elapsed, seconds, drain_until) {
             return Err("Early buffer limit".into());
         }
     }

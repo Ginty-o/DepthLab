@@ -170,3 +170,8 @@ Move preparation before Scan and avoid loading a large recording at launch. Requ
 ## E101
 
 Skip mesh building on pause. Keep spatial references but discard velocity across takes. Damped prediction initializes the geometric fit after a short gap. Full velocity failed on the second injected outage. See [scan sessions](volume.md).
+
+
+## E102
+
+Merge preview cells at saturation so new views remain visible. Keep the original reconstruction resolution and input untouched. Show unregistered depth while searching. See [E102](volume.md).

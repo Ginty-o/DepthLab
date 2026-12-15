@@ -1,5 +1,21 @@
 //! Incremental TX2 full-frame decoder. Retain one packet and one prior image per channel.
 use crate::{Result, trace::Header};
+pub(crate) fn window_complete(
+    elapsed: std::time::Duration,
+    seconds: u64,
+    drain_until: Option<std::time::Duration>,
+) -> bool {
+    elapsed.as_secs() >= seconds || drain_until.is_some_and(|until| elapsed >= until)
+}
+#[test]
+fn paused_capture_requires_completed_tail() {
+    use std::time::Duration as D;
+    let tail = Some(D::from_millis(9100));
+    assert!(!window_complete(D::from_millis(9099), 32, tail));
+    assert!(window_complete(D::from_millis(9100), 32, tail));
+    assert!(!window_complete(D::from_secs(10), 32, None));
+    assert!(window_complete(D::from_secs(32), 32, None));
+}
 const MAX: usize = 3_456_065;
 #[derive(Default)]
 struct Channel {

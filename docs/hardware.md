@@ -100,3 +100,8 @@ E99 confirmed IR on both mono cameras and acknowledged shutdown at 4006 ms. Comb
 ## E101
 
 No E101 scanner operation. Dual illumination, latency, optical shutdown and physical pause remain pending. Preserve stock cooling and confirm shutdown before extending duration. See [scan sessions](volume.md).
+
+
+## E102
+
+Dual commands and camera response were demonstrated for 4, 12 and 30 seconds. Visible white flashes were intermittent. No reported blockage. Fan speed unavailable. No physical pause attempted. See [E102](volume.md).

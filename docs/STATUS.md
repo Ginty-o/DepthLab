@@ -1,6 +1,10 @@
 # Handoff · 2026-12-15
 
-## Current handoff - E101
+## Current handoff - E102
+
+[Extended USB trial](volume.md) verified 30 seconds at 40 Hz and 1199 accepted frames. Operator observed intermittent white light and confirmed shutdown. No second taps. Physical pause remains untested. The first project failed across a changed view. The independent extended recording succeeded. Preview saturation fixed and replayed. Restart Studio normally before future tests to load the preview fix.
+
+## E101
 
 [D8.1, D8.2 and initial D9](volume.md) add prepared timing, supervised 4/12/30-second scan budgets, early pause with a dark tail, live preview continuity and short-gap tracking recovery. Offline work only since E99. Run the updated release build for the next supervised four-second dual-light check. The previous Studio instance may still be open. Close it normally before starting the new binary. Verify shutdown before any extension.
 

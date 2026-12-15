@@ -49,3 +49,8 @@ Scan opens without auto-loading a recording. Prepare scanner waits for a physica
 ## E101
 
 Select 4, 12 or 30 seconds in Scan. A valid pause saves without rebuilding. Back to resume or finish returns to the project. The live preview checkpoint lasts only in this process. See [scan sessions](volume.md).
+
+
+## E102
+
+E102 resolves preview saturation by coarsening display samples, shows unregistered depth on loss and saves timing alongside subsequent recordings. See [extended scan](volume.md).

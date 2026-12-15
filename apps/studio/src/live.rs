@@ -216,7 +216,7 @@ fn process(
                             .first_cloud_ms
                             .get_or_init(|| start.elapsed().as_millis());
                     }
-                    if far > 0. && (tracker.accepted == 1 || tracker.accepted.is_multiple_of(3)) {
+                    if far > 0. && (stable == 1 || tracker.accepted.is_multiple_of(3)) {
                         let preview = coverage.observe(&m, f.pose, &cloud, far);
                         if !preview.is_empty() {
                             accumulated = Some(preview);
@@ -252,10 +252,20 @@ fn process(
             }
             .into();
         }
-        if lit && track && median > 0. && far > 0. && accumulated.is_none() && tracker.accepted == 0
+        if lit
+            && track
+            && median > 0.
+            && far > 0.
+            && accumulated.is_none()
+            && (tracker.accepted == 0 || tracker.failures >= 3)
         {
             accumulated = Some(pts.clone());
-            status = "Finding initial alignment · hold steady".into();
+            status = if tracker.accepted == 0 {
+                "Finding initial alignment · hold steady"
+            } else {
+                "Tracking lost · raw depth only · return to previous view"
+            }
+            .into();
         }
         if lit && track && far > 0. && median > far && status.starts_with("Tracking ·") {
             status.push_str(" · beyond far limit");
@@ -316,6 +326,13 @@ fn process(
     }
     cpu.join().map_err(|_| "rectification worker panic")??;
     let mut s = stats.lock().unwrap();
+    println!(
+        "preview level {} accepted {} lost {} returns {}",
+        coverage.resolution_level(),
+        s.tracked,
+        s.lost,
+        s.returns
+    );
     if s.keep_preview && tracker.accepted > 0 && !control.stopped() {
         s.preview = Some(Arc::new(super::project::PreviewState {
             tracker,
@@ -493,6 +510,16 @@ fn run(
         s.peak_ms
     );
     println!("{} / {}", s.label(), label);
+    if let Some(path) = record
+        && let Ok(mut log) = std::fs::File::create_new(path.with_extension("timing.txt"))
+    {
+        use std::io::Write;
+        let _ = writeln!(
+            log,
+            "{label} · tracked {} · lost {} · returns {}",
+            s.tracked, s.lost, s.returns
+        );
+    }
     Ok(label)
 }
 /// Reuse seven real lit pairs in RAM. No scanner calls or simulated geometry.
@@ -638,7 +665,7 @@ pub fn stress(root: &Path, path: &Path) -> Result<()> {
 }
 pub fn audit(root: &Path, path: &Path) -> Result<()> {
     let stats = Shared::default();
-    stats.lock().unwrap().far = 400.;
+    stats.lock().unwrap().far = 550.;
     run(
         root.to_owned(),
         Source::Replay(path.to_owned()),
@@ -976,7 +1003,11 @@ impl Live {
             ui.label(if active {
                 "Acquiring initial geometry · keep the target centered"
             } else {
-                "No reliable depth. Check texture, lighting and distance."
+                if self.stats.lock().unwrap().good > 0 {
+                    "Depth received · no aligned surface available"
+                } else {
+                    "No reliable depth. Check texture, lighting and distance."
+                }
             });
         } else {
             ui.spinner();
