@@ -3,9 +3,20 @@ use crate::{Model, tracking::Pose};
 use nalgebra::{Matrix3, UnitQuaternion, Vector3};
 type V = Vector3<f32>;
 pub fn triangulate(m: &Model, left: &[u8], right: &[u8]) -> Vec<V> {
+    detect_pair(m, left, right, false)
+}
+pub fn windowed(m: &Model, left: &[u8], right: &[u8]) -> Vec<V> {
+    detect_pair(m, left, right, true)
+}
+fn detect_pair(m: &Model, left: &[u8], right: &[u8], fast: bool) -> Vec<V> {
     let detect = |side, raw: &[u8]| {
-        let boosted: Vec<_> = raw.iter().map(|v| v.saturating_mul(8)).collect();
-        depthlab_core::board::annuli(&boosted, 1536, &(2..120).step_by(2).collect::<Vec<_>>())
+        let rings = if fast {
+            crate::marker_windows::find(raw)
+        } else {
+            let boosted: Vec<_> = raw.iter().map(|v| v.saturating_mul(8)).collect();
+            depthlab_core::board::annuli(&boosted, 1536, &(2..120).step_by(2).collect::<Vec<_>>())
+        };
+        rings
             .into_iter()
             .map(|([x, y], d, _)| (m.rectify(side, [x, y + 1.]), d))
             .collect::<Vec<_>>()
@@ -45,7 +56,7 @@ fn fit(matches: &[(V, V)]) -> Option<Pose> {
         .iter()
         .map(|&(a, b)| (b - y) * (a - x).transpose())
         .sum::<Matrix3<f32>>();
-    let s = h.svd(true, true);
+    let s = h.try_svd(true, true, f32::EPSILON, 64)?;
     if s.singular_values[1] < 4. {
         return None;
     }
@@ -53,7 +64,9 @@ fn fit(matches: &[(V, V)]) -> Option<Pose> {
     if (u * v).determinant() < 0. {
         u.column_mut(2).neg_mut();
     }
-    let r = UnitQuaternion::from_matrix(&(u * v));
+    // U and V are orthogonal and the reflection was removed above.
+    let r =
+        UnitQuaternion::from_rotation_matrix(&nalgebra::Rotation3::from_matrix_unchecked(u * v));
     Some(Pose::from_parts((y - r * x).into(), r))
 }
 pub fn register(reference: &[V], points: &[V], seed: Pose) -> Option<(Pose, usize, f32)> {
@@ -231,8 +244,99 @@ fn image_motion() {
         im
     };
     let a = triangulate(&m, &image(0), &image(-480));
+    let fast = windowed(&m, &image(0), &image(-480));
+    assert_eq!(fast.len(), 9);
+    assert!(register(&a, &fast, Pose::identity()).unwrap().2 < 0.01);
     let b = triangulate(&m, &image(-5), &image(-485));
     let (pose, n, e) = register(&a, &b, Pose::identity()).unwrap();
     assert_eq!(n, 9);
     assert!(e < 0.01 && (pose.translation.vector - V::x()).norm() < 0.02);
+}
+
+/// Match small irregular constellations without trusting a stale pose. Reject
+/// competing rigid interpretations instead of resolving them by list order.
+pub fn relocate(reference: &[V], points: &[V]) -> Option<(Pose, usize, f32)> {
+    if !(5..=16).contains(&reference.len()) || !(5..=16).contains(&points.len()) {
+        return None;
+    }
+    let mut best: Option<(Pose, usize, f32)> = None;
+    let mut ambiguous = false;
+    let mut trials = 0;
+    for i in 0..points.len() - 2 {
+        for j in i + 1..points.len() - 1 {
+            let ab = (points[i] - points[j]).norm();
+            for (a, &x) in reference.iter().enumerate() {
+                for (b, &y) in reference.iter().enumerate() {
+                    if a == b || ((x - y).norm() - ab).abs() > 0.8 {
+                        continue;
+                    }
+                    for k in j + 1..points.len() {
+                        let ac = (points[i] - points[k]).norm();
+                        let bc = (points[j] - points[k]).norm();
+                        for (c, &z) in reference.iter().enumerate() {
+                            if a == c
+                                || b == c
+                                || ((x - z).norm() - ac).abs() > 0.8
+                                || ((y - z).norm() - bc).abs() > 0.8
+                            {
+                                continue;
+                            }
+                            trials += 1;
+                            if trials > 1500 {
+                                return None;
+                            }
+                            let Some(seed) = fit(&[(points[i], x), (points[j], y), (points[k], z)])
+                            else {
+                                continue;
+                            };
+                            let Some((p, n, rms)) = register(reference, points, seed) else {
+                                continue;
+                            };
+                            if let Some((last, count, _)) = best {
+                                if n < count {
+                                    continue;
+                                }
+                                if n == count {
+                                    let delta = last.inverse() * p;
+                                    if delta.rotation.angle() > 0.02
+                                        || delta.translation.vector.norm() > 3.
+                                    {
+                                        ambiguous = true;
+                                    }
+                                    continue;
+                                }
+                            }
+                            best = Some((p, n, rms));
+                            ambiguous = false;
+                        }
+                    }
+                }
+            }
+        }
+    }
+    if ambiguous { None } else { best }
+}
+#[test]
+fn lost_and_found() {
+    let a = [
+        (0., 0.),
+        (30., 12.),
+        (-15., 54.),
+        (14., 43.),
+        (76., 11.),
+        (35., 29.),
+    ]
+    .map(|(x, y)| V::new(x, y, 305.));
+    let p = Pose::new(V::new(31., 3., 1.), V::new(0., 0., 0.25));
+    let mut b = a.map(|v| p.inverse() * (v - p.translation.vector));
+    b.reverse();
+    assert!(register(&a, &b, Pose::identity()).is_none());
+    let (q, n, _) = relocate(&a, &b[..5]).unwrap();
+    assert_eq!(n, 5);
+    assert!((p.inverse() * q).translation.vector.norm() < 0.01);
+    assert!(relocate(&a, &b[..4]).is_none());
+    let grid: Vec<_> = (0..9)
+        .map(|i| V::new((i % 3) as f32 * 12., (i / 3) as f32 * 12., 300.))
+        .collect();
+    assert!(relocate(&grid, &grid).is_none());
 }

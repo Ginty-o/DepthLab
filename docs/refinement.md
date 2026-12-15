@@ -44,3 +44,11 @@ The selection score uses both directions on a different ray subsample, absolute 
 ## Next physical evidence
 
 Use a fixed matte object with visible depth changes. Place at least eight loosely spaced, irregularly arranged circular markers on a rigid support around it and keep them fixed. Start with one supervised short ambient out-and-back sweep with several markers visible throughout. Compare return to origin, known direction and dropout behavior before using markers during a normal Rapid sweep. Repeat a second independent sweep to separate shared trajectory bias. For absolute accuracy use an independently measured dimensional or step reference. Do not use a regular grid alone as proof of identity through a tracking loss.
+
+## E110 - Ambient marker movement and recovery
+
+Use scripts/Test-MarkerMotion.ps1 -Label NEW in a visible PowerShell window for an attended 26-second ambient run. Start stationary, then follow the right slide, roll and pan prompts. Keep the scene fixed. No firmware, illumination or calibration changes. The owner prefers no routine fan confirmations. Keep automatic cooling, monitoring and shutdown checks.
+
+Use --marker-windows TAKE.dlfr 1 NEW.csv for this specific sparse, light-backed sticker scene. It proposes dark disks using radial contrast at four radii and checks native 80-pixel windows for annuli. It keeps the original marker reference to limit drift. Use --marker-track for exhaustive detection and a rolling reference. Both can recover local lock by matching triangle lengths in sets of 5–16 candidates and verifying at least five rigid inliers. Reject competing equally supported transforms. Rejected frames are lost and remain empty. The fast path is experimental and expects visible bright backing. It will miss other sizes and polarities.
+
+Export IMU samples with depthlab sensor-export TAKE.dlfr NEW_DIR and run python scripts/marker-motion.py NEW.csv NEW_DIR/motion.csv NEW.html. Uses NumPy and local HTML only. Start with a still first second, unwrapped ticks and small rotations. Componentwise integration checks timing and sign, not absolute attitude or translation. Red bands show frames without a marker pose.

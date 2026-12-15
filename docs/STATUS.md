@@ -1,6 +1,10 @@
 # Handoff · 2026-12-15
 
-## Current handoff - E109
+## Current handoff - E110
+
+Physical [marker motion](refinement.md) A1–A4 recorded. Six stereo marks, 487 of 519 poses accepted after offline recovery, including every frame with at least five candidates. Camera and IMU stopped, USB channel 0 idle and quiet. No lights or calibration changes. Next test marker-assisted geometry against feature tracking on a supervised Rapid take. Existing Studio process may predate the release binary.
+
+## E109
 
 [D11.1–D11.5](refinement.md) are opt-in offline experiments. See experiments.md for E109. Alternating Test A observations improved to 74.7% within 0.05 on common cells, with lower coverage. Two can fits still differ by 1.92. No physical scan or calibration change. Next validate irregular marker tracking during motion, independent sweeps and a known step artifact.
 

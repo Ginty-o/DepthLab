@@ -2,6 +2,7 @@
 pub mod detail_bench;
 mod fine_volume;
 pub mod gpu;
+mod marker_windows;
 pub mod markers;
 mod matching;
 pub mod native;

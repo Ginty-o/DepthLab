@@ -129,3 +129,7 @@ Studio fine_panel owns an offline worker after single-take Finish. fine joins a 
 ## E109 - Offline pose and subpixel refinement
 
 Studio optimize validates the recording against the pose table and builds keyframes. stereo tracking/graph uses existing ICP and optimizes the trajectory. Studio marker_track produces an independent pose table using stereo markers and the core ring detector. Fine crop can run optimize and adaptive GPU fusion in sequence. See [D11](refinement.md).
+
+## E110 - Ambient marker movement and recovery
+
+stereo marker_windows proposes local windows for the existing annulus detector. Stereo markers owns rigid recovery. Studio marker_track chooses the search and anchor modes. Motion prompts wrap existing CLI telemetry. Plotting uses verified exported tables offline.

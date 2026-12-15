@@ -5,7 +5,7 @@ use depthlab_usb::{
     session::{self, Event},
 };
 use std::{fs::File, io::Write, path::Path};
-pub fn run(root: &Path, take: &Path, stride: usize, out: &Path) -> Result<()> {
+pub fn run(root: &Path, take: &Path, stride: usize, out: &Path, fast: bool) -> Result<()> {
     if stride == 0 || out.exists() {
         return Err("expected positive stride and fresh output".into());
     }
@@ -24,9 +24,21 @@ pub fn run(root: &Path, take: &Path, stride: usize, out: &Path) -> Result<()> {
         {
             let mut row = "0,weak,0,,,,,,,,".to_owned();
             if n.is_multiple_of(stride) {
-                let pts = markers::triangulate(&m, &pair.left.data, &pair.right.data);
+                let detect = if fast {
+                    markers::windowed
+                } else {
+                    markers::triangulate
+                };
+                let pts = detect(&m, &pair.left.data, &pair.right.data);
                 let fix = if let Some((ref cloud, pose)) = reference {
                     markers::register(cloud, &pts, pose.inverse() * prev)
+                        .or_else(|| {
+                            let recovered = markers::relocate(cloud, &pts);
+                            if recovered.is_some() {
+                                println!("pair {n} reacquired by geometry");
+                            }
+                            recovered
+                        })
                         .map(|(rel, count, rms)| (pose * rel, count, rms))
                 } else {
                     markers::register(&pts, &pts, Pose::identity())
@@ -53,12 +65,13 @@ pub fn run(root: &Path, take: &Path, stride: usize, out: &Path) -> Result<()> {
                     );
                     accepted += 1;
                     if reference.as_ref().is_none_or(|(_, base)| {
-                        (base.inverse() * p).translation.vector.norm() > 0.5
+                        !fast && (base.inverse() * p).translation.vector.norm() > 0.5
                     }) {
                         reference = Some((pts, p));
                     }
                     prev = p;
                 } else {
+                    row = format!("{},lost,0,,,,,,,,", pts.len());
                     println!("pair {n} rejected {} candidates", pts.len());
                 }
             }

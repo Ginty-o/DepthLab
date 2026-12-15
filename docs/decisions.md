@@ -199,3 +199,7 @@ Keep 0.25 as the Studio default and expose 0.05 only as an experimental choice. 
 ## E109 - Offline pose and subpixel refinement
 
 Keep global correction, loop constraints and adaptive depth fusion opt-in. Different sweeps still disagree and reducing scatter can discard useful coverage. Score poses on separate rays and guard visibility. Keep loose marker odometry separate until movement is verified. Preserve strict board rules and never overwrite calibration.
+
+## E110 - Ambient marker movement and recovery
+
+Retain five-inlier minimum. Use a fixed anchor for the windowed test and recover via unique geometry after stale predictions. Bound SVD iterations and use the proper orthogonal rotation directly after an ambiguous symmetric fixture stalled the first test. Preserve full-frame and rolling-reference operation separately.
