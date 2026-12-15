@@ -94,7 +94,16 @@ fn drain(ep: &mut nusb::Endpoint<Bulk, In>) -> Result<usize> {
     }
 }
 pub fn capture(dir: &Path, light: Light) -> Result<Vec<String>> {
-    Ok(run(Some(dir), light, false, Default::default(), None, None)?.out)
+    Ok(run(
+        Some(dir),
+        light,
+        false,
+        Default::default(),
+        None,
+        None,
+        None,
+    )?
+    .out)
 }
 pub(crate) struct Burst {
     pub data: [Vec<u8>; 2],
@@ -110,6 +119,7 @@ pub(crate) fn probe(interrupt: bool) -> Result<Burst> {
         Default::default(),
         None,
         None,
+        None,
     )
 }
 pub(crate) fn camera_probe(p: crate::camera::Profile, load: Option<u64>) -> Result<Burst> {
@@ -120,10 +130,11 @@ pub(crate) fn camera_probe(p: crate::camera::Profile, load: Option<u64>) -> Resu
         p,
         Some(load.unwrap_or(0)),
         None,
+        None,
     )
 }
 pub(crate) fn optical_probe(light: Light, profile: crate::camera::Profile) -> Result<Burst> {
-    run(None, light, false, profile, Some(3), None)
+    run(None, light, false, profile, Some(3), None, None)
 }
 pub(crate) fn steps(plan: crate::steps::Plan) -> Result<Burst> {
     run(
@@ -137,7 +148,21 @@ pub(crate) fn steps(plan: crate::steps::Plan) -> Result<Burst> {
             5
         }),
         Some(plan),
+        None,
     )
+}
+type Tap<'a> = &'a mut dyn FnMut(&[u8]) -> Result<()>;
+pub(crate) fn record(seconds: u64, sink: Tap<'_>) -> Result<()> {
+    run(
+        None,
+        Light::Ambient,
+        false,
+        Default::default(),
+        Some(seconds),
+        None,
+        Some(sink),
+    )
+    .map(|_| ())
 }
 fn run(
     dir: Option<&Path>,
@@ -146,6 +171,7 @@ fn run(
     profile: crate::camera::Profile,
     monitor: Option<u64>,
     plan: Option<crate::steps::Plan>,
+    mut tap: Option<Tap<'_>>,
 ) -> Result<Burst> {
     let state = crate::status::StatusClient::open()?.connection()?.0;
     if state.channel != 0 || state.state != 0 {
@@ -193,13 +219,17 @@ fn run(
     const BLOCK: usize = 256 * 1024;
     const CAP: usize = 384 * BLOCK;
     let seconds = monitor.unwrap_or(0);
-    let stop_file = if seconds >= 15 {
+    let stop_file = if seconds >= 15 || tap.is_some() {
         std::env::var_os("DEPTHLAB_STOP_FILE").map(std::path::PathBuf::from)
     } else {
         None
     };
     let mut cancelled = false;
-    let mut stream = (seconds >= 15).then(crate::stream::Stream::default);
+    let mut stream = if tap.is_some() {
+        Some(crate::stream::Stream::recording())
+    } else {
+        (seconds >= 15).then(crate::stream::Stream::default)
+    };
     let cap = if stream.is_some() {
         BLOCK
     } else if fast {
@@ -398,7 +428,11 @@ fn run(
                     if i == 1 && c.actual_len != 0 {
                         return Err("Unexpected secondary input".into());
                     }
-                    s.push(&c.buffer[..c.actual_len])?;
+                    let bytes = &c.buffer[..c.actual_len];
+                    if let Some(sink) = tap.as_mut() {
+                        sink(bytes)?;
+                    }
+                    s.push(bytes)?;
                     if let Some(trial) = &mut lighting {
                         trial.observe(t.elapsed().as_millis(), s.texture_stats());
                     }

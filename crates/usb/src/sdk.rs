@@ -1,0 +1,144 @@
+//! Typed control surface. A future relay can implement these traits without a local USB handle.
+use crate::{
+    Result,
+    health::Health,
+    recording::{Frame, Report},
+};
+use std::time::Duration;
+#[derive(Debug, PartialEq, Eq)]
+pub struct Link {
+    pub channel: u8,
+    pub state: u8,
+    pub round_trip: Duration,
+}
+#[derive(Debug)]
+pub struct CameraRanges {
+    pub selector: u8,
+    pub gain: std::ops::RangeInclusive<u16>,
+    pub exposure: std::ops::RangeInclusive<u16>,
+    pub usb_period: std::ops::RangeInclusive<u16>,
+    pub wifi_period: std::ops::RangeInclusive<u16>,
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Cue {
+    Calibration,
+    Failure,
+}
+impl std::str::FromStr for Cue {
+    type Err = &'static str;
+    fn from_str(s: &str) -> std::result::Result<Self, Self::Err> {
+        match s {
+            "calibration" => Ok(Self::Calibration),
+            "failure" => Ok(Self::Failure),
+            _ => Err("Expected calibration or failure"),
+        }
+    }
+}
+pub trait Controls {
+    fn cue(&mut self, cue: Cue) -> Result<()>;
+    fn modes(&mut self) -> Result<(u8, u8)>;
+    fn white_balance(&mut self) -> Result<[u8; 3]>;
+    fn calibration_info(&mut self) -> Result<(String, [Vec<u8>; 3])>;
+    fn camera_ranges(&mut self) -> Result<Vec<CameraRanges>>;
+    fn camera_limits(&mut self) -> Result<[(u16, u16); 2]>;
+    fn gestures(&mut self) -> Result<crate::keys::Keys> {
+        Ok(self.keys()?.into())
+    }
+
+    fn link(&mut self) -> Result<Link>;
+    fn health(&mut self) -> Result<Health>;
+    fn keys(&mut self) -> Result<[u8; 3]>;
+    fn fan(&mut self) -> Result<(u8, u8)>;
+    fn saved_white_balance(&mut self) -> Result<[f32; 4]>;
+}
+pub trait Acquisition {
+    fn ambient(
+        &mut self,
+        seconds: u64,
+        sink: &mut dyn FnMut(Frame<'_>) -> Result<()>,
+    ) -> Result<usize>;
+}
+#[cfg(windows)]
+pub struct Usb;
+#[cfg(windows)]
+impl Controls for Usb {
+    fn cue(&mut self, cue: Cue) -> Result<()> {
+        crate::status::StatusClient::open()?.cue(match cue {
+            Cue::Calibration => "calibration",
+            Cue::Failure => "failure",
+        })
+    }
+    fn modes(&mut self) -> Result<(u8, u8)> {
+        let mut c = crate::status::StatusClient::open()?;
+        Ok((c.camera_mode()?, c.imu_switch()?))
+    }
+    fn white_balance(&mut self) -> Result<[u8; 3]> {
+        crate::status::StatusClient::open()?.white_balance()
+    }
+    fn calibration_info(&mut self) -> Result<(String, [Vec<u8>; 3])> {
+        crate::status::StatusClient::open()?.calibration_info()
+    }
+    fn camera_ranges(&mut self) -> Result<Vec<CameraRanges>> {
+        crate::status::StatusClient::open()?.camera_ranges()
+    }
+    fn camera_limits(&mut self) -> Result<[(u16, u16); 2]> {
+        crate::status::StatusClient::open()?.camera_limits()
+    }
+
+    fn link(&mut self) -> Result<Link> {
+        let (s, round_trip) = crate::status::StatusClient::open()?.connection()?;
+        Ok(Link {
+            channel: s.channel,
+            state: s.state,
+            round_trip,
+        })
+    }
+    fn health(&mut self) -> Result<Health> {
+        crate::status::StatusClient::open()?.health()
+    }
+    fn keys(&mut self) -> Result<[u8; 3]> {
+        crate::status::StatusClient::open()?.keys()
+    }
+    fn fan(&mut self) -> Result<(u8, u8)> {
+        crate::status::StatusClient::open()?.fan()
+    }
+    fn saved_white_balance(&mut self) -> Result<[f32; 4]> {
+        crate::status::StatusClient::open()?.saved_white_balance()
+    }
+}
+#[cfg(windows)]
+impl Acquisition for Usb {
+    fn ambient(
+        &mut self,
+        seconds: u64,
+        sink: &mut dyn FnMut(Frame<'_>) -> Result<()>,
+    ) -> Result<usize> {
+        use crate::{button::open_hid, camera::cooling, initialization, recording::Decoder};
+        if !(1..=300).contains(&seconds) {
+            return Err("Expected 1 through 300 seconds".into());
+        }
+        initialization::idle()?;
+        cooling(&open_hid()?, "before")?;
+        initialization::idle()?;
+        let mut decoder = Decoder::default();
+        let result = crate::live::record(seconds, &mut |bytes| decoder.push(bytes, &mut *sink));
+        initialization::shutdown()
+            .map_err(|e| format!("{e}, acquisition={:?}", result.as_ref().err()))?;
+        cooling(&open_hid()?, "after")?;
+        initialization::idle()?;
+        result?;
+        Ok(decoder.pending())
+    }
+}
+pub fn record(
+    device: &mut dyn Acquisition,
+    seconds: u64,
+    path: &std::path::Path,
+) -> Result<Report> {
+    if !(1..=300).contains(&seconds) {
+        return Err("Expected 1 through 300 seconds".into());
+    }
+    let mut recorder = crate::recording::Recorder::create(path)?;
+    let tail = device.ambient(seconds, &mut |f| recorder.submit(f))?;
+    recorder.finish(tail)
+}

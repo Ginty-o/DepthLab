@@ -9,3 +9,4 @@
 *.asc
 *.bin
 .env
+*.dlfr

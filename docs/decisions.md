@@ -91,3 +91,7 @@ Keep fixed experimental profiles separate from production capture. E56 only reco
 ## D22 • Separate wireless association, application session and wired ownership
 
 Measure each layer independently. E74 lost both service sockets before Windows lost association. E75 retained wireless selection after USB return. Check channel first, wait for idle, select wired only with Hub closed and Wi-Fi disconnected, then check health. Use local USB capture as the basement design baseline. A relay remains a proposal.
+
+## D23 • Separate recorder policy from characterization
+
+Keep native timestamps. Report texture jitter separately when IDs are consecutive. Leave existing diagnostic checks strict. A bounded writer can drop whole frames with explicit counters. Keep network sources independent of USB via Controls and Acquisition. See [scope](sdk-review.md).

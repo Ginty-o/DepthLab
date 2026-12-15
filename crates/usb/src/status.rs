@@ -312,14 +312,7 @@ impl StatusClient {
     }
 }
 
-#[derive(Debug)]
-pub struct CameraRanges {
-    pub selector: u8,
-    pub gain: std::ops::RangeInclusive<u16>,
-    pub exposure: std::ops::RangeInclusive<u16>,
-    pub usb_period: std::ops::RangeInclusive<u16>,
-    pub wifi_period: std::ops::RangeInclusive<u16>,
-}
+pub use crate::sdk::CameraRanges;
 fn range(b: &[u8]) -> Result<std::ops::RangeInclusive<u16>> {
     let [a, b, c, d] = *b else {
         return Err("Invalid range length".into());

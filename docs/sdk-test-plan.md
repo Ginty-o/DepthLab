@@ -3,6 +3,10 @@
 
 Use the IDs below to track a capability across three lists. A result applies only to the tested condition. The second list needs a physical reference or owner action. The third lists engineering work and missing prerequisites. No owner action is requested for that list.
 
+## Scope update • E76–78
+
+The following inventory is historical. [Current priorities](sdk-review.md) supersede its scheduling. H02 combinations, H12 battery studies and H13 endurance are removed. H06 sufficient. H11 joins H08. H15 parked. Follow the [wireless stages](wireless-plan.md) for H14.
+
 ## Autonomous results
 
 | Scope | Test and acceptance rule | Result |

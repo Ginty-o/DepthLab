@@ -1,5 +1,9 @@
 # Handoff · 2026-12-14
 
+## Current handoff • E76–78
+
+Read [SDK scope](sdk-review.md) and [wireless plan](wireless-plan.md) first. These supersede previous test backlog suggestions. 52 tests pass, live recording and offline replay verified. Start W0 offline before requesting cable changes. Separate board calibration with simultaneous IMU from wireless work. Endurance and battery studies removed. No further button or lighting repeats requested.
+
 ## Verified
 
 Rust 1.95 on Windows 10 Pro x64. Twenty-eight offline tests passed. The saved keyboard scan audit matches EXStar metadata. USB configuration was readable with vendor apps running. Rust also claimed and released interface 2 three times with EXStar closed. After power cycling, three further claims succeeded at High speed with 512-byte packets. E06 repeated that result on the same cable and port with no later Windows arrival timestamp. In E07 EXStar opened on that same connection and confirmed USB 2.0. E08 restored SuperSpeed with 1024-byte packets despite a visible USB 2.0 warning. E09 confirmed USB 3.0 preview with negligible USB NCM and Wi-Fi traffic. E10 measured SnSyncService other I/O falling from 145.5 MB/s to 453 B/s after preview stopped on the same link. See [experiment history](experiments.md). E11 found no spontaneous bulk data or HID report with a button press. E12 verified direct status and camera limit queries, including a transient 0 → 1 → 0 state change. E13 matched 6,477 prior headers offline. E14 obtained live grayscale texture via Rust over USB with vendor services and processes absent. No depth yet. See [Track A and manufacturer inquiry](acquisition.md).
@@ -46,6 +50,6 @@ E51 · B2.7 verified saved gains, active read availability, live write and resto
 
 45 tests, format, lint and release passed. USB idle and quiet, vendor apps closed during acquisition. See [SDK verification](sdk-verification.md) for E52–60 and [remaining tests](sdk-test-plan.md). Next H01 blind sound slots, H02 buttons and H03 LED observations. Reapply manual settings after AE. A single reset left the texture too bright. The README keyboard location changed format and the original audit cannot be reproduced there. Keep reconstruction deferred.
 
-## E75 • Current handoff
+## E75 • Previous handoff
 
 See [owner-assisted results](physical-tests.md) for E61–75. 47 tests pass. EXStar closed, Wi-Fi restored to disconnected, USB SuperSpeed channel 0 idle and quiet. Direct Wi-Fi dropped during walk. H13 deferred and H15 unavailable. Next prioritize the first texture interval anomaly, paired button semantics and offline USB recording reliability. No reconstruction, laser control or calibration writes. Keep the gates in the test plan.

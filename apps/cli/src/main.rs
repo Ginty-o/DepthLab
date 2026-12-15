@@ -2,12 +2,38 @@ mod inspect;
 #[cfg(windows)]
 mod monitor;
 use depthlab_exstar::Recording;
+#[cfg(windows)]
+use depthlab_usb::sdk::{Controls, Usb};
 use std::{env, path::Path};
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 
 fn main() -> Result<()> {
     let a: Vec<_> = env::args_os().collect();
     match (a.get(1).and_then(|x| x.to_str()), a.len()) {
+        (Some("import-raw"), 4) => println!(
+            "{:?}",
+            depthlab_usb::recording::import(std::fs::File::open(&a[2])?, Path::new(&a[3]))?
+        ),
+        (Some("play"), 3 | 4) => {
+            let mut out = if let Some(p) = a.get(3) {
+                Some(std::fs::File::create_new(p)?)
+            } else {
+                None
+            };
+            let report = depthlab_usb::recording::replay(std::fs::File::open(&a[2])?, |f| {
+                if let Some(w) = &mut out {
+                    std::io::Write::write_all(w, f.packet)?;
+                }
+                Ok(())
+            })?;
+            println!("{report:?}");
+        }
+        #[cfg(windows)]
+        (Some("usb"), 6) if a[2] == "--record-ambient" && a[4] == "--monitor-fan" => {
+            let seconds = a[3].to_str().ok_or("Invalid duration")?.parse()?;
+            let report = depthlab_usb::sdk::record(&mut Usb, seconds, Path::new(&a[5]))?;
+            println!("idle=true quiet=true {report:?}");
+        }
         (Some("ccf"), 3) => {
             let path = Path::new(&a[2]);
             let mut centers = vec![];
@@ -56,14 +82,14 @@ fn main() -> Result<()> {
         (Some("usb"), 3) if a[2] == "--fan-pulse" => depthlab_usb::status::fan::pulse()?,
         #[cfg(windows)]
         (Some("usb"), 4) if a[2] == "--audible-cue" => {
-            depthlab_usb::status::StatusClient::open()?.cue(a[3].to_str().unwrap_or(""))?;
+            Usb.cue(a[3].to_str().unwrap_or("").parse()?)?;
             println!("sound_request_acknowledged=true");
         }
         #[cfg(windows)]
         (Some("usb"), 4) if a[2] == "--calibration-info" => {
             let dir = Path::new(&a[3]);
             std::fs::create_dir(dir)?;
-            let (fw, fields) = depthlab_usb::status::StatusClient::open()?.calibration_info()?;
+            let (fw, fields) = Usb.calibration_info()?;
             for (name, data) in ["calibration", "time", "board"].into_iter().zip(fields) {
                 use std::io::Write;
                 std::fs::File::create_new(dir.join(name))?.write_all(&data)?;
@@ -72,17 +98,17 @@ fn main() -> Result<()> {
         }
         #[cfg(windows)]
         (Some("usb"), 3) if a[2] == "--saved-white-balance" => {
-            let gains = depthlab_usb::status::StatusClient::open()?.saved_white_balance()?;
+            let gains = Usb.saved_white_balance()?;
             println!("saved_white_balance={gains:?}");
         }
         #[cfg(windows)]
         (Some("usb"), 3) if a[2] == "--white-balance" => {
-            let [r, g, b] = depthlab_usb::status::StatusClient::open()?.white_balance()?;
+            let [r, g, b] = Usb.white_balance()?;
             println!("texture_rgb_raw={r},{g},{b}");
         }
         #[cfg(windows)]
         (Some("usb"), 3) if a[2] == "--fan" => {
-            let (target, actual) = depthlab_usb::status::StatusClient::open()?.fan()?;
+            let (target, actual) = Usb.fan()?;
             println!("Fan raw target={target} actual={actual}");
         }
         #[cfg(windows)]
@@ -125,23 +151,19 @@ fn main() -> Result<()> {
         (Some("usb"), 3) if a[2] == "--indicator-test" => depthlab_usb::indicator::check()?,
         #[cfg(windows)]
         (Some("usb"), 3) if a[2] == "--modes" => {
-            let mut c = depthlab_usb::status::StatusClient::open()?;
-            println!(
-                "Camera mode {}, IMU switch {}",
-                c.camera_mode()?,
-                c.imu_switch()?
-            );
+            let (camera, imu) = Usb.modes()?;
+            println!("Camera mode {}, IMU switch {}", camera, imu);
         }
         #[cfg(windows)]
         (Some("usb"), 3) if a[2] == "--ranges" => {
-            for r in depthlab_usb::status::StatusClient::open()?.camera_ranges()? {
+            for r in Usb.camera_ranges()? {
                 println!("{r:?} (raw units)")
             }
         }
         #[cfg(windows)]
         (Some("usb"), 3) if a[2] == "--health" => println!(
             "Raw telemetry (units and enums provisional) {:#?}",
-            depthlab_usb::status::StatusClient::open()?.health()?
+            Usb.health()?
         ),
         #[cfg(windows)]
         (Some("usb"), 3) if a[2] == "--watch-keys" => {
@@ -169,24 +191,20 @@ fn main() -> Result<()> {
         }
         #[cfg(windows)]
         (Some("usb"), 3) if a[2] == "--keys" => {
-            let k = depthlab_usb::status::StatusClient::open()?.keys()?;
+            let k = Usb.keys()?;
             println!("{k:?} {:?}", depthlab_usb::keys::Keys::from(k))
         }
         #[cfg(windows)]
         (Some("usb"), 3) if a[2] == "--status" => {
-            let (state, rtt) = depthlab_usb::status::StatusClient::open()?.connection()?;
+            let state = Usb.link()?;
             println!(
                 "Channel {}, connection state {}, validated response in {:?}",
-                state.channel, state.state, rtt
+                state.channel, state.state, state.round_trip
             );
         }
         #[cfg(windows)]
         (Some("usb"), 3) if a[2] == "--camera-limits" => {
-            for (i, (w, h)) in depthlab_usb::status::StatusClient::open()?
-                .camera_limits()?
-                .into_iter()
-                .enumerate()
-            {
+            for (i, (w, h)) in Usb.camera_limits()?.into_iter().enumerate() {
                 println!("Camera {i} max {w}x{h}")
             }
         }
@@ -309,7 +327,7 @@ fn main() -> Result<()> {
         }
         _ => {
             return Err(
-                "Usage: depthlab usb [--chart PLAN --monitor-fan NEW_DIR | --camera-steps PLAN --monitor-fan | --white-pulse-chart [1000|2000|3000] --monitor-fan NEW_DIR | --optics-test texture|ir --monitor-fan | --camera-test PROFILE --monitor-fan | --audible-cue calibration|failure | --calibration-info NEW_DIR | --saved-white-balance | --white-balance | --fan | --fan-pulse | --select-usb | --init-check | --early-stop | --check-claim | --listen SECONDS | --check-button | --status | --health | --monitor | --ranges | --modes | --indicator-test | --keys | --watch-keys | --camera-limits | --ambient NEW_DIR | --ir-test NEW_DIR | --texture-light-test NEW_DIR | --imu-test NEW.bin | --imu-motion NEW.bin] | ccf PROFILE_DIR | stack EP83.bin NEW.png | texture EP83.bin NEW.png | verify-burst EP83.bin | color-frame EP83.bin INDEX NEW.png [R,G,B] | inspect EP83.bin [NEW_DIR] | verify-imu CAPTURE.bin | imu-csv CAPTURE.bin | trace LOG | audit PROJECT | frame PROJECT INDEX NEW.png"
+                "Usage: depthlab import-raw EP83 NEW.dlfr | play FILE.dlfr [NEW.bin] | usb [--record-ambient SECONDS --monitor-fan NEW.dlfr | --chart PLAN --monitor-fan NEW_DIR | --camera-steps PLAN --monitor-fan | --white-pulse-chart [1000|2000|3000] --monitor-fan NEW_DIR | --optics-test texture|ir --monitor-fan | --camera-test PROFILE --monitor-fan | --audible-cue calibration|failure | --calibration-info NEW_DIR | --saved-white-balance | --white-balance | --fan | --fan-pulse | --select-usb | --init-check | --early-stop | --check-claim | --listen SECONDS | --check-button | --status | --health | --monitor | --ranges | --modes | --indicator-test | --keys | --watch-keys | --camera-limits | --ambient NEW_DIR | --ir-test NEW_DIR | --texture-light-test NEW_DIR | --imu-test NEW.bin | --imu-motion NEW.bin] | ccf PROFILE_DIR | stack EP83.bin NEW.png | texture EP83.bin NEW.png | verify-burst EP83.bin | color-frame EP83.bin INDEX NEW.png [R,G,B] | inspect EP83.bin [NEW_DIR] | verify-imu CAPTURE.bin | imu-csv CAPTURE.bin | trace LOG | audit PROJECT | frame PROJECT INDEX NEW.png"
                     .into(),
             );
         }

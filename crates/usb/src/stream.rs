@@ -3,6 +3,7 @@ use crate::{Result, trace::Header};
 const MAX: usize = 3_456_065;
 #[derive(Default)]
 struct Channel {
+    report_timing: bool,
     last: Option<(u32, u32)>,
     count: u64,
     previous: Vec<u8>,
@@ -12,7 +13,7 @@ impl Channel {
     fn accept(&mut self, id: u32, tick: u32, pixels: &[u8]) -> Result<()> {
         if let Some((prev, t)) = self.last {
             let dt = tick.wrapping_sub(t);
-            if id != prev.wrapping_add(1) || !(499..=501).contains(&dt) {
+            if id != prev.wrapping_add(1) || (!self.report_timing && !(499..=501).contains(&dt)) {
                 return Err(format!("Frame discontinuity {prev}->{id}, ticks {dt}").into());
             }
             if pixels.iter().all(|p| *p == pixels[0]) || self.previous == pixels {
@@ -27,7 +28,7 @@ impl Channel {
         Ok(())
     }
 }
-fn layout(b: &[u8]) -> Result<(Header, usize, usize, usize)> {
+pub(crate) fn layout(b: &[u8]) -> Result<(Header, usize, usize, usize)> {
     let h = Header::parse(&b[..64]).ok_or("Missing TX2 header at packet boundary")?;
     let (i, stride, len) = match (h.kind, h.sensor, h.declared) {
         (0, 0, 1941441) => (0, 1941504, 1536 * 1263),
@@ -46,6 +47,11 @@ pub struct Stream {
     bytes: u64,
 }
 impl Stream {
+    pub(crate) fn recording() -> Self {
+        let mut s = Self::default();
+        s.channels[2].report_timing = true;
+        s
+    }
     pub fn push(&mut self, b: &[u8]) -> Result<()> {
         if b.len() > 262144 {
             return Err("Oversized transfer".into());
@@ -200,6 +206,17 @@ mod tests {
             feed(&mut s, &packet(1, id)).unwrap();
         }
         assert!(s.push(&packet(0, 4)[..64]).is_err());
+    }
+    #[test]
+    fn recording_distinguishes_jitter_from_loss() {
+        let mut s = Stream::recording();
+        let c = &mut s.channels[2];
+        c.accept(1, 0, &[0, 1]).unwrap();
+        c.accept(2, 440, &[1, 2]).unwrap();
+        assert!(c.accept(4, 1440, &[3, 4]).is_err());
+        let c = &mut s.channels[0];
+        c.accept(1, 0, &[0, 1]).unwrap();
+        assert!(c.accept(2, 440, &[1, 2]).is_err());
     }
     #[test]
     fn channel_integrity() {

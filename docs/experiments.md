@@ -418,3 +418,7 @@ See [measurements and reproduction](sdk-verification.md) and [test inventory](sd
 ## E61–75 • Physical verification
 
 See [owner-assisted results](physical-tests.md) for audio, keys, indicators, disconnect, sleep, lighting, timing, board, white reference, Hub preview, motion, power, range, USB recovery and short cancellation. H13 endurance deferred. H15 unavailable.
+
+## E76–78 • SDK and evidence review
+
+See [recording and replay, Hub timing and offline calibration](sdk-review.md). E76a supervised ambient, E76b raw import, E77 stopped UI and archive analysis, E78 board and white-reference replay.

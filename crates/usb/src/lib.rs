@@ -2,7 +2,7 @@
 mod listen;
 pub use listen::listen;
 use nusb::MaybeFuture;
-type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
+pub type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 
 pub fn inspect() -> Result<Vec<String>> {
     let mut lines = Vec::new();
@@ -108,6 +108,8 @@ pub mod motion;
 pub mod optics;
 pub mod planes;
 pub mod readiness;
+pub mod recording;
+pub mod sdk;
 #[cfg(windows)]
 pub mod steps;
 pub mod stream;

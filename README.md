@@ -6,6 +6,8 @@ Today the CLI audits saved IR Rapid data, renders individual frames and inspects
 
 Current priority is [hardware characterization](docs/hardware.md). Cold-start acquisition passed E15. See [USB startup and recovery](docs/initialization.md) for repeated checks and offline burst validation. E16–18 added health, camera limits, modes, physical gestures and CSV monitoring. See [CLI validation procedures](docs/hardware-trials.md) for repeated tests, motion decoding, color and active lighting. See [Track B monitored camera tests](docs/camera.md) for ambient camera profiles and fan observations. Reconstruction and GUI work are deferred.
 
+See [current SDK, recording and playback](docs/sdk-review.md) and [wireless plan](docs/wireless-plan.md) for the latest implementation and scope.
+
 ## PowerShell quick start
 
 From the repository root, using Rust 1.95 on Windows x64 MSVC

@@ -81,7 +81,7 @@ Each camera found 40/40 on both views. Fitted pitch via right projection 31.98 a
 
 ## E71 • H08 white reference
 
-The owner confirmed the factory reference is the reverse of the board. Under the overhead light e71a and e71b passed monitored ambient capture. scripts/measure-white.py evaluated 40 texture frames each with the provisional SDK full-range preview conversion, central 240 × 240 region. Mean RGB 137.59/92.35/48.27 and 136.72/91.66/47.96. Luma spatial SD 6.47/6.44. No channel clipping in these regions. Repeatable warm appearance. Neither light spectrum nor the conversion was calibrated. No new gain recommendation. Saved readback 1.7685848/1/1/1.6493558 unchanged. No writes to calibration.
+The owner confirmed the factory reference is the reverse of the board. Under the overhead light e71a and e71b passed monitored ambient capture. scripts/measure-white.py evaluated 40 texture frames each with the provisional SDK full-range preview conversion, central 240 × 240 region. Mean RGB 137.59/92.35/48.27 and 136.72/91.66/47.96. Luma spatial SD 6.47/6.44. E78 correction — rounded values hid up to two clipped channel samples per 172,800 in one frame. Exclude these pixels. Repeatable warm appearance. Neither light spectrum nor the conversion was calibrated. No new gain recommendation. Saved readback 1.7685848/1/1/1.6493558 unchanged. No writes to calibration.
 
 ## E72 • H10 Hub reference
 
