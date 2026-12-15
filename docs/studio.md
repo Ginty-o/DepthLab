@@ -137,3 +137,7 @@ Check Detailed live mesh before starting a fresh session for 1.5 mm preview with
 ## E126 - D19 sensor and view evidence
 
 Offline --evidence TAKE POSES SOURCE.ply NEW.ply produces a per-source-vertex CSV and separate cut test copy. Use scripts/evidence-view.py on original uncut meshes with their own reports. See [D19](d19.md) for --repeatability, --samples, --local-bench and --plane-mesh. GUI defaults unchanged.
+
+## E127 - D20 tracking and dimensions
+
+See [D20](d20.md) for the map agreement bar, --score-complete, --score-recovery, --score-recovery-paced, --rgbd and --adaptive-mesh. Recovery is offline only. Unpaced output is throughput, not sensor FPS. A gray agreement bar means insufficient overlap. The preview gate cannot establish global accuracy.

@@ -211,6 +211,54 @@ impl Tracker {
         self.predict_heading(spin);
         self.update(&[]);
     }
+    // Sparse geometry can propose a seed for the next fully supported view.
+    // No weak frame enters the trajectory, keyframe bank, atlas or fusion.
+    fn sparse_step(&self, points: &[V], spin: Option<[f32; 3]>) -> Option<(Fix, Pose)> {
+        let gyro = V::from(spin?);
+        if gyro.norm() > 0.05
+            || self.failures >= 32
+            || self.recent.is_empty()
+            || points.len() < 2500
+        {
+            return None;
+        }
+        let (base, velocity) = match self.tentative {
+            Some(v) => v,
+            None if self.failures == 0 => (self.last, self.step?),
+            _ => return None,
+        };
+        let reference = Reference::build(&self.recent, base, true);
+        let seed = Pose::new(velocity.translation.vector * 0.85, gyro);
+        let (delta, support, rms) = reference.align_prior(points, seed, true, true)?;
+        let residual = delta.inverse() * seed;
+        let pose = base * delta;
+        let total = self.last.inverse() * pose;
+        if rms > 0.85
+            || residual.rotation.angle() > 0.012
+            || residual.translation.vector.norm() > 4.
+            || delta.translation.vector.norm() > 7.
+            || total.translation.vector.norm() > 55.
+            || total.rotation.angle() > 0.35
+        {
+            return None;
+        }
+        Some((Fix { pose, support, rms }, delta))
+    }
+    pub fn sparse_hint(&mut self, points: &[V], spin: Option<[f32; 3]>) {
+        if self.recovery_experiment
+            && points.len() < 4000
+            && let Some((f, d)) = self.sparse_step(points, spin)
+        {
+            self.predict_heading(spin);
+            self.tentative = Some((f.pose, d));
+            self.recent.clear();
+            self.recent.extend_from_slice(points);
+            self.failures += 1;
+            self.lost += 1;
+        } else {
+            self.missing(spin);
+        }
+    }
     pub fn natural(
         &mut self,
         points: &[V],
@@ -219,6 +267,21 @@ impl Tracker {
         spin: Option<[f32; 3]>,
     ) -> Option<Fix> {
         self.predict_heading(spin);
+        if self.tentative.is_some()
+            && points.len() >= 4000
+            && let Some((fix, step)) = self.sparse_step(points, spin)
+        {
+            self.reference = Some(Reference::build(points, fix.pose, true));
+            self.recent.clear();
+            self.recent.extend_from_slice(points);
+            self.last = fix.pose;
+            self.step = Some(step);
+            self.tentative = None;
+            self.accepted += 1;
+            self.failures = 0;
+            self.bridged += 1;
+            return Some(fix);
+        }
         let fix = self.markerless(points, None, spin);
         if points.len() < 4000 {
             return fix;
@@ -307,7 +370,8 @@ impl Tracker {
             }
         }
         let reference = Reference::build(&key.cloud, key.pose, true);
-        let (local, support, rms) = reference.align_prior(points, seed, points.len() < 16500)?;
+        let (local, support, rms) =
+            reference.align_prior(points, seed, points.len() < 16500, self.recovery_experiment)?;
         let change = seed.inverse() * local;
         if change.translation.vector.norm() > 12. || change.rotation.angle() > 0.045 || rms > 0.85 {
             return None;
@@ -340,6 +404,7 @@ impl Tracker {
         }
         self.reference = Some(Reference::build(points, pose, true));
         self.step = None;
+        self.recent.clear();
         self.last = pose;
         self.accepted += 1;
         self.failures = 0;

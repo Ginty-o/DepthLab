@@ -18,6 +18,8 @@ pub struct Output {
     pub frames: usize,
     pub revisions: usize,
     pub triangles: usize,
+    pub overlap: (usize, usize),
+    pub withheld: usize,
     pub error: Option<String>,
 }
 pub type Feed = Arc<Mutex<Output>>;
@@ -26,6 +28,14 @@ pub struct Worker {
     task: thread::JoinHandle<Option<Arc<Volume>>>,
     pub skipped: usize,
     dense: bool,
+}
+fn conflicts(hits: usize, total: usize) -> bool {
+    total >= 160 && hits * 3 < total
+}
+#[test]
+fn no_overlap_is_not_a_conflict() {
+    assert!(!conflicts(0, 0) && !conflicts(2, 100));
+    assert!(conflicts(42, 180) && !conflicts(132, 180));
 }
 impl Worker {
     pub fn start(m: Arc<Model>, feed: Feed, cache: Option<Arc<Volume>>, dense: bool) -> Self {
@@ -48,7 +58,17 @@ impl Worker {
                 state.revisions += 1;
             };
             for (pose, pts) in rx {
-                if let Err(e) = Arc::make_mut(&mut map).integrate(pose, &rectified(&m, &pts)) {
+                let cloud = rectified(&m, &pts);
+                let (hits, total) = map.agreement(pose, &cloud);
+                {
+                    let mut state = feed.lock().unwrap();
+                    state.overlap = (hits, total);
+                    if conflicts(hits, total) {
+                        state.withheld += 1;
+                        continue;
+                    }
+                }
+                if let Err(e) = Arc::make_mut(&mut map).integrate(pose, &cloud) {
                     feed.lock().unwrap().error = Some(e.to_string());
                     return None;
                 }

@@ -189,3 +189,7 @@ Stereo quality estimates per-ray support, volume accumulates robust weights and 
 ## E126 - D19 sensor and view evidence
 
 Stereo evidence reprojects native mesh vertices into separated depth maps. Patch applies only an explicit bounded plane prior. Native exports per-ray measurements via Studio samples. Python separates local registration from scoring and rigid photo datums. No CAD or RGB in the reconstruction solver. See [D19](d19.md).
+
+## E127 - D20 tracking and dimensions
+
+Live and Finish share the conservative tracker. Studio replay adds optional blocking complete playback and a separate experimental sparse solver. The preview worker samples the existing TSDF before updates. Offline observations exports synchronized texture and depth for RGB links and visual graph verification. Adaptive fusion receives real left sensor data. See [D20](d20.md).

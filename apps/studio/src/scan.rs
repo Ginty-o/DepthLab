@@ -434,6 +434,7 @@ fn texture_is_local_and_wrap_safe() {
 enum Mode {
     Standard,
     Consistent,
+    Adaptive,
     Quality(Option<depthlab_stereo::patch::Patch>),
 }
 fn reintegrate(
@@ -445,6 +446,7 @@ fn reintegrate(
     far: f32,
     mode: Mode,
 ) -> Result<(Volume, usize)> {
+    let mut previous: Option<depthlab_stereo::tracking::Pose> = None;
     let mut rows = text.lines().skip(1);
     let mut map = Volume::new(voxel)?;
     if matches!(mode, Mode::Consistent) {
@@ -459,7 +461,14 @@ fn reintegrate(
             let line = rows.next().ok_or("missing hybrid pose")?;
             if let Some(pose) = super::fine::row(line, p.left.id, p.left.tick)? {
                 let points = gpu.compute(model, &p.left.data, &p.right.data)?;
-                if let Mode::Quality(patch) = mode {
+                if matches!(mode, Mode::Adaptive) {
+                    let motion = previous.map_or(0., |last| {
+                        let step = last.inverse() * pose;
+                        step.translation.vector.norm() + 320. * step.rotation.angle()
+                    });
+                    map.integrate_adaptive(pose, model, &points, far, &p.left.data, motion)?;
+                    previous = Some(pose);
+                } else if let Mode::Quality(patch) = mode {
                     map.integrate_quality(pose, model, &points, far, patch)?;
                 } else {
                     let mut cloud = rectified(model, &points);
@@ -467,6 +476,8 @@ fn reintegrate(
                     map.integrate(pose, &cloud)?;
                 }
                 accepted += 1;
+            } else {
+                previous = None;
             }
         }
         Ok(())
@@ -501,6 +512,7 @@ pub fn pose_mesh(
                 .try_into()
                 .map_err(|_| "expected center, normal, axis and half extents")?,
         )?)),
+        "--adaptive-mesh" => Mode::Adaptive,
         "--quality-mesh" => Mode::Quality(None),
         "--consistent-mesh" => Mode::Consistent,
         _ => Mode::Standard,
@@ -535,7 +547,7 @@ pub fn pose_mesh(
         550.,
         mode,
     )?;
-    let mesh = if matches!(mode, Mode::Quality(_)) {
+    let mesh = if matches!(mode, Mode::Quality(_) | Mode::Adaptive) {
         let (mesh, tiles) = map.frozen_mesh(&model)?;
         println!("empty / planar / full tiles {tiles:?}");
         println!("before pruning {}", mesh.faces.len());

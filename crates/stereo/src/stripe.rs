@@ -136,3 +136,42 @@ fn noise_distance_and_stripe_identification() {
         previous = p95;
     }
 }
+
+/// Candidate association for a rectified row with known disparity bounds.
+/// Reject ambiguity in either eye. Does not infer projector or stripe identity.
+pub fn isolated_pairs(left: &[f64], right: &[f64], lo: f64, hi: f64) -> Vec<(usize, usize)> {
+    if !(lo > 0. && hi.is_finite() && hi >= lo && left.iter().chain(right).all(|x| x.is_finite())) {
+        return vec![];
+    }
+    let possible = |l: f64, r: f64| (lo..=hi).contains(&(l - r));
+    let mut pairs = vec![];
+    for (i, &l) in left.iter().enumerate() {
+        let mut candidates = right.iter().enumerate().filter(|&(_, &r)| possible(l, r));
+        if let Some((j, &r)) = candidates.next()
+            && candidates.next().is_none()
+            && left.iter().filter(|&&x| possible(x, r)).count() == 1
+        {
+            pairs.push((i, j));
+        }
+    }
+    pairs
+}
+
+#[test]
+fn association_and_scale_sensitivity() {
+    let right = [100., 112., 124., 136.];
+    let left = right.map(|x| x + 422.4);
+    assert_eq!(isolated_pairs(&left, &right, 420., 425.).len(), 4);
+    assert!(isolated_pairs(&left, &right, 410., 435.).is_empty());
+    assert!(isolated_pairs(&[522., 523.], &[100.], 420., 425.).is_empty());
+    assert_eq!(
+        isolated_pairs(&left, &right[1..], 420., 425.),
+        [(1, 0), (2, 1), (3, 2)]
+    );
+    assert!(isolated_pairs(&left, &[f64::NAN], 420., 425.).is_empty());
+    // Illustrative 1320 px focal length, 96 mm baseline. Perturb one term at a time.
+    let depth = |baseline: f64, offset: f64| 1320. * baseline / (422.4 + offset);
+    assert!((depth(96., 0.) - 300.).abs() < 1e-9);
+    assert!(depth(96.02, 0.) - 300. > 0.05);
+    assert!(300. - depth(96., 0.08) > 0.05);
+}

@@ -263,3 +263,7 @@ Keep quality replay and dense preview optional. The stricter reconstruction lost
 ## E126 - D19 sensor and view evidence
 
 Keep review separate from removal. Pose optimization reduced conflicts from 4.28% to 3.38% on E124. Consensus deletion loses legitimate coverage. Flat priors and shallow local refits are opt-in because they can suppress true relief. Keep standard matching. See [D19](d19.md).
+
+## E127 - D20 tracking and dimensions
+
+Keep weak depth as tentative hints only in experimental replay. Sustained poses hid about 17 mm of visual disagreement at the end of E124. Retain the standard pose path until independent revisits and external measurements agree. Weighting reduced coverage and did not lower conflict rate. Do not apply it automatically. See [D20](d20.md).

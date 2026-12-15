@@ -74,3 +74,54 @@ fn markerless_sweep() {
     );
     assert!(errors.len() >= 1199 && *errors.last().unwrap() < 2.);
 }
+
+#[test]
+fn tentative_never_publishes_weak_frames() {
+    let world = terrain();
+    let band = |half: f32| {
+        world
+            .iter()
+            .copied()
+            .filter(|p| (p.y / p.z * 660.).abs() < half && (p.x / p.z * 660.).abs() < 84.5)
+            .collect::<Vec<_>>()
+    };
+    let full = band(29.);
+    let thin = band(19.);
+    assert!(full.len() >= 4000 && (2500..4000).contains(&thin.len()));
+    let mut t = Tracker {
+        recovery_experiment: true,
+        ..Tracker::default()
+    };
+    for _ in 0..2 {
+        t.markerless(&full, None, Some([0.; 3])).unwrap();
+    }
+    for _ in 0..3 {
+        t.sparse_hint(&thin, Some([0.; 3]));
+    }
+    assert!(t.tentative.is_some());
+    assert_eq!((t.accepted, t.lost), (2, 3));
+    let mut pause = t.clone();
+    pause.new_take();
+    assert!(pause.tentative.is_none());
+    let mut blank = t.clone();
+    blank.sparse_hint(&[], Some([0.; 3]));
+    assert!(blank.tentative.is_none());
+    let mut gap = t.clone();
+    gap.sparse_hint(&thin, None);
+    assert!(gap.tentative.is_none());
+    let image = crate::gpu::Rectified(vec![0.; W * H], vec![0.; W * H]);
+    let recovered = t.natural(&full, &image, 96., Some([0.; 3])).unwrap();
+    assert!(
+        recovered.pose.translation.vector.norm() < 0.05,
+        "{:?}",
+        recovered.pose
+    );
+    for &v in &full {
+        let motion = recovered.pose * v + recovered.pose.translation.vector - v;
+        assert!(
+            motion.norm() < 0.05,
+            "stationary scene shifted by {motion:?}"
+        );
+    }
+    assert_eq!((t.accepted, t.lost, t.bridged), (3, 3, 1));
+}

@@ -9,6 +9,7 @@ mod hybrid;
 mod live;
 mod marker_track;
 mod navigation;
+mod observations;
 mod optimize;
 mod photo;
 mod photo_stack;

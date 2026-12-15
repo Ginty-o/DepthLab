@@ -98,6 +98,23 @@ impl Volume {
     pub fn integrate(&mut self, pose: Pose, points: &[V]) -> Result<()> {
         self.accumulate(pose, points, None)
     }
+    pub fn integrate_adaptive(
+        &mut self,
+        pose: Pose,
+        m: &Model,
+        points: &[crate::Point],
+        far: f32,
+        left: &[u8],
+        motion: f32,
+    ) -> Result<()> {
+        if (self.frames > 0 && !self.quality) || left.len() != 1536 * 1263 || !motion.is_finite() {
+            return Err("invalid adaptive input".into());
+        }
+        self.quality = true;
+        self.min_votes = 3;
+        let (p, w) = crate::quality::adaptive(m, points, far, left, motion);
+        self.accumulate(pose, &p, Some(&w))
+    }
     pub fn integrate_quality(
         &mut self,
         pose: Pose,
@@ -204,6 +221,24 @@ impl Volume {
             }
         }
         Ok(())
+    }
+    /// Compare incoming geometry with existing, voted voxels before integrating it.
+    pub fn agreement(&self, pose: Pose, points: &[V]) -> (usize, usize) {
+        let z = pose * V::z();
+        let eye = pose.translation.vector / self.size;
+        let mut hit = 0;
+        let mut seen = 0;
+        for &p in points.iter().step_by(5) {
+            let w = eye + pose * p / self.size;
+            let k = w.map(|a| a.round() as i32).into();
+            if let Some(d) = self.get(k) {
+                seen += 1;
+                if (d + (vec(k) - w).dot(&z)).abs() < 1.0 {
+                    hit += 1;
+                }
+            }
+        }
+        (hit, seen)
     }
     // Predict a zero crossing near measured depth. Never extrapolate over a missing voxel.
     pub fn predict(&self, pose: Pose, points: &[V]) -> Vec<V> {
@@ -520,4 +555,25 @@ mod tests {
         );
         assert!((v.predict(Pose::identity(), &[V::new(0., 0., 100.7)])[0].z - 100.25).abs() < 0.01);
     }
+}
+
+#[test]
+fn agreement_precedes_integration() {
+    let pose = Pose::identity();
+    let mut v = Volume::preview(1.5).unwrap();
+    let sheet = |z: f32| {
+        (-30..30)
+            .flat_map(|i| (-30..30).map(move |j| V::new(i as f32, j as f32, z)))
+            .collect::<Vec<_>>()
+    };
+    let surface = sheet(300.);
+    assert_eq!(v.agreement(pose, &surface), (0, 0));
+    for _ in 0..3 {
+        v.integrate(pose, &surface).unwrap();
+    }
+    let (hit, n) = v.agreement(pose, &surface);
+    assert!(n > 160 && hit * 10 > n * 9);
+    let (false_hit, n) = v.agreement(pose, &sheet(303.));
+    assert!(n > 160 && false_hit * 3 < n);
+    assert_eq!(v.agreement(pose, &sheet(330.)), (0, 0));
 }

@@ -690,3 +690,7 @@ d1716a.ply 859052 triangles. Reintegrated first 629 accepted poses separately (a
 ## E126 - D19 sensor and view evidence
 
 See [D19](d19.md) for E91 repeatability, E118 per-view registration, E122 and E124 consistency, three texture masks, synthetic laser noise and vendor comparison. Workspace 167 passed, six additional release tests passed. Strict Clippy, formatting, release builds, local and standard GPU benchmarks, Python synthetic precision checks and viewer script syntax passed. No Hub execution or hardware. Physical control remains open.
+
+## E127 - D20 tracking and dimensions
+
+[D20](d20.md) records the six-take paced experiment, E124 recovery ablation, graph checks, two mesh weighting trials and matched step protocol. No physical operation or vendor execution. Workspace 172 passed and six extra release tests passed, including a 1200-frame synthetic sweep with median/p95/max world-point error 0.031/0.054/0.061 mm. Strict Clippy, formatting, release builds, Python synthetic checks and viewer script syntax passed. No physical accuracy claim.

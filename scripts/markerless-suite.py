@@ -44,11 +44,21 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--run', type=Path, help='Studio executable, requires --output')
     parser.add_argument('--output', type=Path, help='new directory')
+    parser.add_argument('--recovery', action='store_true', help='experimental sparse recovery, audit drift separately')
+    parser.add_argument('--complete', action='store_true', help='process all recorded pairs without a clock deadline')
     parser.add_argument('pairs', nargs='+')
     args = parser.parse_args()
     if len(args.pairs)%2 or bool(args.run) != bool(args.output):
         parser.error('pass SLOT_COUNT FILE pairs and use --run with --output only')
+    if args.complete and not args.run:
+        parser.error('--complete needs --run')
+    mode = '--score-complete' if args.complete else '--score-markerless'
+    if args.recovery:
+        if not args.run:
+            parser.error('--recovery needs --run')
+        mode = '--score-recovery' if args.complete else '--score-recovery-paced'
     if args.output:
+        print("Replay mode", mode, flush=True)
         args.output.mkdir()
     total = tracked = good = 0
     seen = set()
@@ -60,7 +70,7 @@ def main():
         if args.run:
             dst = args.output / (path.stem+'.csv')
             with dst.with_suffix('.log').open('x') as log:
-                subprocess.run([args.run.resolve(), '--score-markerless', path, dst],
+                subprocess.run([args.run.resolve(), mode, path, dst],
                                stdout=log, stderr=subprocess.STDOUT, check=True)
             path = dst
         count, usable = score(path, slots)

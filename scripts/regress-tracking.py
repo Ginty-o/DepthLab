@@ -54,7 +54,7 @@ def gyro(path, pairs, label="adjacent 5+ match rotations"):
     best = min(range(-250, 251, 10), key=lambda k: np.median(np.linalg.norm(residual(k), axis=1)))
     print(label, len(start), "median/p95 deg",
           np.round(np.percentile(np.linalg.norm(errors, axis=1), [50, 95]), 4),
-          "median signed residual deg/s", np.round(np.median(errors, axis=0)*40, 3),
+          "median signed residual deg/s", np.round(np.median(errors*10000/(end-start)[:,None], axis=0), 3),
           "best lag ms", best/10)
     return errors
 

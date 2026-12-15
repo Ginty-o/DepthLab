@@ -1,6 +1,10 @@
 # Handoff · 2026-12-15
 
-## Current handoff - E126
+## Current handoff - E127
+
+[D20](d20.md) offline tracking and accuracy experiments. Build target/release/depthlab-studio-d20final.exe. Compare local/D20-Recovery.html and local/D20-Review.html. Recovery is an explicit replay option only. It reached 6449/6480 measured slots but drifted before offline correction. Keep conservative mapping and ordinary quality fusion. No scanner operations. Next collect independent measured step and matched vendor exports with operator supervision.
+
+## Previous handoff - E126
 
 [D19](d19.md) offline. Build target/release/depthlab-studio-d19final.exe. Open local/D19-Evidence.html. Owner prioritizes general scanning robustness over specific targets. Keep default matcher, use separated-view support and range before filtering. No new physical operations. Next compare matched IR scans with a measured reference, no absolute accuracy claim.
 

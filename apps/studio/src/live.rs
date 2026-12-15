@@ -101,6 +101,8 @@ impl Pairer {
 }
 #[derive(Default)]
 struct Stats {
+    complete_replay: bool,
+    recovery_experiment: bool,
     blackout: Option<std::ops::Range<usize>>,
     fusion: super::fusion::Feed,
     view: Option<depthlab_stereo::View>,
@@ -226,6 +228,7 @@ fn process(
         far: old_far,
     } = cached.as_deref().cloned().unwrap_or_default();
     tracker.new_take();
+    tracker.recovery_experiment = stats.lock().unwrap().recovery_experiment;
     if old_far != stats.lock().unwrap().far {
         coverage = Default::default();
     }
@@ -293,6 +296,8 @@ fn process(
             status = "Live depth · tap Scan to start mapping".into();
         }
         let lit = lit && !preview;
+        // Defer display work under load. Never skip pose estimation or change recording.
+        let backlogged = at.elapsed() > Duration::from_millis(75);
         let mut pose = None;
         if track && lit && pts.len() >= 4000 && median > 0. {
             let cloud = depthlab_stereo::tracking::rectified(&m, &pts);
@@ -336,7 +341,7 @@ fn process(
                     stable += 1;
                     accepted += 1;
                     pose = Some(f.pose);
-                    if (stable == 1 || accepted.is_multiple_of(4))
+                    if (stable == 1 || accepted.is_multiple_of(if backlogged { 12 } else { 4 }))
                         && let Some(w) = worker.as_mut()
                     {
                         w.offer(f.pose, &pts, far);
@@ -347,7 +352,9 @@ fn process(
                             .first_cloud_ms
                             .get_or_init(|| start.elapsed().as_millis());
                     }
-                    if far > 0. && (stable == 1 || accepted.is_multiple_of(3)) {
+                    if far > 0.
+                        && (stable == 1 || accepted.is_multiple_of(if backlogged { 12 } else { 3 }))
+                    {
                         let preview = coverage.observe(&m, f.pose, &cloud, far);
                         if !preview.is_empty() {
                             accumulated = Some(preview);
@@ -376,7 +383,11 @@ fn process(
         if lit && track && tracker.accepted > 0 && (pts.len() < 4000 || median <= 0.) {
             if !hybrid || auto {
                 let spin = previous.and_then(|t| zero.step(&control.recent_motion(), t, tick));
-                tracker.missing(spin);
+                if tracker.recovery_experiment && !hybrid && pts.len() >= 2500 && median > 0. {
+                    tracker.sparse_hint(&depthlab_stereo::tracking::rectified(&m, &pts), spin)
+                } else {
+                    tracker.missing(spin);
+                }
             } else {
                 tracker.update(&[]);
             }
@@ -416,7 +427,7 @@ fn process(
         let mut camera = None;
         if lit && track {
             trajectory.push(pose);
-            if !hybrid && id.is_multiple_of(3) {
+            if !hybrid && id.is_multiple_of(if backlogged { 12 } else { 3 }) {
                 camera = Some(super::navigation::camera(&m, &pts));
             }
         }
@@ -562,8 +573,8 @@ fn process(
         let map = w.finish();
         let f = feed.lock().unwrap();
         println!(
-            "live TSDF integrated {} skipped {} revisions {} triangles {} error {:?}",
-            f.frames, skipped, f.revisions, f.triangles, f.error
+            "live TSDF integrated {} skipped {} revisions {} triangles {} error {:?} withheld {}",
+            f.frames, skipped, f.revisions, f.triangles, f.error, f.withheld
         );
         map
     });
@@ -618,8 +629,9 @@ fn run(
         s.replay_start = report.mapping_start() as usize;
         s.replay_end = report.mapping_end() as usize;
     }
-    // Eight raw pairs cover a 200 ms scheduling burst at 40 Hz. Never block USB.
-    let (tx, rx) = mpsc::sync_channel(8);
+    // Permit transient scheduling bursts. USB still uses nonblocking enqueue.
+    let complete = matches!(source, Source::Replay(_)) && stats.lock().unwrap().complete_replay;
+    let (tx, rx) = mpsc::sync_channel(if complete { 2 } else { 16 });
     let (ready, wait) = mpsc::channel();
     let control = c.clone();
     let worker_stats = stats.clone();
@@ -641,6 +653,10 @@ fn run(
             if let Some(trigger) = c.scan_start.get() {
                 c.first_pair_ms
                     .get_or_init(|| trigger.elapsed().as_millis());
+            }
+            if complete {
+                pair.at = Instant::now();
+                return tx.send(pair).map_err(|_| "GPU worker stopped".into());
             }
             if paced {
                 let deadline = *start.get_or_insert_with(Instant::now)
@@ -717,7 +733,9 @@ fn run(
     acquired?;
     processed.map_err(|_| "GPU worker panic")??;
     let s = stats.lock().unwrap();
-    let state = if paced {
+    let state = if complete {
+        "Unpaced full replay"
+    } else if paced {
         "Replay"
     } else if p.count == 0 && c.stopped() {
         "Cancelled"
@@ -929,7 +947,7 @@ pub fn stress(root: &Path, path: &Path, dense: bool) -> Result<()> {
     Ok(())
 }
 pub fn audit(root: &Path, path: &Path, hybrid: bool, output: Option<&Path>) -> Result<()> {
-    audit_range(root, path, hybrid, output, None, false)
+    audit_range(root, path, hybrid, output, None, false, (false, false))
 }
 pub fn audit_range(
     root: &Path,
@@ -938,11 +956,14 @@ pub fn audit_range(
     output: Option<&Path>,
     gap: Option<std::ops::Range<usize>>,
     auto: bool,
+    (complete, recovery): (bool, bool),
 ) -> Result<()> {
     if gap.as_ref().is_some_and(|r| r.is_empty()) {
         return Err("empty blackout".into());
     }
     let stats = Shared::default();
+    stats.lock().unwrap().complete_replay = complete;
+    stats.lock().unwrap().recovery_experiment = recovery;
     stats.lock().unwrap().blackout = gap;
     stats.lock().unwrap().auto = auto;
     stats.lock().unwrap().hybrid = hybrid;
@@ -1394,9 +1415,16 @@ impl Live {
                     .load_texture("instant depth", img, TextureOptions::NEAREST),
             );
         }
-        let (scene, count, revisions, err) = {
+        let (scene, count, revisions, err, (hits, total), withheld) = {
             let mut f = feed.lock().unwrap();
-            (f.surface.take(), f.frames, f.revisions, f.error.clone())
+            (
+                f.surface.take(),
+                f.frames,
+                f.revisions,
+                f.error.clone(),
+                f.overlap,
+                f.withheld,
+            )
         };
         if let Some(surface) = scene {
             if let Some(old) = &mut self.fused {
@@ -1435,6 +1463,26 @@ impl Live {
                         "{} poses · {} fused views · {revisions} updates",
                         track.locked, count
                     ));
+                    if !final_mesh && count > 0 {
+                        let score = hits as f32 / total.max(1) as f32;
+                        let (color, label) = if total < 160 {
+                            (Color32::GRAY, "Limited overlap".to_owned())
+                        } else {
+                            (
+                                if score < 0.67 {
+                                    Color32::YELLOW
+                                } else {
+                                    Color32::LIGHT_GREEN
+                                },
+                                format!("Map agreement {:.0}% of {total} samples", 100. * score),
+                            )
+                        };
+                        ui.add(
+                            eframe::egui::ProgressBar::new(if total < 160 { 0. } else { score })
+                                .fill(color)
+                                .text(format!("{label} · {withheld} views withheld")),
+                        );
+                    }
                     if !final_mesh && self.fused.is_some() {
                         ui.checkbox(&mut self.use_fused, "Live fused mesh");
                     }

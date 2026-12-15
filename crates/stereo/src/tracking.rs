@@ -179,7 +179,11 @@ impl Reference {
         let mut compared = 0;
         let mut consistent = 0;
         let mut tiles = 0u16;
-        for &v in src.iter().skip(8).step_by(34) {
+        for &v in src
+            .iter()
+            .skip(8)
+            .step_by(if src.len() < 22000 { 17 } else { 34 })
+        {
             let q = pose * v + pose.translation.vector;
             let Some(i) = project(q) else { continue };
             let depth = self.grid[i].z;
@@ -195,9 +199,15 @@ impl Reference {
         consistent >= 40 && consistent * 2 >= compared && tiles.count_ones() >= 3
     }
     fn align(&self, src: &[V], pose: Pose) -> Option<(Pose, usize, f32)> {
-        self.align_prior(src, pose, false)
+        self.align_prior(src, pose, false, false)
     }
-    fn align_prior(&self, src: &[V], mut pose: Pose, inertial: bool) -> Option<(Pose, usize, f32)> {
+    fn align_prior(
+        &self,
+        src: &[V],
+        mut pose: Pose,
+        inertial: bool,
+        neighbors: bool,
+    ) -> Option<(Pose, usize, f32)> {
         let mut quality = None;
         let seed = pose;
         // Left/right depth silhouettes constrain sliding along planar faces.
@@ -219,13 +229,43 @@ impl Reference {
             let mut count = 0;
             let gate = if iter < 4 { 10. } else { 3. };
             // For sparse views retain the same disjoint validation rays (8 mod 17).
-            let stride = if inertial && src.len() < 16500 { 3 } else { 17 };
+            let stride = if inertial && src.len() < 9000 {
+                1
+            } else if inertial && src.len() < 22000 {
+                3
+            } else {
+                17
+            };
             for (k, &s) in src.iter().step_by(stride).enumerate() {
                 if stride != 17 && (k * stride) % 17 == 8 {
                     continue;
                 }
                 let p = pose * s + pose.translation.vector;
                 let Some(i) = project(p) else { continue };
+                let i = if neighbors
+                    && inertial
+                    && src.len() < 22000
+                    && self.normals[i].norm_squared() < 0.9
+                    && i > W
+                    && i < N - W
+                    && (1..W - 1).contains(&(i % W))
+                {
+                    // Nearest tangent on the same depth layer. Held-out tests still require the exact ray.
+                    [i - 1, i + 1, i - W, i + W]
+                        .into_iter()
+                        .filter(|&j| {
+                            self.normals[j].norm_squared() > 0.9
+                                && (self.grid[j].z - p.z).abs() < 1.5
+                        })
+                        .min_by(|&a, &b| {
+                            (self.grid[a] - p)
+                                .norm_squared()
+                                .total_cmp(&(self.grid[b] - p).norm_squared())
+                        })
+                        .unwrap_or(i)
+                } else {
+                    i
+                };
                 let n = self.normals[i];
                 if n.norm_squared() < 0.9 {
                     continue;
@@ -314,6 +354,9 @@ impl Reference {
 #[derive(Default, Clone)]
 pub struct Tracker {
     atlas: natural::Atlas,
+    recent: Vec<V>,
+    pub recovery_experiment: bool,
+    tentative: Option<(Pose, Pose)>,
     reference: Option<Reference>,
     origin: Option<std::sync::Arc<Reference>>,
     last: Pose,
@@ -393,6 +436,8 @@ impl Tracker {
     /// Retain spatial references but never coast across an operator pause.
     pub fn new_take(&mut self) {
         self.step = None;
+        self.tentative = None;
+        self.recent.clear();
         self.failures = 0;
     }
     pub fn update(&mut self, points: &[V]) -> Option<Fix> {
@@ -416,6 +461,7 @@ impl Tracker {
                 r.world = p;
             }
             self.step = self.step.map(|s| s * f.pose.inverse() * p);
+            self.recent.clear();
             self.last = p;
             f.pose = p;
             return Some(f);
@@ -439,6 +485,7 @@ impl Tracker {
             self.bank.push_back(old);
         }
         self.step = None;
+        self.recent.clear();
         self.last = p;
         self.accepted += 1;
         self.lost -= 1;
@@ -473,11 +520,16 @@ impl Tracker {
         rotation: [f32; 3],
         inertial: bool,
     ) -> Option<Fix> {
+        self.tentative = None;
         let fix = if points.len() < 4000 {
             None
         } else {
             self.solve(points, model, rotation, inertial)
         };
+        self.recent.clear();
+        if inertial && fix.is_some() {
+            self.recent.extend_from_slice(points);
+        }
         if let Some(f) = &fix {
             self.step = if self.accepted > 0 && self.failures == 0 {
                 Some(self.last.inverse() * f.pose)
@@ -530,7 +582,7 @@ impl Tracker {
             change.translation.vector.norm() <= 14. && change.rotation.angle() <= 0.06
         };
         let fit = r
-            .align_prior(points, guess, gyro_ok)
+            .align_prior(points, guess, gyro_ok, self.recovery_experiment)
             .filter(bounded)
             .or_else(|| {
                 if !gyro_ok {
@@ -538,6 +590,26 @@ impl Tracker {
                 }
                 r.align(points, seed).filter(bounded)
             });
+        // If the keyframe no longer overlaps, validate against the most recent measured view.
+        if fit.is_none() && gyro_ok && !self.recent.is_empty() {
+            let last = Reference::build(&self.recent, self.last, true);
+            let init = seed.inverse() * guess;
+            if let Some((delta, support, rms)) =
+                last.align_prior(points, init, true, self.recovery_experiment)
+            {
+                let diff = init.inverse() * delta;
+                if diff.translation.vector.norm() < 6.
+                    && diff.rotation.angle() < 0.018
+                    && rms < 0.9
+                    && delta.translation.vector.norm() < 14.
+                {
+                    let pose = self.last * delta;
+                    self.reference = Some(Reference::build(points, pose, true));
+                    self.bridged += 1;
+                    return Some(Fix { pose, support, rms });
+                }
+            }
+        }
         // Extrapolate only to initialize ICP. Never integrate a prediction alone.
         let fit = fit.or_else(|| {
             if !(1..=5).contains(&self.failures) {
