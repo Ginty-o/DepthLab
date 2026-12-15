@@ -113,6 +113,7 @@ struct Stats {
     camera: Option<eframe::egui::ColorImage>,
     preview: Option<Arc<super::project::PreviewState>>,
     keep_preview: bool,
+    timed_seconds: Option<u32>,
     replay_start: usize,
     replay_end: usize,
     tracked: usize,
@@ -150,6 +151,20 @@ impl Stats {
     }
 }
 type Shared = Arc<Mutex<Stats>>;
+// Device IDs retain their slot across an isolated USB or worker drop.
+// Direct timed takes may finish processing buffered pairs after lights-off.
+fn timed_pair(first: u32, id: u32, seconds: u32, c: &DepthControl) -> bool {
+    use std::sync::atomic::Ordering::Acquire;
+    let slot = id.wrapping_sub(first);
+    if !(35..35 + 40 * seconds).contains(&slot) || c.stopped() {
+        return false;
+    }
+    c.active_ir.load(Acquire)
+        || (c.stage.load(Acquire) == 5
+            && !c.paused()
+            && c.light_start.get().is_some()
+            && c.optical_response.load(Acquire))
+}
 fn process(
     root: &Path,
     rx: mpsc::Receiver<Pair>,
@@ -213,6 +228,8 @@ fn process(
     trajectory.push(None);
     let far = stats.lock().unwrap().far;
     let rapid = stats.lock().unwrap().rapid;
+    let timed = stats.lock().unwrap().timed_seconds;
+    let mut origin = None;
     let feed = stats.lock().unwrap().fusion.clone();
     let mut worker = (track && far > 0.).then(|| {
         super::fusion::Worker::start(
@@ -243,12 +260,16 @@ fn process(
         };
         let mut accumulated = None;
         let mut status = String::new();
-        let lit = !rapid
-            || control.active_ir.load(std::sync::atomic::Ordering::Acquire)
-            || (control.stage.load(std::sync::atomic::Ordering::Acquire) == 0 && {
-                let s = stats.lock().unwrap();
-                (s.replay_start..s.replay_end).contains(&ordinal)
-            });
+        let lit = if let Some(seconds) = timed {
+            timed_pair(*origin.get_or_insert(id), id, seconds, &control)
+        } else {
+            !rapid
+                || control.active_ir.load(std::sync::atomic::Ordering::Acquire)
+                || (control.stage.load(std::sync::atomic::Ordering::Acquire) == 0 && {
+                    let s = stats.lock().unwrap();
+                    (s.replay_start..s.replay_end).contains(&ordinal)
+                })
+        };
         let preview = lit
             && control
                 .preview_only
@@ -1023,6 +1044,7 @@ impl Live {
             if matches!(source, Source::Usb(DepthMode::RapidFill(_))) {
                 s.preview = project.preview.take();
                 s.keep_preview = true;
+                s.timed_seconds = (!lead).then_some(limit as u32);
             }
             s.rapid = rapid;
             control
@@ -1191,6 +1213,17 @@ impl Live {
         } else if active && stage == 4 {
             if let Some(start) = self.control.light_start.get() {
                 let t = start.elapsed().as_secs_f32().min(self.limit as f32);
+                if self.sweep && self.limit == 30 {
+                    let cue = match t as u32 {
+                        0..=2 => "Hold still",
+                        3..=9 => "Slide sideways 4–6 inches",
+                        10..=16 => "Slowly arc around the object",
+                        17..=22 => "Move closer, then back",
+                        23..=27 => "Pan to hide a few dots, then return",
+                        _ => "Return to start and hold",
+                    };
+                    ui.label(RichText::new(cue).size(22.).strong().color(super::MINT));
+                }
                 ui.add(
                     eframe::egui::ProgressBar::new(t / self.limit as f32).text(format!(
                         "{t:.1} / {} s   ·   illuminated window",
@@ -1248,7 +1281,7 @@ impl Live {
         if active && self.control.paused() {
             ui.label("Pause requested · Wait for shutdown. Resume from the project panel.");
         }
-        if self.sweep && active && !self.stats.lock().unwrap().building {
+        if self.sweep && self.limit != 30 && active && !self.stats.lock().unwrap().building {
             let n = self.stats.lock().unwrap().frames;
             let cue = match n {
                 0..=41 => "Hold still",
@@ -1431,6 +1464,26 @@ impl Drop for Live {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn timed_tail_retains_buffered_depth() {
+        use std::sync::atomic::Ordering::Release;
+        let c = DepthControl::default();
+        let first = u32::MAX - 20;
+        let slot = |n| timed_pair(first, first.wrapping_add(n), 30, &c);
+        assert!(!slot(35));
+        c.active_ir.store(true, Release);
+        assert!(!slot(34) && slot(35));
+        c.active_ir.store(false, Release);
+        c.stage.store(5, Release);
+        assert!(!slot(1233));
+        c.light_start.set(Instant::now()).unwrap();
+        c.optical_response.store(true, Release);
+        assert!(slot(1233) && slot(1234) && !slot(1235));
+        c.pause();
+        assert!(!slot(1234));
+        c.stop();
+        assert!(!slot(1234));
+    }
     #[test]
     fn slow_consumer_drops_without_blocking() {
         let (tx, rx) = mpsc::sync_channel(1);

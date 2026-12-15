@@ -96,3 +96,7 @@ See [Test B](hybrid.md#e112--test-b) for offline marker-only and matched-pose me
 ## D14 · Replay and Finish
 
 With Marker assist enabled on one USB RapidFill take, Finish now produces a measured trajectory, landmarks, a decision trace and an optional .consistent.ply and .consistent.png beside the full output. Use the filtered mesh for inspection of floating foreground, and compare the original for thin parts. The live surface remains a preview. Run --score TAKE.dlfr NEW.csv for a paced replay with a new trace. See d14.md for the regression commands. Existing --hybrid remains a separate offline experiment.
+
+## E118 · D14.11 physical validation
+
+For a 30-second direct RapidFill take, Guide 30 s validation sweep shows motion cues timed from light start. The physical trace scorer accepts --physical for unpaused full sweeps. Check the raw timing summary and mapping window independently.

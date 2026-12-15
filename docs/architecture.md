@@ -157,3 +157,7 @@ Studio buffers per-frame live pose, match count, conflict and short-recovery ind
 ## D14 · Measured pose feedback
 
 Studio live.rs and single-take scan.rs call stereo/hybrid::navigate::Navigator with borrowed rectified planes. It owns Assist and a temporal stereo patch bank. Accepted observations feed Tracker::anchor. Studio trajectory.rs journals the depth solution before correction and separately publishes the measured trajectory. Visibility checks use separated depth images only during offline mesh extraction. See d14.md for thresholds and evidence boundaries.
+
+## E118 · D14.11 physical validation
+
+Studio timed_pair uses wrapping stereo frame IDs and a fixed 40 Hz schedule for direct RapidFill. The worker may process buffered measurements after stage 5 with confirmed illumination response. Pause disables tail processing and cancellation suppresses acceptance. No transport changes.

@@ -1,6 +1,10 @@
 # Handoff · 2026-12-15
 
-## Current handoff - E117
+## Current handoff - E118
+
+D14.11 physical scan finished. See E118. Tracking continuous through the sweep. Physical 1197/1200 fails 99.9%, replay and Finish 1199/1200 pass. A subsequent timed-pair processing fix has only synthetic coverage. Next physical task is an independently authorized unpaused 30 s validation with depthlab-studio-e118.exe, same marker/gyro settings and Guide 30 s validation sweep checked. No change to illumination or hardware commands. Review local/D14-11-aligned.html for coverage tradeoffs.
+
+## Previous handoff - E117
 
 D14.1–10 replay and synthetic implementation. Read docs/d14.md and experiments E117 before changing tracking or scoring. No hardware used. Both paths covered 2876 usable frames out of 2880 nominal slots. Two full-length tapes still fail 99.9% from acquisition losses. Test B passed. The auxiliary visibility export greatly cuts the right foreground at a cost to real surface coverage. Local comparison in local/D14-comparison.html. Existing Studio instance held the standard executable, so launch target/release/depthlab-studio-d14-final.exe for this version. Next milestone is a supervised unseen D14.11 sweep, including capture edge timing and an independent return check. Do not assume pose truth from replay acceptance.
 

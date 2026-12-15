@@ -281,6 +281,10 @@ impl Studio {
             ui.checkbox(&mut self.key_start, "Prepare before Scan tap");
         }
         ui.checkbox(&mut self.sounds, "Tracking sound alerts");
+        let guided = !self.lead && self.limit as u64 == 30;
+        if guided {
+            ui.checkbox(&mut self.sweep, "Guide 30 s validation sweep");
+        }
         ui.small("Experimental dual light. Matte target, clear path. Stay behind scanner.");
         ui.checkbox(
             &mut self.ready,
@@ -307,7 +311,7 @@ impl Studio {
             self.live = Some(live::Live::start_with_guide(
                 self.root.clone(),
                 live::Source::Usb(depthlab_usb::sdk::DepthMode::RapidFill(self.limit)),
-                false,
+                guided && self.sweep,
                 self.project.clone(),
                 self.key_start && !self.lead,
                 self.sounds,

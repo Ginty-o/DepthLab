@@ -231,3 +231,7 @@ Owner accepts current startup time and prioritizes 99.9% live tracking. Measure 
 ## E117 · Keep acquisition failures visible
 
 Use every scheduled slot to judge continuity, and score measured-pose coverage separately on usable frames. Return verified marker corrections to the surface tracker. Do not use an IMU-only or interpolated pose to improve the score. Preserve unfiltered meshes alongside multi-view exports because rejection costs real coverage. Keep the gyro timing unchanged until a common offset is demonstrated.
+
+## E118 · D14.11 physical validation
+
+Keep exposure limits unchanged. Time-based light shutdown can precede processing buffered frames. Direct timed scans use device slots with verified optical response to drain trailing data. Preserve preview, pause and stop behavior. Validate on hardware next.

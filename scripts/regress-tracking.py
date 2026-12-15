@@ -58,7 +58,7 @@ def gyro(path, pairs):
           "best lag ms", best/10)
 
 
-def evaluate(live, finish, slots, take):
+def evaluate(live, finish, slots, take, physical=False):
     data = read(live)
     first = int(data[0]["id"])
     base = {}
@@ -76,6 +76,7 @@ def evaluate(live, finish, slots, take):
         previous = -1
         last = None
         jumps = []
+        differences_in_window = []
         for row in rows:
             idx = ((int(row["id"])-first) % 2**32)-35
             if idx <= previous and previous >= 0:
@@ -85,11 +86,13 @@ def evaluate(live, finish, slots, take):
                 base[row["id"]] = row["tick"]
             active = row.get("active") == "true" if path == live else row["status"] != "control"
             if active != (0 <= idx < slots):
-                raise ValueError("expected a full take without preview trimming or pause")
-            if not active:
+                if not physical or path != live:
+                    raise ValueError("expected a full take without preview trimming or pause")
+                differences_in_window.append(idx)
+            if not 0 <= idx < slots:
                 continue
             usable[idx] = int(row["points"]) >= 4000
-            if not row["tx"]:
+            if not active or not row["tx"]:
                 continue
             if not usable[idx] or (path != live and row["status"] != "ok"):
                 raise ValueError("pose without usable measurement")
@@ -110,6 +113,8 @@ def evaluate(live, finish, slots, take):
                     skew = (m-m.T)*.5
                     pairs.append((s, tick, skew[[2, 0, 1], [1, 2, 0]]))
             last = idx, r, t, tick, count
+        if differences_in_window:
+            print("live gate differs at scheduled indices", differences_in_window)
         longest = max((len(list(g)) for v, g in itertools.groupby(ok) if not v), default=0)
         print(path, f"{ok.sum()}/{slots} {ok.mean():.4%}", "usable", usable.sum(),
               "longest gap", longest, "p95/max scene step mm",
@@ -126,6 +131,7 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("slots", type=int, choices=[480, 1200])
     parser.add_argument("trace", type=Path)
+    parser.add_argument("--physical", action="store_true", help="score a full unpaused USB trace against nominal slots, reporting live gate mismatches")
     parser.add_argument("--finish", type=Path)
     parser.add_argument("--take", type=Path)
     parser.add_argument("--run", type=Path, help="Studio executable for a fresh replay and Finish")
@@ -139,4 +145,4 @@ if __name__ == "__main__":
         args.finish = out.with_suffix(".recovered.csv")
         if not args.finish.exists():
             args.finish = out.with_suffix(".poses.csv")
-    evaluate(args.trace, args.finish, args.slots, args.take)
+    evaluate(args.trace, args.finish, args.slots, args.take, args.physical)
