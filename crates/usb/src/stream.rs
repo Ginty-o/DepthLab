@@ -83,6 +83,9 @@ impl Stream {
         }
         Ok(())
     }
+    pub(crate) fn texture_stats(&self) -> (u64, f64) {
+        (self.channels[2].count, self.channels[2].mean)
+    }
     pub fn summary(&self) -> String {
         let [a, b, y] = &self.channels;
         format!(

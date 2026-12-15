@@ -1,5 +1,6 @@
 //! Bounded camera experiment from the E09 TX2 trace.
 mod key_stream;
+mod lighting;
 mod pulse;
 use crate::control::send;
 use crate::{Result, button::open_hid, open_scanner, trace::Header};
@@ -228,7 +229,7 @@ fn run(
     let settings = plan.map_or(Some(profile.settings()), |p| p.initial());
     let split = matches!(
         plan,
-        Some(Plan::Split | Plan::SplitReset | Plan::BrightGain)
+        Some(Plan::Split | Plan::SplitReset | Plan::BrightGain | Plan::MotionChart)
     );
     let pre = plan == Some(Plan::Pre) || split;
     if !pre {
@@ -258,6 +259,11 @@ fn run(
     let mut onset: Option<Duration> = None;
     let mut ended = false;
     let mut t = Instant::now();
+    let mut lighting = match profile {
+        crate::camera::Profile::Lighting => Some(lighting::Trial::default()),
+        crate::camera::Profile::LightRepeat => Some(lighting::Trial::repeat()),
+        _ => None,
+    };
     let mut key_poll =
         matches!(profile, crate::camera::Profile::KeyStream).then(key_stream::Poll::default);
     let mut next_sample = Duration::from_millis(100);
@@ -345,6 +351,9 @@ fn run(
                 pulse = pulse::Pulse::begin(&h, light)?;
             }
         }
+        if let Some(trial) = &mut lighting {
+            trial.advance(&mut ae, t.elapsed().as_millis())?;
+        }
         if let Some(poll) = &mut key_poll {
             poll.advance(&h, t.elapsed().as_millis())?;
         }
@@ -378,6 +387,9 @@ fn run(
                         return Err("Unexpected secondary input".into());
                     }
                     s.push(&c.buffer[..c.actual_len])?;
+                    if let Some(trial) = &mut lighting {
+                        trial.observe(t.elapsed().as_millis(), s.texture_stats());
+                    }
                 } else {
                     data[i].extend_from_slice(&c.buffer[..c.actual_len]);
                 }
@@ -391,6 +403,9 @@ fn run(
     }
     if plan == Some(Plan::AutoExposure) && ae.1 != 4 {
         return Err("Missed AE window".into());
+    }
+    if let Some(trial) = lighting {
+        trial.check()?;
     }
     ae.finish()?;
     drop(ae);

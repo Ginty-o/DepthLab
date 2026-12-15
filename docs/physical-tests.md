@@ -47,3 +47,20 @@ Owner observed automatic startup when connecting USB with the unit off. First li
 ## E66 • H05 Windows sleep return
 
 Test-SleepReturn.ps1 ran status-only fresh-handle queries while the owner used Windows Sleep. Kernel-Power events 42 and 107 and a host sampling gap of 18.770 s verified the transition. The gap includes scheduling and resume time. SuperSpeed persisted. Reopen returned idle, listen found no bytes, health returned usb_type 0. e66b load3 passed 59 stereo pairs and 59 texture frames, first texture interval 500 and quiet shutdown. This covers idle sleep with new handles, not suspending an active capture or an old open handle.
+
+## E67 • H06 external light response
+
+Test-RoomLight.ps1 with chart stationary, owner moved overhead light from chart to away and back. No internal emitters. First session 1,599 stereo pairs and 1,598 texture frames. Fixed exposure 2000 gain 200 in blocks 1 and 4, device automatic in blocks 2 and 3. Exclude block 3 because owner missed one cycle and only this block lacked a visible step. Order is fixed ABBA. Repeat option runs one automatic trial with longer prompts. scripts/measure-light.py uses medians over the final two seconds of each plateau.
+
+| Trial | At | Away | Back | Return change |
+|---|---:|---:|---:|---:|
+| Manual 1 | 46.680 | 21.502 | 46.294 | −0.83% |
+| Automatic 1 | 111.848 | 55.408 | 107.708 | −3.70% |
+| Manual 2 | 43.838 | 12.924 | 45.887 | +4.67% |
+| Automatic repeat | 99.114 | 68.851 | 107.134 | +8.09% |
+
+All four return differences below 10%. Both automatic trials still darkened markedly. No conclusion about exposure limits or continuous compensation from hand-positioned lighting. Repeat 599 pairs and 599 texture. Idle and quiet after each. Device AE was explicitly disabled and reference settings requested at close. Hub parity, clipping, color and flicker require independent control.
+
+## E68 • H07 moving chart
+
+e68a and e68b used ambient motion-chart, nominal mono exposure 8000 gain 400, texture 3000. 99 stereo pairs in each, 98 then 99 texture frames. scripts/measure-chart-motion.py tracks median horizontal motion by optical flow on one-third-resolution image planes. The best whole-frame lag was zero for both right and texture against left in both trials. Peak correlations 0.9996 and 0.9997 then 0.9827 and 0.9882. Stationary chart 11 was a negative control with peak correlations below 0.22. Motion was mostly one direction in the tracked regions and timing was not instrumented. This supports frame-level alignment only. No subframe timing, shutter type or absolute exposure inference.

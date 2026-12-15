@@ -27,6 +27,7 @@ pub(crate) enum Plan {
     SplitReset,
     Bracket,
     BrightGain,
+    MotionChart,
     TextureGain,
     AutoExposure,
 }
@@ -39,7 +40,7 @@ impl Plan {
             | Self::WbStages
             | Self::WbTrial
             | Self::WbRestart => None,
-            Self::BrightGain => Some((8000, 400, 3000)),
+            Self::BrightGain | Self::MotionChart => Some((8000, 400, 3000)),
             _ => Some((2000, 400, 3000)),
         }
     }
@@ -80,6 +81,7 @@ pub fn capture(name: &str, dir: Option<&std::path::Path>) -> Result<()> {
         "auto-exposure"=>Plan::AutoExposure,
         "texture-gain"=>Plan::TextureGain,
         "bracket"=>Plan::Bracket,
+        "motion-chart"=>Plan::MotionChart,
         "bright-gain"=>Plan::BrightGain,
         "pre" => Plan::Pre,
         "wb-restart" => Plan::WbRestart,
@@ -96,7 +98,7 @@ pub fn capture(name: &str, dir: Option<&std::path::Path>) -> Result<()> {
         "split" => Plan::Split,
         "split-reset" => Plan::SplitReset,
         _ => return Err(
-            "Expected auto-exposure, texture-gain, wb-restart, wb-trial, wb-stages, white-balance, bracket, bright-gain, pre, inherit, mono, gain, color, short, fast, split, split-reset or reset"
+            "Expected motion-chart, auto-exposure, texture-gain, wb-restart, wb-trial, wb-stages, white-balance, bracket, bright-gain, pre, inherit, mono, gain, color, short, fast, split, split-reset or reset"
                 .into(),
         ),
     };
@@ -186,6 +188,15 @@ impl AutoExposure<'_> {
     fn set(&self, enabled: bool) -> Result<()> {
         let v = u8::from(enabled);
         send(self.0, &[48, 3, 16, 130, 7, 16, v, 172 + v])
+    }
+    pub fn lighting(&mut self, enabled: bool) -> Result<()> {
+        self.1 = 1;
+        self.set(enabled)?;
+        if !enabled {
+            send(self.0, &report(19, 16, 200))?;
+            send(self.0, &report(18, 16, 2000))?;
+        }
+        Ok(())
     }
     pub fn advance(&mut self, ms: u128, offset: usize) -> Result<()> {
         if let Some(&time) = [0, 900, 3500, 4200].get(self.1)
