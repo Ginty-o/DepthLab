@@ -1,6 +1,10 @@
 # Handoff · 2026-12-15
 
-## Current handoff - E104
+## Current handoff - E105
+
+[Unwrapped can Test A](experiments.md) completed on E104 with USB idle and lights-off acknowledgement. New lower body estimate 68.81 differs from the previous 66.47. Repeatability remains open. For a future supervised comparison match initial range and keep height and pitch steady. No Test B capture yet.
+
+## E104
 
 D10.1 to D10.4 implemented and checked offline. See [can benchmark](volume.md) and [synthetic tests](experiments.md). Workspace tests 110 passed plus explicit GPU check. Relaunch Studio normally before the next supervised check. Need a new scene to validate generalization and live viewport behavior. An actual diameter and a matte paper wrap comparison would distinguish size bias from coverage. Keep factory cooling and existing optical limits.
 
