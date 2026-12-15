@@ -35,3 +35,11 @@ Owner observed green, flashing blue, green, flashing blue at the upper connectio
 ## E64 • H02 during ambient streaming
 
 Owner completed both rounds. 600 samples at nominal 50 ms and 300 at nominal 100 ms with maximum observed gaps of 55 and 100 ms. Both rounds returned Scan tap, Plus double and Minus hold with release. Only 2 of 6 requested paired taps were exact combined tap responses. Three were one hold then the other tap, one Plus/Minus prompt returned Scan hold alone. No independent contact timing. Leave paired-tap reliability open. Final keys zero. 1,199 pairs and 1,198 texture frames in 60 s. Quiet shutdown. 243 cooling samples at targets 102 (220), 127 (15), 153 (8), CPU 37–41. Owner heard occasional fan increase. Speed feedback remains ambiguous.
+
+## E65 • H04 supervised USB removal
+
+Test-LiveRemoval.ps1 requires an owner ready at the USB cable and power switch. Removing the cable interrupts cooling telemetry and prevents host STOP. Power off immediately following removal. Keep all illumination off. No automatic restart.
+
+e65a reached 81 stereo pairs and 81 texture frames at last progress. Last cooling sample 4.85 seconds, target 102, CPU 38, no blockage or MIPI error. Prompt to exit 1.967 seconds including physical reaction. Acquisition reported Stall, STOP unconfirmed, pipe close failed, Windows error 433 and interface absent. A separate descriptor check verified absence. Owner reported no sound or LED change on cable removal. Failed command exit is expected in this scenario. Do not classify a stall alone as removal.
+
+Owner observed automatic startup when connecting USB with the unit off. First link High speed, 512-byte bulk packets, usb_type 1. Health and quiet listen succeeded. Assert-DepthLabLink rejected imaging. With power retained, observed High → absent for approximately 12.61 s → SuperSpeed, 1024-byte packets, usb_type 0. Same port. e65b monitored load3 twice yielded 60/59 and 59/59 pairs/texture with initial interval 500, idle and quiet both times. Recovery involved restart. No claim of powered recovery from an interrupted stream. Current raw readings changed from near zero before power cycle to 253–268 near idle and up to 552 during load. Recheck charge state before interpreting these values.
