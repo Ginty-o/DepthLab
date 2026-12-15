@@ -173,6 +173,36 @@ impl Preview {
 mod tests {
     use super::*;
     #[test]
+    #[ignore = "explicit GPU near-range and overlap sweep"]
+    fn near_field_overlap() {
+        let model = Model::new(&depthlab_calibration::synthetic::reference()).unwrap();
+        let mut gpu = Preview::detailed().unwrap();
+        for shift in [160usize, 213, 266, 319, 355, 399, 426, 456, 490, 510] {
+            let mut l = vec![0.; W * H];
+            let mut r = l.clone();
+            for y in 180..420 {
+                for x in shift + 16..W - 16 {
+                    let t = ((y * W + x) as u32).wrapping_mul(2654435761);
+                    let val = 35. + ((t ^ (t >> 13)).wrapping_mul(2246822519) % 180) as f32;
+                    l[y * W + x] = val;
+                    r[y * W + x - shift] = val;
+                }
+            }
+            let pts = gpu.prepared(&model, Rectified(l, r)).unwrap();
+            let cloud = crate::tracking::rectified(&model, &pts);
+            let good = cloud
+                .iter()
+                .filter(|p| (660. * model.baseline / f64::from(p.z) - shift as f64).abs() < 0.5)
+                .count();
+            println!("shift {shift} correct {good} of {}", cloud.len());
+            if shift < 500 {
+                assert!(good > 20000 && good * 100 >= cloud.len() * 99);
+            } else {
+                assert!(cloud.len() < 50);
+            }
+        }
+    }
+    #[test]
     #[ignore = "explicit GPU verification on the development host"]
     fn detailed_recovers_dim_stereo_without_filling_blanks() {
         let model = Model::new(&depthlab_calibration::synthetic::reference()).unwrap();

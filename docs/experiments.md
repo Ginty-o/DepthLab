@@ -654,3 +654,7 @@ Full vs consistent mesh 1014678 vs 511833 triangles. Registered 16 corresponding
 ## E119 - PCB inspection
 
 D15.1-10 offline on E118 only. See [D15](d15.md) for method, settings and limits. Private local/board15 and component15 plus D15-inspect.html. Disjoint subsets dense15even/odd median absolute height difference 0.0721 mm, p95 0.3145. Color resolves leads missing in depth. Release final15.csv passed 1199/1200, suspect preview vertices 89 to zero and 598/615 PCB cells retained. Workspace, four GPU tests, strict Clippy, builds, numeric scripts and Edge viewer checked.
+
+## E120 - D16 PCB and STEP comparison
+
+E118 offline only. See [D16](d16.md) for tests and settings. Local D16-Inspection.html, D16-heights.png, verified16.photo.ply and fused16.png. Full 0.05 grid 1082815 vertices. Shield absolute median discrepancy 0.108 mm, 25.44% within 0.05. Four hole residuals 0.77 to 1.06. Replay final16.csv 1199/1200. Workspace 153 tests plus five explicit GPU tests passed. No physical operation.

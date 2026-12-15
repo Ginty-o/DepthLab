@@ -1,6 +1,10 @@
 # Handoff · 2026-12-15
 
-## Current handoff - E119
+## Current handoff - E120
+
+D16.1-10 offline and synthetic pass. See [D16](d16.md) and E120. Use target/release/depthlab-studio-d16.exe and local/D16-Inspection.html. Near focus, real stripe correspondence, measured height, physical tracking and smaller package relief remain open. No new hardware session. Use the actual assembly photograph to check STEP population before scoring. Preserve all private scans and CAD locally.
+
+## Previous handoff - E119
 
 D15.1-10 offline PCB inspection. See [D15](d15.md) and E119. Use target/release/depthlab-studio-d15.exe and local/D15-inspect.html. No hardware operations. Physical 1197/1200 unchanged, release replay 1199/1200. The 50 micron grid does not establish accuracy. Next evidence would be a measured step target beside the PCB plus a fresh timed sweep with the owner.
 

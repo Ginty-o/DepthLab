@@ -10,6 +10,7 @@ mod marker_track;
 mod navigation;
 mod optimize;
 mod photo;
+mod photo_stack;
 mod project;
 mod recover;
 mod review;

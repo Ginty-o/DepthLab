@@ -87,7 +87,7 @@ pub struct Native {
     volume: Fine,
     pub frames: usize,
 }
-fn basis([x, y, z, i, j, k]: [f32; 6]) -> Result<Pose> {
+pub fn basis([x, y, z, i, j, k]: [f32; 6]) -> Result<Pose> {
     use nalgebra::{Matrix3, UnitQuaternion, Vector3 as V};
     if ![x, y, z, i, j, k]
         .iter()

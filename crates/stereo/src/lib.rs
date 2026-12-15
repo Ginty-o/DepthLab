@@ -11,6 +11,7 @@ pub mod native;
 #[cfg(test)]
 mod phase_test;
 mod relief;
+pub mod stripe;
 mod tabletop;
 pub mod tracking;
 mod visibility;
@@ -91,6 +92,12 @@ impl Model {
                 translation(r.extrinsics[1]),
             ),
         })
+    }
+    /// Color sensor center in the same world coordinates as texture_pixel.
+    pub fn texture_eye(&self, view: &View) -> [f32; 3] {
+        let (_, r, t) = &self.texture;
+        let local = self.axes.transpose() * (-r.transpose() * t);
+        (view.axes.transpose() * (local.cast::<f32>() - view.offset)).into()
     }
     /// Native world point to raw color sensor coordinates and optical depth.
     pub fn texture_pixel(&self, view: &View, world: [f32; 3]) -> Option<[f32; 3]> {

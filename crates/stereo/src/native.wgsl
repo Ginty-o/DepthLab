@@ -46,13 +46,17 @@ fn refine(@builtin(global_invocation_id) id:vec3u) {
  }
  let step=select(1,2,contrast<14.);
  let narrow=contrast>115.;
- let ns=select(49,45,narrow);
+ // Limit cross-edge mixing at high contrast and unreliable coarse gradients.
+ let jump=max(abs(seeds[anchor+1]-seeds[anchor-1]),abs(seeds[anchor+768]-seeds[anchor-768]));
+ let compact=contrast>115. && jump>1.5;
+ let span=select(15,9,compact);
+ let ns=select(49,3*span,narrow);
  var refpix:array<f32,49>;
  var offset:array<i32,49>;
  var sum=0.; var sq=0.;
  for(var k=0;k<ns;k++){
-    let i=select((k%7-3)*step,k%15-7,narrow);
-    let j=select((k/7-3)*step,k/15-1,narrow);
+    let i=select((k%7-3)*step,k%span-span/2,narrow);
+    let j=select((k/7-3)*step,k/span-1,narrow);
     let p=images[idx+i+j*W];
     if(p<0.){return;}
     refpix[k]=p;

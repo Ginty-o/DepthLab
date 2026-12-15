@@ -75,6 +75,7 @@ pub fn cli(root: &Path, args: &[String]) -> Result<()> {
  [arg,dir] if arg=="--board-motion"=>depthlab_stereo::markers::board_motion(&model(root)?,Path::new(dir))?,
  [arg,take,src,out] if arg=="--hybrid"=>crate::hybrid::run(root,Path::new(take),(src!="-").then(||Path::new(src)),Path::new(out),true,false)?,
  [arg,take,src,out] if arg=="--marker-mesh"||arg=="--mesh-poses"||arg=="--shadow-mesh"||arg=="--consistent-mesh"=>crate::scan::pose_mesh(root,Path::new(take),Path::new(src),Path::new(out),arg=="--marker-mesh",arg=="--shadow-mesh",arg=="--consistent-mesh")?,
+ [arg,tail @ ..] if arg=="--photo-stack"=>crate::photo_stack::run(root,tail)?,
  [arg] if arg=="--detail-bench"=>depthlab_stereo::detail_bench::run()?,
  [arg,tail @ ..] if matches!(arg.as_str(),"--fine"|"--refine"|"--relief")=>crate::fine::run(root,tail,arg!="--fine",arg=="--relief")?,
  [arg,path,index,out] if arg=="--texture-view"=>{
@@ -161,7 +162,7 @@ pub fn cli(root: &Path, args: &[String]) -> Result<()> {
             );
             depthlab_stereo::export(Path::new(dest), &p)?;
         }
-        _ => return Err("Use --score TAKE NEW.csv, --recover TAKE BASE.poses.csv NEW.csv, --optimize-anchored TAKE POSES NEW.csv, --consistent-mesh TAKE POSES NEW.ply, --shadow-mesh TAKE POSES NEW.ply, --mesh-poses TAKE POSES NEW.ply, --marker-mesh TAKE GEOMETRY NEW.ply, --hybrid TAKE POSES_OR_DASH NEW.csv, --replay-hybrid TAKE, --optimize TAKE POSES NEW.csv, --marker-track TAKE STRIDE NEW.csv, --marker-windows TAKE STRIDE NEW.csv, --board-motion DIR, --relief or --refine TAKE POSES NEW.ply PITCH MIB STRIDE X0 X1 Y0 Y1 Z0 Z1, --stress-scan FILE, --mesh FILE NEW.ply, --rate-test FILE FIRST, --cloud FILE INDEX NEW.ply, --stationary FILE FIRST NEW.ply, --preview FILE INDEX NEW.png, --benchmark FILE INDEX, --replay-depth FILE or --board-check CSV...".into()),
+        _ => return Err("Use --photo-stack TAKE POSES NEW_DIR CX CY CZ NX NY NZ, --score TAKE NEW.csv, --recover TAKE BASE.poses.csv NEW.csv, --optimize-anchored TAKE POSES NEW.csv, --consistent-mesh TAKE POSES NEW.ply, --shadow-mesh TAKE POSES NEW.ply, --mesh-poses TAKE POSES NEW.ply, --marker-mesh TAKE GEOMETRY NEW.ply, --hybrid TAKE POSES_OR_DASH NEW.csv, --replay-hybrid TAKE, --optimize TAKE POSES NEW.csv, --marker-track TAKE STRIDE NEW.csv, --marker-windows TAKE STRIDE NEW.csv, --board-motion DIR, --relief or --refine TAKE POSES NEW.ply PITCH MIB STRIDE X0 X1 Y0 Y1 Z0 Z1, --stress-scan FILE, --mesh FILE NEW.ply, --rate-test FILE FIRST, --cloud FILE INDEX NEW.ply, --stationary FILE FIRST NEW.ply, --preview FILE INDEX NEW.png, --benchmark FILE INDEX, --replay-depth FILE or --board-check CSV...".into()),
     }
     Ok(())
 }

@@ -44,7 +44,7 @@ impl Frame {
         }
         Ok(())
     }
-    fn checked(&self) -> Result<(&[u8], Pose)> {
+    pub(super) fn checked(&self) -> Result<(&[u8], Pose)> {
         let (tick, data) = self.image.as_ref().ok_or("missing texture packet")?;
         let (t, p) = self.pose.ok_or("no accepted texture pose")?;
         if (tick.wrapping_sub(t) as i32).unsigned_abs() > 25 {

@@ -104,3 +104,7 @@ For a 30-second direct RapidFill take, Guide 30 s validation sweep shows motion 
 ## E119 - PCB inspection
 
 Choose Shallow relief in the offline crop panel for a surface facing the first view. Use 0.10 mm for the board, 0.05 for a small region. Stride 1 uses all accepted views. The oriented --relief CLI adds optional --photo ID for a separate colored PLY. See [D15](d15.md) for usage, viewer and validation limits.
+
+## E120 - D16 PCB and STEP comparison
+
+--photo-stack TAKE POSES NEW_DIR CX CY CZ NX NY NZ exports calibrated plane lookups and raw color frames for an offline comparison. Limit 128 texture IDs. [D16](d16.md) covers tiled rebuilding, Python analysis and the local STEP viewer. This is a CLI workflow.

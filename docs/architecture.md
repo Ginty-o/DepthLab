@@ -165,3 +165,7 @@ Studio timed_pair uses wrapping stereo frame IDs and a fixed 40 Hz schedule for 
 ## E119 - PCB inspection
 
 Native fractional stereo and reverse verification feed the fine volume. The optional relief extractor pools crossings across slabs in a bounded XY array. Studio owns ROI and stride. A photo sidecar uses one synchronized raw packet with rig projection. Only the independent live fusion worker uses the preview vote policy. See [D15](d15.md).
+
+## E120 - D16 PCB and STEP comparison
+
+The Rust photo_stack module verifies the recording and exports synchronized raw NV12, planar lookup maps and reference eyes. Numerical tools under scripts perform bounded tile orchestration, analysis-only optical flow, CAD comparison and local packaging. Stripe detection is offline and requires externally matched windows. No capture changes.

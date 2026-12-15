@@ -239,3 +239,7 @@ Keep exposure limits unchanged. Time-based light shutdown can precede processing
 ## E119 - PCB inspection
 
 Keep photo overlay separate from measured depth. Preserve holes. Match confidence alone overlaps heavily between PCB and suspected ghost. Use repeated support for preview without changing tracking input. Do not rescale from a nominal footprint or equate grid pitch with absolute accuracy.
+
+## E120 - D16 PCB and STEP comparison
+
+Use the supplied KiCad assembly as a nominal comparison. Do not fit scale, infer physical parts from unpopulated footprints, fill surfaces from CAD, or let nonrigid color registration change metric positions. The board substrate excludes the larger surrounding panel. Validate lateral alignment separately before claiming component accuracy.
