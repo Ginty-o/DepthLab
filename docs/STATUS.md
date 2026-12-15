@@ -1,6 +1,10 @@
 # Handoff · 2026-12-14
 
-## Current handoff • E82
+## Current handoff • E83
+
+Read [guided calibration](guided-calibration.md). C3/C4 ambient USB guide completed 15 real poses under local/e83d. The resumed -UntilDone run stopped automatically. No camera profile was applied. Compare local/e83-full.json and local/e83-limit-full.json with scripts/calibration-compare.py. Keep the FAST seed active. Next verify new edge poses and independent dimensions before adoption. No reconstruction, laser calibration or firmware writes. 74 tests passed.
+
+## Previous handoff • E82
 
 Read [C1 and C2](board.md) for raw camera axes, board field comparison and the Rust 40-site detector. CLI only. Use complete static poses to prepare C3/C4. No vendor calibration writes. Do not infer measurement accuracy from repeatability. Keep motion work for future visual calibration. 69 tests passed.
 

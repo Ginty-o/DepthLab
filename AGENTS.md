@@ -2,7 +2,7 @@
 
 ## Current priority
 
-CLI only for this phase. The owner requires hardware control, characterization and documentation before reconstruction. Read docs/hardware.md and record evidence by function. Keep unknown codes raw. Defer reconstruction until that milestone is reviewed.
+Keep the CLI as default. The owner approved a separate live calibration overlay in apps/guide. Read docs/guided-calibration.md before using it. Use offline simulation first. Only run supervised ambient USB with confirmed vents and fan. The explicit -UntilDone mode runs until completion, manual stop or fault. The owner requires hardware control, characterization and documentation before reconstruction. Read docs/hardware.md and record evidence by function. Keep unknown codes raw. Defer reconstruction until that milestone is reviewed.
 
 ## Start each session
 

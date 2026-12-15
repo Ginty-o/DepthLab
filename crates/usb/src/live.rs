@@ -167,6 +167,23 @@ pub(crate) fn record(seconds: u64, sink: Raw<'_>) -> Result<()> {
 enum Tap<'a> {
     Raw(Raw<'a>),
     Sensors(&'a crate::session::Writer),
+    Guide(Raw<'a>, &'a std::sync::atomic::AtomicBool),
+}
+pub(crate) fn preview(
+    seconds: Option<u64>,
+    stop: &std::sync::atomic::AtomicBool,
+    sink: Raw<'_>,
+) -> Result<()> {
+    run(
+        None,
+        Light::Ambient,
+        false,
+        Default::default(),
+        Some(seconds.unwrap_or(0)),
+        Some(crate::steps::Plan::MotionChart),
+        Some(Tap::Guide(sink, stop)),
+    )
+    .map(|_| ())
 }
 pub(crate) fn sensors(seconds: u64, w: &crate::session::Writer) -> Result<()> {
     run(
@@ -235,12 +252,16 @@ fn run(
     const BLOCK: usize = 256 * 1024;
     const CAP: usize = 384 * BLOCK;
     let seconds = monitor.unwrap_or(0);
+    // Only supervised ambient guide sessions can omit a deadline.
+    let continuous =
+        matches!(tap, Some(Tap::Guide(..))) && monitor == Some(0) && light == Light::Ambient;
     let stop_file = if seconds >= 15 || tap.is_some() {
         std::env::var_os("DEPTHLAB_STOP_FILE").map(std::path::PathBuf::from)
     } else {
         None
     };
     let mut cancelled = false;
+    let mut requested = false;
     let mut stream = if tap.is_some() {
         Some(crate::stream::Stream::recording())
     } else {
@@ -343,18 +364,25 @@ fn run(
     let mut sizes = [vec![], vec![]];
     let mut next_progress = Duration::from_secs(1);
     let mut last_pairs = 0;
-    while t.elapsed()
-        < Duration::from_millis(if seconds > 0 {
-            seconds * 1000
-        } else if light == Light::Ambient {
-            2600
-        } else {
-            450
-        })
+    while (continuous
+        || t.elapsed()
+            < Duration::from_millis(if seconds > 0 {
+                seconds * 1000
+            } else if light == Light::Ambient {
+                2600
+            } else {
+                450
+            }))
         && (!interrupt || data[0].is_empty())
         && data[0].len() <= cap - BLOCK
         && data[1].len() <= CAP - BLOCK
     {
+        if let Some(Tap::Guide(_, flag)) = &tap
+            && flag.load(std::sync::atomic::Ordering::Relaxed)
+        {
+            requested = true;
+            break;
+        }
         if plan == Some(Plan::AutoExposure) {
             ae.advance(t.elapsed().as_millis(), data[0].len())?;
         }
@@ -455,7 +483,7 @@ fn run(
             }
         }
         for (i, ep) in eps.iter_mut().enumerate() {
-            let timeout = if seconds > 0 && i == 1 {
+            let timeout = if (continuous || seconds > 0) && i == 1 {
                 Duration::ZERO
             } else {
                 Duration::from_millis(1)
@@ -479,7 +507,7 @@ fn run(
                         return Err("Unexpected secondary input".into());
                     }
                     let bytes = &c.buffer[..c.actual_len];
-                    if let Some(Tap::Raw(sink)) = tap.as_mut() {
+                    if let Some(Tap::Raw(sink) | Tap::Guide(sink, _)) = tap.as_mut() {
                         sink(bytes)?;
                     }
                     s.push(bytes)?;
@@ -533,8 +561,23 @@ fn run(
     if fast {
         send(&h, PERIOD50)?;
     }
-    if seconds > 0 {
+    if continuous || seconds > 0 {
         crate::camera::cooling_to(&h, "stopped", writer)?;
+        if requested {
+            if let Some(s) = &stream {
+                println!(
+                    "guide stopped after {} ms {}",
+                    elapsed.as_millis(),
+                    s.summary()
+                );
+            }
+            return Ok(Burst {
+                data,
+                before,
+                after,
+                out: vec![],
+            });
+        }
         if cancelled {
             return Err("Stream cancelled by stop file".into());
         }

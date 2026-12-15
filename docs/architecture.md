@@ -58,3 +58,7 @@ session owns the DLFR0002 disk queue, native stream demultiplexing, replay and p
 ## E82 • Factory board
 
 core::board operates on grayscale planes. exstar::calibration owns cached camera transforms. usb::metadata validates fixed device fields. CLI board averages stationary planes and exports IDs. scripts/check-board.py provides an independent contour and projection check.
+
+## E83 • Guided calibration
+
+crates/calibration owns the board model, pose and joint fit, progress policy and offline CLI. apps/guide owns eframe presentation, simulation, bounded frame assembly, fit worker and CSV persistence. crates/core owns pixel detection and dim retries. usb::sdk::board_preview owns monitored ambient USB through the live stream. Keep display and nonlinear fitting off the acquisition thread. See [guide](guided-calibration.md).

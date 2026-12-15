@@ -58,8 +58,8 @@ fn rings(img: &[u8], w: usize, level: u8) -> Vec<Ring> {
             || top == 0
             || bot + 1 == h
             || r + 1 == w
-            || !(17..=145).contains(&dx)
-            || !(17..=145).contains(&dy)
+            || !(12..=145).contains(&dx)
+            || !(12..=145).contains(&dy)
             || dx.min(dy) * 10 < dx.max(dy) * 6
         {
             continue;
@@ -131,8 +131,19 @@ fn project(h: [f64; 8], [x, y]: Point) -> Point {
         (h[3] * x + h[4] * y + h[5]) / z,
     ]
 }
-fn assign(mut q: Vec<Ring>) -> Option<Vec<Point>> {
-    if !(40..=100).contains(&q.len()) {
+#[derive(Default, Clone, Copy, Debug)]
+pub struct Hint {
+    pub count: usize,
+    pub pitch: f64,
+    pub center: [f64; 2],
+    pub limits: [f64; 4],
+}
+#[cfg(test)]
+fn assign(q: Vec<Ring>) -> Option<Vec<Point>> {
+    match_rings(q, &mut Hint::default())
+}
+fn match_rings(mut q: Vec<Ring>, hint: &mut Hint) -> Option<Vec<Point>> {
+    if !(24..=100).contains(&q.len()) {
         return None;
     }
     q.sort_by(|a, b| a.d.total_cmp(&b.d));
@@ -204,6 +215,38 @@ fn assign(mut q: Vec<Ring>) -> Option<Vec<Point>> {
                     };
                     h = next;
                 }
+                if pairs.len() >= 24
+                    && pairs.len() > hint.count
+                    && [(11, top), (25, a), (27, mid), (30, b)]
+                        .iter()
+                        .all(|&(i, p)| pairs.contains(&(sites[i], p)))
+                {
+                    let center = project(h, [3., 2.]);
+                    let pitch = distance(project(h, [2.5, 2.]), project(h, [3.5, 2.]));
+                    let mut limits = [
+                        f64::INFINITY,
+                        f64::INFINITY,
+                        f64::NEG_INFINITY,
+                        f64::NEG_INFINITY,
+                    ];
+                    for &s in &sites {
+                        let [x, y] = project(h, s);
+                        limits = [
+                            limits[0].min(x),
+                            limits[1].min(y),
+                            limits[2].max(x),
+                            limits[3].max(y),
+                        ];
+                    }
+                    if pitch.is_finite() && pitch > 1. {
+                        *hint = Hint {
+                            count: pairs.len(),
+                            pitch,
+                            center,
+                            limits,
+                        };
+                    }
+                }
                 if pairs.len() == 40
                     && pairs[11].1 == top
                     && pairs[25].1 == a
@@ -221,8 +264,36 @@ fn assign(mut q: Vec<Ring>) -> Option<Vec<Point>> {
     }
     solution
 }
+/// Preserve two fractional bits on a second attempt with dim mono frames.
+/// Scaling after rounding the temporal average loses low contrast rings.
+pub fn dim_retry(sums: &[u16], frames: u16, width: usize, hint: &mut Hint) -> Option<Vec<Point>> {
+    if frames == 0 {
+        return None;
+    }
+    let n = u32::from(frames);
+    let fine: Vec<_> = sums
+        .iter()
+        .map(|&s| ((4 * u32::from(s) + n / 2) / n).min(255) as u8)
+        .collect();
+    let mut other = Hint::default();
+    let points = observe(
+        &fine,
+        width,
+        &[12, 14, 16, 18, 20, 22, 24, 26, 28, 30, 32, 34, 36, 38, 40],
+        &mut other,
+    );
+    if other.count > hint.count || points.is_some() {
+        *hint = other;
+    }
+    points
+}
 /// Single averaged plane in native pixel order. Reject partial patterns.
 pub fn detect(img: &[u8], w: usize, levels: &[u8]) -> Option<Vec<Point>> {
+    observe(img, w, levels, &mut Hint::default())
+}
+/// The best partial projective fit is for UI feedback only.
+pub fn observe(img: &[u8], w: usize, levels: &[u8], hint: &mut Hint) -> Option<Vec<Point>> {
+    *hint = Hint::default();
     if w < 3 || img.len() / w < 3 || !img.len().is_multiple_of(w) {
         return None;
     }
@@ -240,10 +311,43 @@ pub fn detect(img: &[u8], w: usize, levels: &[u8]) -> Option<Vec<Point>> {
         *pixel = ((sum(i - w) + 2 * sum(i) + sum(i + w) + 8) / 16) as u8;
     }
     let mut solutions = vec![];
+    let mut candidates = Vec::new();
     for &level in levels {
         let q = rings(&smooth, w, level);
-        if let Some(p) = assign(q) {
+        candidates.extend_from_slice(&q);
+        if let Some(p) = match_rings(q, hint) {
             solutions.push(p);
+        }
+    }
+    if solutions.is_empty() && !levels.is_empty() {
+        // Some rings have a different contrast or merge at high thresholds.
+        // Keep measured centers from different levels. Never fill a missing site.
+        let mut all: Vec<Vec<Ring>> = Vec::new();
+        for r in candidates {
+            if let Some(cluster) = all
+                .iter_mut()
+                .find(|g| distance(g[0].p, r.p) < 3. && (g[0].d - r.d).abs() < 7.)
+            {
+                cluster.push(r);
+            } else if all.len() < 400 {
+                all.push(vec![r])
+            }
+        }
+        for min in [2, 1] {
+            let unique = all
+                .iter()
+                .filter(|g| g.len() >= min)
+                .map(|g| Ring {
+                    d: g[g.len() / 2].d,
+                    p: std::array::from_fn(|k| {
+                        g.iter().map(|r| r.p[k]).sum::<f64>() / g.len() as f64
+                    }),
+                })
+                .collect();
+            if let Some(p) = match_rings(unique, hint) {
+                solutions.push(p);
+                break;
+            }
         }
     }
     let first = solutions.first()?;

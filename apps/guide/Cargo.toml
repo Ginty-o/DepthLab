@@ -1,0 +1,11 @@
+[package]
+name="depthlab-guide"
+version.workspace=true
+edition.workspace=true
+publish=false
+
+[dependencies]
+depthlab-calibration={path="../../crates/calibration"}
+depthlab-core={path="../../crates/core"}
+depthlab-usb={path="../../crates/usb"}
+eframe={version="0.37",default-features=false,features=["glow","default_fonts","x11"]}

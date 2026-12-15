@@ -68,7 +68,12 @@ pub fn run(path: &Path, out: &Path) -> Result<()> {
         } else {
             &[3, 4, 5, 6, 7, 8, 9, 10]
         };
-        let Some(points) = depthlab_core::board::detect(&avg, w, levels) else {
+        let Some(points) = depthlab_core::board::detect(&avg, w, levels).or_else(|| {
+            if k == 2 {
+                return None;
+            }
+            depthlab_core::board::dim_retry(&sums, 20, w, &mut Default::default())
+        }) else {
             eprintln!("channel={k} incomplete or ambiguous board");
             incomplete = true;
             continue;

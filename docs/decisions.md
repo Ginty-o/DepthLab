@@ -111,3 +111,7 @@ Keep USB and wireless codecs separate inside a common checksummed envelope. Pres
 ## E82 • Use geometric anchor selection
 
 A strict count of four large contours rejected a complete texture pattern in E82 C. Enumerate plausible anchor subsets with bounded candidate counts and require one full layout. Only use complete stationary views. Treat recovered pitch as provisional until independently measured. Use binary CCF as one generation and keep host and device metadata separate.
+
+## E83 • Flexible coverage and deferred application
+
+A strict ordered distance, first-frame tilt reference and extra hold rejected good captures during E83 C. Use disjoint bands in any order within each orientation and the median flat reference. Preserve every measured site requirement and final diversity checks. Retain CSVs for verified continuation. Separate the candidate solver from the device and keep vendor calibration untouched. Only the attended ambient guide supports an explicit open-ended session. No illumination or other experiment inherits it.

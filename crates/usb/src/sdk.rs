@@ -142,3 +142,28 @@ pub fn record(
     let tail = device.ambient(seconds, &mut |f| recorder.submit(f))?;
     recorder.finish(tail)
 }
+
+/// Active USB board preview with E70 ambient settings. The callback must never wait for display or disk.
+#[cfg(windows)]
+pub fn board_preview(
+    seconds: Option<u64>,
+    stop: &std::sync::atomic::AtomicBool,
+    mut sink: impl FnMut(Frame<'_>) -> Result<()>,
+) -> Result<()> {
+    use crate::{button::open_hid, camera::cooling, initialization, recording::Decoder};
+    if seconds.is_some_and(|s| !(3..=120).contains(&s)) {
+        return Err("preview duration outside 3–120 seconds".into());
+    }
+    initialization::idle()?;
+    cooling(&open_hid()?, "before")?;
+    initialization::idle()?;
+    if stop.load(std::sync::atomic::Ordering::Relaxed) {
+        return Ok(());
+    }
+    let mut decoder = Decoder::default();
+    let result = crate::live::preview(seconds, stop, &mut |b| decoder.push(b, &mut sink));
+    initialization::shutdown().map_err(|e| format!("shutdown {e}, preview={result:?}"))?;
+    cooling(&open_hid()?, "after")?;
+    initialization::idle()?;
+    result
+}

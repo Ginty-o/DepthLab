@@ -1,0 +1,238 @@
+//! Never block the USB thread on fitting or the UI.
+use depthlab_calibration::{fit, *};
+use depthlab_usb::recording::{Decoder, Frame};
+use std::{
+    collections::VecDeque,
+    io::Read,
+    path::Path,
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicBool, Ordering},
+        mpsc::{self, SyncSender},
+    },
+    thread,
+    time::Instant,
+};
+pub type Image = Arc<Mutex<Option<Vec<u8>>>>;
+pub struct Reading {
+    pub at: Instant,
+    pub views: Views,
+    pub hints: [depthlab_core::board::Hint; 3],
+    pub pose: Option<Pose>,
+    pub errors: [f64; 3],
+}
+type Stereo = (u32, Arc<Vec<u8>>, Arc<Vec<u8>>);
+type Planes = [Arc<Vec<u8>>; 3];
+type Window = VecDeque<Planes>;
+pub struct Feed {
+    pub stop: Arc<AtomicBool>,
+    pub image: Image,
+    pub rx: mpsc::Receiver<Reading>,
+    pub task: Option<thread::JoinHandle<std::result::Result<(), String>>>,
+}
+impl Drop for Feed {
+    fn drop(&mut self) {
+        self.stop.store(true, Ordering::Relaxed);
+        if let Some(t) = self.task.take() {
+            let _ = t.join();
+        }
+    }
+}
+pub(super) fn inspect(r: &Rig, q: &Window, at: Instant) -> Reading {
+    let mut hints = Default::default();
+    let hints: &mut [depthlab_core::board::Hint; 3] = &mut hints;
+    let views = std::array::from_fn(|k| {
+        let mut sum = vec![0u16; q[0][k].len()];
+        for triple in q {
+            for (s, p) in sum.iter_mut().zip(triple[k].iter()) {
+                *s += *p as u16
+            }
+        }
+        let n = q.len() as u16;
+        let avg = sum
+            .iter()
+            .map(|&s| ((s + n / 2) / n) as u8)
+            .collect::<Vec<_>>();
+        let (width, levels): (usize, &[u8]) = if k == 2 {
+            (1920, &[16, 20, 24, 28, 32, 36, 40])
+        } else {
+            (1536, &[4, 5, 6, 7, 8])
+        };
+        let mut v = depthlab_core::board::observe(&avg, width, levels, &mut hints[k])
+            .or_else(|| {
+                if k == 2 {
+                    return None;
+                }
+                depthlab_core::board::dim_retry(&sum, n, width, &mut hints[k])
+            })
+            .unwrap_or_default();
+        if k != 2 {
+            for p in &mut v {
+                p[1] += 1.
+            }
+        }
+        v
+    });
+    let pose = fit::locate(r, &views).ok();
+    let errors = pose.map_or([f64::INFINITY; 3], |p| fit::rms(r, p, &views));
+    Reading {
+        views,
+        hints: *hints,
+        pose,
+        errors,
+        at,
+    }
+}
+#[derive(Default)]
+struct Assemble {
+    left: Option<(u32, u32, Arc<Vec<u8>>)>,
+    pair: Option<Stereo>,
+    window: Window,
+}
+impl Assemble {
+    fn push(
+        &mut self,
+        f: Frame<'_>,
+        image: Option<&Image>,
+        out: Option<&SyncSender<(Instant, Window)>>,
+    ) -> Result<()> {
+        let mono = || Arc::new(f.packet[1536..1536 * 1264].to_vec());
+        match f.channel {
+            0 => {
+                self.left = Some((f.id, f.ticks, mono()));
+            }
+            1 => {
+                let (id, tick, l) = self.left.take().ok_or("missing left")?;
+                if id != f.id || tick != f.ticks {
+                    return Err("stereo mismatch".into());
+                }
+                self.pair = Some((tick, l, mono()));
+            }
+            2 => {
+                let Some((tick, l, r)) = self.pair.take() else {
+                    return Ok(());
+                };
+                let y = &f.packet[64..64 + 1920 * 1200];
+                if let Some(img) = image
+                    && let Ok(mut slot) = img.try_lock()
+                {
+                    *slot = Some(
+                        y.chunks_exact(3840)
+                            .rev()
+                            .flat_map(|row| {
+                                row[..1920]
+                                    .iter()
+                                    .rev()
+                                    .step_by(2)
+                                    .map(|x| x.saturating_mul(2))
+                            })
+                            .collect(),
+                    );
+                }
+                if f.ticks.wrapping_sub(tick) > 150 {
+                    self.window.clear();
+                    return Ok(());
+                }
+                if self.window.len() == 8 {
+                    self.window.pop_front();
+                }
+                self.window.push_back([l, r, Arc::new(y.to_vec())]);
+                if self.window.len() == 8
+                    && let Some(tx) = out
+                    && let Err(mpsc::TrySendError::Disconnected(_)) =
+                        tx.try_send((Instant::now(), self.window.clone()))
+                {
+                    return Err("detector stopped".into());
+                }
+            }
+            _ => return Err("unknown camera".into()),
+        }
+        Ok(())
+    }
+}
+pub fn replay(path: &Path, rig: &Rig, image: Option<&Image>) -> Result<Reading> {
+    let mut input = std::fs::File::open(path)?;
+    let mut b = vec![0; 262144];
+    let mut dec = Decoder::default();
+    let mut state = Assemble::default();
+    loop {
+        let n = input.read(&mut b)?;
+        if n == 0 {
+            break;
+        }
+        dec.push(&b[..n], |f| state.push(f, image, None))?;
+    }
+    if state.window.len() != 8 {
+        return Err("short recording".into());
+    }
+    Ok(inspect(rig, &state.window, Instant::now()))
+}
+#[cfg(windows)]
+pub fn start(rig: Rig, seconds: Option<u64>) -> Feed {
+    let stop = Arc::new(AtomicBool::new(false));
+    let flag = stop.clone();
+    let image = Image::default();
+    let sink = image.clone();
+    let (tx, rx) = mpsc::sync_channel(2);
+    let task = thread::spawn(move || {
+        let (send, receive) = mpsc::sync_channel::<(Instant, Window)>(1);
+        let fit = thread::spawn(move || {
+            for (at, q) in receive {
+                let _ = tx.try_send(inspect(&rig, &q, at));
+            }
+        });
+        let mut state = Assemble::default();
+        let result = depthlab_usb::sdk::board_preview(seconds, &flag, |f| {
+            state.push(f, Some(&sink), Some(&send))
+        })
+        .map_err(|e| e.to_string());
+        drop(send);
+        let fit_result = fit.join();
+        result?;
+        fit_result.map_err(|_| "fit thread failed".to_string())
+    });
+    Feed {
+        stop,
+        image,
+        rx,
+        task: Some(task),
+    }
+}
+
+impl Reading {
+    pub fn range(&self, rig: &Rig) -> Option<f64> {
+        if let Some(p) = self.pose {
+            return Some(p[5]);
+        }
+        let mut estimates: Vec<_> = self
+            .hints
+            .iter()
+            .enumerate()
+            .filter(|(_, h)| h.count >= 24)
+            .map(|(i, h)| PITCH * rig.lenses[i][0] / h.pitch)
+            .filter(|z| (120.0..900.).contains(z))
+            .collect();
+        estimates.sort_by(f64::total_cmp);
+        estimates.get(estimates.len() / 2).copied()
+    }
+    pub fn framing(&self) -> String {
+        for (i, h) in self.hints.iter().enumerate() {
+            if h.count < 24 {
+                continue;
+            }
+            let [x, y, u, v] = h.limits;
+            let (w, t) = if i == 2 {
+                (1920., 1200.)
+            } else {
+                (1536., 1263.)
+            };
+            let margin = h.pitch * 0.17;
+            for (room, dir) in [(x, "left"), (y, "up"), (w - u, "right"), (t - v, "down")] {
+                if room < margin {
+                    return format!("Move board {dir} in the preview");
+                }
+            }
+        }
+        "Center the board and hold still".into()
+    }
+}
