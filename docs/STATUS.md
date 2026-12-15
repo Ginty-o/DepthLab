@@ -38,4 +38,4 @@ E48 · At the 326 mm setup texture 2000 gave highest checker contrast twice. See
 
 E49 · Owner completed EXStar board and separate white balance calibration. See [calibration observations](calibration.md) before using cached files. Binary poses changed while readable files lagged. Next verify read-only gain retrieval after vendor release of USB. No independent device writes.
 
-E50 · B2.6 direct in-stream read verified twice, 107/128/100 versus E49 immediate 113/128/105. Idle status 252. See camera.md. Await owner power cycle for cold comparison. EXStar closed, camera stopped.
+E50 · B2.6 direct in-stream read verified twice, 107/128/100 versus E49 immediate 113/128/105. Idle status 252. See camera.md. Owner power cycle verified. Four sessions returned identical RGB bytes on 20/20 live reads. Saved device calibration remains unverified. 39 offline tests passed. EXStar closed, camera stopped.
