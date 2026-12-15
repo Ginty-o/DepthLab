@@ -13,9 +13,15 @@ fn residual(rig: &Rig, pose: Pose, data: &Views) -> DVector<f64> {
             .map(|(a, b)| if b.is_nan() { 0. } else { a - b }),
     )
 }
+pub fn peak_error(rig: &Rig, pose: Pose, data: &Views) -> f64 {
+    residual(rig, pose, data).amax()
+}
 pub fn rms(rig: &Rig, pose: Pose, data: &Views) -> [f64; 3] {
     let r = residual(rig, pose, data);
-    std::array::from_fn(|i| (r.rows(i * 80, 80).norm_squared() / 40.).sqrt())
+    std::array::from_fn(|i| {
+        let n = data[i].iter().filter(|p| p[0].is_finite()).count();
+        (r.rows(i * 80, 80).norm_squared() / n as f64).sqrt()
+    })
 }
 fn shift(r: &mut Rig, i: usize, d: f64) {
     if i < 27 {
@@ -121,9 +127,43 @@ fn optimize(
     }
     Err(format!("iteration limit, shared={shared}, SSE={best}").into())
 }
-fn check(v: &Views) -> Result<()> {
-    if v.iter().any(|c| c.len() != 40) || v.iter().flatten().flatten().any(|x| !x.is_finite()) {
-        return Err("need 40 finite sites per camera".into());
+// A pair of NaNs is an explicit mask. Never infer ID from a shortened list.
+pub fn check(v: &Views) -> Result<()> {
+    let grid = depthlab_core::board::grid();
+    let mut common = [true; 40];
+    for c in v {
+        if c.len() != 40 {
+            return Err("need exactly 40 ID slots".into());
+        }
+        let mut quadrants = [0; 4];
+        let mut count = 0;
+        for (i, &[x, y]) in c.iter().enumerate() {
+            if x.is_nan() && y.is_nan() {
+                common[i] = false;
+                continue;
+            }
+            if !x.is_finite() || !y.is_finite() {
+                return Err("invalid marker coordinates".into());
+            }
+            count += 1;
+            let [u, w] = grid[i];
+            if u != 3. && w != 2. {
+                quadrants[usize::from(u > 3.) + 2 * usize::from(w > 2.)] += 1;
+            }
+        }
+        if count < 28
+            || quadrants.contains(&0)
+            || [11, 25, 27, 30]
+                .iter()
+                .filter(|&&i| c[i][0].is_finite())
+                .count()
+                < 3
+        {
+            return Err("insufficient distributed markers or anchors".into());
+        }
+    }
+    if common.iter().filter(|&&x| x).count() < 18 {
+        return Err("too few shared IDs".into());
     }
     Ok(())
 }
@@ -210,7 +250,7 @@ pub fn solve(seed: &Rig, views: &[Views]) -> Result<Profile> {
 pub fn solve_with_policy(seed: &Rig, views: &[Views], fixed_radial: bool) -> Result<Profile> {
     seed.validate()?;
     if !(12..=40).contains(&views.len()) {
-        return Err("need 12–40 distinct full-board views".into());
+        return Err("need 12–40 distinct board views".into());
     }
     let initial = views
         .iter()

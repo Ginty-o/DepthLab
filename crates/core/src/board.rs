@@ -1,4 +1,7 @@
 //! E70 ring board. IDs are local row-major site indices in upright board order.
+#[path = "board_tracking.rs"]
+mod tracking;
+pub use tracking::follow;
 type Point = [f64; 2];
 pub fn grid() -> Vec<Point> {
     let mut sites = Vec::new();
@@ -80,6 +83,7 @@ fn rings(img: &[u8], w: usize, level: u8) -> Vec<Ring> {
         if img[p[1].round() as usize * w + p[0].round() as usize] <= level {
             continue;
         }
+        let p = tracking::center(&bounds[..dy], top, l, dx, p);
         out.push(Ring {
             p,
             d: (area * 4. / std::f64::consts::PI).sqrt(),
@@ -309,7 +313,7 @@ pub fn dim_retry(sums: &[u16], frames: u16, width: usize, hint: &mut Hint) -> Op
 pub fn detect(img: &[u8], w: usize, levels: &[u8]) -> Option<Vec<Point>> {
     observe(img, w, levels, &mut Hint::default())
 }
-/// The best partial projective fit is for UI feedback only.
+/// Partial fits require separate multi-camera validation before use.
 pub fn observe(img: &[u8], w: usize, levels: &[u8], hint: &mut Hint) -> Option<Vec<Point>> {
     *hint = Hint::default();
     if w < 3 || img.len() / w < 3 || !img.len().is_multiple_of(w) {
@@ -447,6 +451,16 @@ mod tests {
             }
         }
         let p = detect(&img, 700, &[60, 90, 115]).unwrap();
+        let mut clipped = img.clone();
+        let [u, v] = rings[11].p;
+        for row in clipped.chunks_mut(700).skip(v as usize - 22).take(45) {
+            row[u as usize - 22..u as usize + 23].fill(180);
+        }
+        let prior: Vec<_> = rings.iter().map(|r| [r.p[0] + 4., r.p[1] - 6.]).collect();
+        let h = follow(&clipped, 700, &[90], &prior).unwrap();
+        assert_eq!(h.count, 39);
+        assert!(h.measured[11].is_none());
+        assert!(follow(&vec![180; 700 * 600], 700, &[90], &prior).is_none());
         assert_eq!(p.len(), 40);
         for (actual, expected) in p.into_iter().zip(rings) {
             assert!(distance(actual, expected.p) < 0.1);

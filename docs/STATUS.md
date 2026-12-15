@@ -1,6 +1,10 @@
 # Handoff · 2026-12-15
 
-## Current handoff • E86
+## Current handoff • E87
+
+[C5 and C6](partial-board.md) passed offline checks. Windows and the Rust CLI saw no scanner via USB at preflight. Next verify stationary white samples and time a supervised sweep. Preserve FAST.
+
+## Previous handoff • E86
 
 [Steady white](steady-white.md) completed all 15 views in 84.111 s. Light off and quiet USB confirmed. Keep FAST. Improve partial-view feedback for the left tilt before retiming.
 

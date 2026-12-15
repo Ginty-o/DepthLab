@@ -116,6 +116,9 @@ impl Rig {
     }
     pub fn seed_pose(&self, v: &Views) -> Pose {
         let l = self.lenses[0];
+        if [0, 6, 19].iter().any(|&i| v[0][i][0].is_nan()) {
+            return [0., -5f64.to_radians(), 0., 20., 0., 375.];
+        }
         let a = v[0][0];
         let b = v[0][6];
         let z = 6. * PITCH * l[0] / (a[0] - b[0]).hypot(a[1] - b[1]);
@@ -139,9 +142,12 @@ pub fn load(path: &Path) -> Result<Views> {
     let mut v: Views = Default::default();
     for (k, view) in v.iter_mut().enumerate() {
         for (id, [x, y]) in depthlab_core::board::grid().into_iter().enumerate() {
-            let row = lines
-                .next()
-                .ok_or("incomplete board")?
+            let line = lines.next().ok_or("incomplete board")?;
+            if line == format!("{k},{id},{x},{y},,") {
+                view.push([f64::NAN; 2]);
+                continue;
+            }
+            let row = line
                 .split(',')
                 .map(str::parse::<f64>)
                 .collect::<std::result::Result<Vec<_>, _>>()?;
@@ -163,9 +169,11 @@ pub fn load(path: &Path) -> Result<Views> {
     if lines.next().is_some() {
         return Err("extra marker rows".into());
     }
+    fit::check(&v)?;
     Ok(v)
 }
 pub fn save(path: &Path, v: &Views) -> Result<()> {
+    fit::check(v)?;
     let mut csv = String::from("channel,id,grid_x,grid_y,u,v\n");
     for (k, view) in v.iter().enumerate() {
         if view.len() != 40 {
@@ -176,6 +184,10 @@ pub fn save(path: &Path, v: &Views) -> Result<()> {
             .zip(view)
             .enumerate()
         {
+            if u.is_nan() {
+                csv.push_str(&format!("{k},{i},{x},{y},,\n"));
+                continue;
+            }
             csv.push_str(&format!("{k},{i},{x},{y},{u:.6},{w:.6}\n"));
         }
     }
@@ -214,7 +226,52 @@ mod tests {
         }
     }
     #[test]
-    fn partial_display_cannot_be_calibration_input() {
+    fn masked_board_roundtrip_and_weight() {
+        let rig = synthetic::reference();
+        let pose = synthetic::poses()[1];
+        let mut v = rig.predict(pose);
+        for i in [0, 6, 19, 39] {
+            v[0][i] = [f64::NAN; 2];
+        }
+        let path = std::env::temp_dir().join(format!(
+            "depthlab-mask-{}-{}.csv",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        save(&path, &v).unwrap();
+        let back = load(&path).unwrap();
+        std::fs::remove_file(path).unwrap();
+        assert!(back[0][6][0].is_nan());
+        let p = fit::locate(&rig, &back).unwrap();
+        assert!((translation(pose) - translation(p)).norm() < 0.001);
+        v[0][1][0] += 6.;
+        assert!((fit::rms(&rig, pose, &v)[0] - 1.).abs() < 1e-8);
+        v[0][0][0] = 1.;
+        assert!(fit::check(&v).is_err());
+    }
+    #[test]
+    fn reject_poor_masks() {
+        let mut v = synthetic::samples(0.).remove(0);
+        for i in [11, 25] {
+            v[2][i] = [f64::NAN; 2];
+        }
+        assert!(fit::check(&v).is_err());
+        let mut v = synthetic::samples(0.).remove(0);
+        for (k, c) in v.iter_mut().enumerate() {
+            c[k * 8..k * 8 + 8].fill([f64::NAN; 2]);
+        }
+        assert!(fit::check(&v).is_err());
+        let mut v = synthetic::samples(0.).remove(0);
+        for i in [0, 1, 2, 7, 8, 9, 10] {
+            v[1][i] = [f64::NAN; 2];
+        }
+        assert!(fit::check(&v).is_err());
+    }
+    #[test]
+    fn truncated_ids_cannot_be_calibration_input() {
         let r = synthetic::reference();
         let p = synthetic::poses()[4];
         let mut views = r.predict(p);

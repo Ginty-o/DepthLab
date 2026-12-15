@@ -2,10 +2,11 @@
 use super::*;
 use std::sync::Arc;
 pub fn run() -> Result<()> {
-    raster(false)?;
-    raster(true)
+    raster(false, false)?;
+    raster(true, false)?;
+    raster(true, true)
 }
-fn raster(shadow: bool) -> Result<()> {
+fn raster(shadow: bool, partial: bool) -> Result<()> {
     let r = synthetic::reference();
     let mut views = vec![];
     let mut coverage = Progress::default();
@@ -20,6 +21,9 @@ fn raster(shadow: bool) -> Result<()> {
             };
             let mut img = vec![19 * gain; w * h];
             for (id, &[u, v]) in points[k].iter().enumerate() {
+                if partial && [0, 6, 19, 33, 39, 2, 36].contains(&id) && id % 3 != k {
+                    continue;
+                }
                 let v = v - f64::from(k != 2);
                 let radius = if [11, 25, 27, 30].contains(&id) {
                     8.6
@@ -29,7 +33,9 @@ fn raster(shadow: bool) -> Result<()> {
                     / p[5];
                 for y in ((v - radius - 1.) as usize)..((v + radius + 2.) as usize).min(h) {
                     for x in ((u - radius - 1.) as usize)..((u + radius + 2.) as usize).min(w) {
-                        let d = (x as f64 - u).hypot(y as f64 - v) / radius;
+                        let d = (x as f64 - u)
+                            .hypot((y as f64 - v) * if partial { 1.25 } else { 1. })
+                            / radius;
                         if d <= 1. {
                             img[y * w + x] = if d < 0.59 { 10 * gain } else { 2 * gain };
                         }
@@ -72,9 +78,51 @@ fn raster(shadow: bool) -> Result<()> {
     }
     let candidate = fit::solve(&synthetic::seed(), &views)?;
     println!(
-        "raster shadow={shadow} poses={} fit={:?}",
+        "raster shadow={shadow} partial={partial} poses={} fit={:?}",
         views.len(),
         candidate.training_rms
     );
     Ok(())
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn moving_board_masks_and_replacement() {
+        let rig = synthetic::reference();
+        let mut g = Progress::default();
+        let mut selection = quality::Selection::default();
+        let mut frames = 0;
+        for k in [0, 3, 1, 4, 2] {
+            let [x, y] = angles(k);
+            for step in 0usize..=25 {
+                frames += 1;
+                let z = if k % 2 == 0 {
+                    310. + step as f64 * 5.
+                } else {
+                    435. - step as f64 * 5.
+                };
+                let p = [x.to_radians(), (y - 5.).to_radians(), 0., 15., 0., z];
+                let mut v = rig.predict(p);
+                for (c, points) in v.iter_mut().enumerate() {
+                    for (id, point) in points.iter_mut().enumerate() {
+                        if (id + step + c).is_multiple_of(8) && ![11, 25, 27, 30].contains(&id) {
+                            *point = [f64::NAN; 2];
+                        }
+                    }
+                }
+                let fitted = fit::locate(&rig, &v).unwrap();
+                let e = fit::rms(&rig, fitted, &v);
+                assert!(e.iter().all(|&x| x < 0.001));
+                if g.hint(fitted).is_none() {
+                    g.saved.push(fitted);
+                    selection.record(e, &v);
+                } else {
+                    selection.consider(&mut g, fitted, e, &v);
+                }
+            }
+        }
+        assert_eq!(frames, 130);
+        assert_eq!(g.counts(), [3; 5]);
+    }
 }

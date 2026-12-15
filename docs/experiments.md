@@ -454,3 +454,7 @@ E85 A ran with vendor processes absent, SuperSpeed USB, monitored cooling, 15 po
 ## E86 · [Steady white](steady-white.md)
 
 E86 A used USB with EXStar closed. 15/15 in 84.111 s, normal white shutdown confirmed, both inputs quiet. See the linked report for commands, temperatures and holdouts.
+
+## E87 · [Partial boards](partial-board.md)
+
+Offline C5/C6 passed three raster sweeps, four real replays including two clipped boards, and the masked E86 solve. No USB device at initial preflight. See the report for evidence and reproduction.

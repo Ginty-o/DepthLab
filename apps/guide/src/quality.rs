@@ -9,12 +9,15 @@ pub struct Selection {
 fn worst(e: [f64; 3]) -> f64 {
     e.into_iter().fold(0., f64::max)
 }
+fn score(e: [f64; 3], v: &Views) -> f64 {
+    worst(e) + v.iter().flatten().filter(|p| p[0].is_nan()).count() as f64 * 0.012
+}
 impl Selection {
-    pub fn record(&mut self, e: [f64; 3]) {
-        self.scores.push(worst(e));
+    pub fn record(&mut self, e: [f64; 3], v: &Views) {
+        self.scores.push(score(e, v));
     }
     pub fn consider(&mut self, g: &mut Progress, p: Pose, e: [f64; 3], views: &Views) {
-        let score = worst(e);
+        let score = score(e, views);
         if g.saved.len() != self.scores.len() || score > 1.8 {
             return;
         }
@@ -74,7 +77,7 @@ pub fn finish(folder: &Path, rig: &Rig, selection: &Selection) -> Result<String>
     }
     let profile = candidate?;
     let mut report = String::from(
-        "# Calibration quality\n\nImage residuals in pixels. Candidate only. No physical accuracy claim.\n\n|Pose|Depth (native)|Pitch °|Yaw °|Left|Right|Color|Retake used|\n|---|---|---|---|---|---|---|---|\n",
+        "# Calibration quality\n\nImage residuals in pixels. Candidate only. No physical accuracy claim.\n\n|Pose|Depth (native)|Pitch °|Yaw °|Left|Right|Color|Retake used|Measured L/R/C|\n|---|---|---|---|---|---|---|---|---|\n",
     );
     let mut peak = (0., 0);
     let mut lo = [f64::INFINITY; 3];
@@ -95,12 +98,14 @@ pub fn finish(folder: &Path, rig: &Rig, selection: &Selection) -> Result<String>
         }
         writeln!(
             report,
-            "|{}|{:.1}|{x:.1}|{y:.1}|{:.3}|{:.3}|{:.3}|{used}|",
+            "|{}|{:.1}|{x:.1}|{y:.1}|{:.3}|{:.3}|{:.3}|{used}|{:?}|",
             i + 1,
             p[5],
             errors[0],
             errors[1],
-            errors[2]
+            errors[2],
+            v.each_ref()
+                .map(|c| c.iter().filter(|p| p[0].is_finite()).count())
         )?;
     }
     let [l, r, c] = profile.training_rms;
@@ -141,7 +146,7 @@ mod tests {
         let mut p = [0., -5_f64.to_radians(), 0., 0., 0., 350.];
         let mut g = Progress { saved: vec![p] };
         let r = synthetic::reference();
-        s.record([1.; 3]);
+        s.record([1.; 3], &r.predict(p));
         p[5] = 346.;
         s.consider(&mut g, p, [0.5; 3], &r.predict(p));
         assert!(s.upgrades.is_empty());

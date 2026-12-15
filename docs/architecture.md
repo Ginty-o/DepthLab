@@ -74,3 +74,7 @@ The guide controls live USB through GuideControl. The acquisition thread alone s
 ## E86 · [Steady white](steady-white.md)
 
 GuideLight selects ambient, a board pulse or steady white. The UI sends a heartbeat. The USB loop owns the light lifetime and requests shutdown on completion or stale heartbeat.
+
+## E87 · [Partial boards](partial-board.md)
+
+The core detector refines ellipses and recovers IDs. The guide keeps a short pose prior and bounded private samples. Calibration owns mask validation, serialization and scoring.

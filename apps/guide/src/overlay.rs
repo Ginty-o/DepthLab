@@ -154,6 +154,31 @@ pub fn paint(ui: &mut Ui, a: &App) {
         font,
         Color32::WHITE,
     );
+    if let Some(r) = &a.last {
+        for (i, name) in ["Left", "Right", "Color"].iter().enumerate() {
+            let at = rect.right_top() + vec2(-68., 75. + i as f32 * 30.) * scale;
+            let count = r.hints[i].count;
+            let color = if count < 28 {
+                Color32::LIGHT_RED
+            } else if r.errors[i] <= 1.8 {
+                ACTIVE
+            } else {
+                Color32::YELLOW
+            };
+            p.rect_filled(
+                Rect::from_center_size(at, vec2(116., 28.) * scale),
+                4.,
+                dark,
+            );
+            p.text(
+                at,
+                Align2::CENTER_CENTER,
+                format!("{name} {count}/40"),
+                FontId::monospace(15. * scale),
+                color,
+            );
+        }
+    }
     let at = rect.right_top() + vec2(-68., 31.) * scale;
     p.rect_filled(
         Rect::from_center_size(at, vec2(116., 40.) * scale),

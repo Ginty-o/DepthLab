@@ -2,7 +2,7 @@
 
 Read [calibration feedback](calibration-feedback.md) for E85 startup, automatic retakes, sound, quality.md and the supervised white-light option.
 
-DepthLab has an ambient USB capture guide and an offline candidate solver. The approximate distances and slopes are our own choices based on the owner's workflow description. EXStar's earlier calibration logs contain optical activity and a separate white-reference phase. The guide keeps the emitters off. It never uploads calibration or changes a vendor file.
+DepthLab has an ambient USB capture guide and an offline candidate solver. The approximate distances and slopes are our own choices based on the owner's workflow description. EXStar's earlier calibration logs contain optical activity and a separate white-reference phase. Ambient mode keeps the emitters off. It never uploads calibration or changes a vendor file.
 
 ## Use the guide
 
@@ -19,7 +19,7 @@ From the repository root on Windows, build with `cargo build --workspace --relea
 
 ## How acceptance works
 
-Three parallel detectors average the latest two frames per camera. A rendezvous channel skips stale work. A partial fit with at least 24 observed marker IDs and under 3 px pooled error can drive the overlay. A faded dot may persist for up to 450 ms. Only fresh 40-site grids in all three cameras qualify for saving. Skip results over 800 ms or above 1.8 px RMS in any camera.
+Three parallel detectors average the latest two frames per camera. A rendezvous channel skips stale work. A partial fit with at least 24 observed marker IDs and under 3 px pooled error can drive the overlay. A faded dot may persist for up to 450 ms. E87 accepts distributed partial grids under the [C5/C6 checks](partial-board.md). Skip results over 800 ms or above 1.8 px RMS in any camera.
 
 Flat accepts up to 14° on either axis relative to the approximate optical bisector. Its ranges are 285–347, 347–408 and 408–500, with at least 12 depth units between accepted views. The median flat orientation sets zero. The largest absolute pitch or yaw component selects a quadrant at 6–28°. In each quadrant accept 285–365, 333–423 and 390–500 with at least 20 depth units between observations. Overlap goes to the nearest eligible unused nominal ring. No countdown. Preserve the final solver coverage checks.
 
@@ -71,7 +71,7 @@ For a closed window, use `& $guide validate-session $seed local/board01` offline
 
 C3 fits board poses with the left camera fixed. The model uses centered, flipped E82 grid coordinates at provisional pitch 32. XYZ Euler rotations use radians. Extrinsics map left points via R X + t. Camera parameters are fx, fy, cx, cy, k1, k2, p1, p2, k3 with zero skew. The cached E49 FAST files supply initialization. Inspect fits all cameras jointly, so residuals differ from an E82 left-only pose check.
 
-C4 jointly fits 39 shared parameters plus six per view by damped least squares. Require 12–40 complete distinct views. Check approximate spread on initialization and final coverage of at least 60 depth units and 0.18 radians about each tilt axis. Check convergence, plausible parameters, RMS at most 2 pixels per image and maximum absolute component 6 pixels. Candidate JSON uses a fresh path. Keep separate unseen board poses and an independently measured reference for comparison before considering any use. Low image error alone cannot establish physical scale. Laser planes, white balance, IMU alignment, optical synchronization and reconstruction are outside this fit.
+C4 jointly fits 39 shared parameters plus six per view by damped least squares. Require 12–40 distinct validated views. Check approximate spread on initialization and final coverage of at least 60 depth units and 0.18 radians about each tilt axis. Check convergence, plausible parameters, RMS at most 2 pixels per image and maximum absolute component 6 pixels. Candidate JSON uses a fresh path. Keep separate unseen board poses and an independently measured reference for comparison before considering any use. Low image error alone cannot establish physical scale. Laser planes, white balance, IMU alignment, optical synchronization and reconstruction are outside this fit.
 
 ## E83 evidence
 

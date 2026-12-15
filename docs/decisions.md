@@ -127,3 +127,7 @@ E22 health traffic can induce a busy interval. Sample only after idle and owners
 ## E86 · [Steady white](steady-white.md)
 
 Offer steady white explicitly to maintain visible contrast through tracking gaps. Leave ambient as default and keep FAST because older images scored better with it.
+
+## E87 · [Partial boards](partial-board.md)
+
+Accept distributed measured subsets to avoid losing a pose over edge clipping. Keep all ID slots, ignore missing residuals and reject weak geometry. Keep FAST after holdout regression.

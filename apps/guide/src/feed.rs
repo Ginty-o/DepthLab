@@ -75,6 +75,10 @@ fn normalize(image: &[u8], w: usize) -> Vec<u8> {
     out
 }
 pub(super) fn inspect(r: &Rig, q: &Window, at: Instant) -> Reading {
+    tracked_inspect(r, q, at, None)
+}
+fn tracked_inspect(r: &Rig, q: &Window, at: Instant, prior: Option<Pose>) -> Reading {
+    let expected = prior.map(|p| r.predict(p));
     let detect = |k: usize| {
         let mut hint = depthlab_core::board::Hint::default();
         let mut sum = vec![0u16; q[0][k].len()];
@@ -88,7 +92,25 @@ pub(super) fn inspect(r: &Rig, q: &Window, at: Instant) -> Reading {
             .iter()
             .map(|&s| ((s + n / 2) / n) as u8)
             .collect::<Vec<_>>();
-        let (width, levels): (usize, &[u8]) = if k == 2 {
+        let scaled;
+        let (width, levels): (usize, &[u8]) = if k == 2 && {
+            let mut hist = [0usize; 256];
+            for &x in avg.iter().step_by(127) {
+                hist[x as usize] += 1;
+            }
+            let mut n = 0;
+            let bg = hist
+                .iter()
+                .position(|v| {
+                    n += v;
+                    n * 127 * 5 >= avg.len() * 4
+                })
+                .unwrap_or(255);
+            scaled = [21, 28, 35, 42, 49, 56].map(|p| (bg * p / 100) as u8);
+            bg >= 110
+        } {
+            (1920, &scaled)
+        } else if k == 2 {
             (1920, &[16, 20, 24, 28, 32, 36, 40])
         } else {
             (1536, &[4, 5, 6, 7, 8])
@@ -114,6 +136,27 @@ pub(super) fn inspect(r: &Rig, q: &Window, at: Instant) -> Reading {
                 points
             })
             .unwrap_or_default();
+        let mut recovered = false;
+        if v.is_empty()
+            && hint.count < 28
+            && let Some(ref predictions) = expected
+        {
+            let prior: Vec<_> = predictions[k]
+                .iter()
+                .map(|&[x, y]| [x, y - f64::from(k != 2)])
+                .collect();
+            if let Some(h) = depthlab_core::board::follow(&avg, width, levels, &prior) {
+                recovered = true;
+                hint = h;
+            }
+        }
+        if v.is_empty() && ((24..40).contains(&hint.count) || recovered) {
+            v = hint
+                .measured
+                .iter()
+                .map(|p| p.unwrap_or([f64::NAN; 2]))
+                .collect();
+        }
         if k != 2 {
             for p in &mut v {
                 p[1] += 1.
@@ -129,7 +172,9 @@ pub(super) fn inspect(r: &Rig, q: &Window, at: Instant) -> Reading {
     });
     let hints = std::array::from_fn(|i| results[i].1);
     let views = results.map(|x| x.0);
-    let pose = fit::locate(r, &views).ok();
+    let pose = fit::locate(r, &views)
+        .ok()
+        .filter(|&p| fit::peak_error(r, p, &views) <= 6.);
     let luma = q.back().unwrap()[2]
         .iter()
         .step_by(67)
@@ -234,7 +279,12 @@ pub fn replay(path: &Path, rig: &Rig, image: Option<&Image>) -> Result<Reading> 
     Ok(inspect(rig, &state.window, Instant::now()))
 }
 #[cfg(windows)]
-pub fn start(rig: Rig, seconds: Option<u64>, light: depthlab_usb::sdk::GuideLight) -> Feed {
+pub fn start(
+    rig: Rig,
+    seconds: Option<u64>,
+    light: depthlab_usb::sdk::GuideLight,
+    folder: std::path::PathBuf,
+) -> Feed {
     let stop = Arc::new(depthlab_usb::sdk::GuideControl {
         light,
         ..Default::default()
@@ -246,10 +296,24 @@ pub fn start(rig: Rig, seconds: Option<u64>, light: depthlab_usb::sdk::GuideLigh
     let task = thread::spawn(move || {
         let (send, receive) = mpsc::sync_channel::<(Instant, Window)>(0);
         let fit = thread::spawn(move || {
+            let mut prior: Option<(Instant, Pose)> = None;
+            let mut samples = super::samples::Sampler::new(folder);
             for (at, q) in receive {
                 let mut q = q;
                 q.drain(..q.len() - 2);
-                let _ = tx.try_send(inspect(&rig, &q, at));
+                let recent = prior
+                    .filter(|(t, _)| at.duration_since(*t).as_millis() < 350)
+                    .map(|x| x.1);
+                let reading = tracked_inspect(&rig, &q, at, recent);
+                if let Some(p) = reading.pose
+                    && reading.errors.iter().all(|x| *x <= 1.8)
+                {
+                    prior = Some((at, p));
+                }
+                if light == depthlab_usb::sdk::GuideLight::SteadyWhite {
+                    samples.offer(&reading, &q);
+                }
+                let _ = tx.try_send(reading);
             }
         });
         let mut state = Assemble {

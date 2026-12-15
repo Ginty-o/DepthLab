@@ -2,6 +2,7 @@ use depthlab_usb::sdk::GuideLight;
 mod feed;
 mod overlay;
 mod quality;
+mod samples;
 mod simulation;
 use depthlab_calibration::{guide::*, *};
 use eframe::egui::*;
@@ -44,7 +45,12 @@ impl App {
         self.last = None;
         self.texture = None;
         self.paused = false;
-        self.feed = Some(feed::start(self.rig.clone(), self.seconds, self.light));
+        self.feed = Some(feed::start(
+            self.rig.clone(),
+            self.seconds,
+            self.light,
+            self.folder.clone(),
+        ));
     }
     fn stop(&mut self) {
         if let Some(f) = &self.feed {
@@ -173,12 +179,17 @@ impl App {
                 self.coverage.hint(p)
             }
         } else {
+            let direction = if reading
+                .display
+                .is_some_and(|p| self.coverage.offset(p).iter().any(|x| x.abs() > 17.))
+            {
+                "Ease tilt slightly and recenter".into()
+            } else {
+                reading.framing()
+            };
             Some(format!(
                 "{} · L {}   R {}   Color {}",
-                reading.framing(),
-                counts[0],
-                counts[1],
-                counts[2]
+                direction, counts[0], counts[1], counts[2]
             ))
         };
         if let Some(s) = hint {
@@ -196,7 +207,7 @@ impl App {
                 Ok(()) => {
                     if let Some(p) = reading.pose {
                         self.coverage.saved.push(p);
-                        self.selection.record(reading.errors);
+                        self.selection.record(reading.errors, &reading.views);
                     }
                     if self.audio
                         && self.coverage.counts().iter().filter(|&&n| n == 3).count()
@@ -367,6 +378,9 @@ fn main() -> Result<()> {
         quality::finish(Path::new(&a[3]), &rig, &Default::default())?;
         return Ok(());
     }
+    if a[1] == "samples" {
+        return samples::replay(&rig, Path::new(&a[3]));
+    }
     if a[1] == "check" {
         for p in &a[3..] {
             let now = Instant::now();
@@ -426,11 +440,8 @@ fn main() -> Result<()> {
     };
     let mut selection = quality::Selection::default();
     for (i, &p) in coverage.saved.iter().enumerate() {
-        selection.record(fit::rms(
-            &rig,
-            p,
-            &load(&folder.join(format!("pose-{:02}.csv", i + 1)))?,
-        ));
+        let v = load(&folder.join(format!("pose-{:02}.csv", i + 1)))?;
+        selection.record(fit::rms(&rig, p, &v), &v);
     }
     let example = if review {
         let image = feed::Image::default();
