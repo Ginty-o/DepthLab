@@ -206,7 +206,8 @@ impl Native {
         if self.frames < 3 {
             return Err("need at least 3 observations".into());
         }
-        self.volume.finish(&self.gpu.device, &self.gpu.queue, 2.)
+        self.volume
+            .finish(&self.gpu.device, &self.gpu.queue, self.frames)
     }
 }
 pub fn rotation([x, y, z, w]: [f32; 4]) -> nalgebra::UnitQuaternion<f32> {

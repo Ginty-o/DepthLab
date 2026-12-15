@@ -68,3 +68,7 @@ Finish and --mesh use extra low-contrast and horizontal scale hypotheses. Live r
 ## E107 - D10.6 through D10.8 native detail
 
 After single-take Finish, pick two corners on the displayed surface and use Fine crop. See [offline workflow and CLI](native.md) for bounds, pitch, cost and limitations. Refresh the Studio executable before testing.
+
+## E108 - Experimental 50 µm grid
+
+Fine crop now offers experimental 0.05 sampling. See [limits and benchmark](native.md). Use a small, repeatedly observed crop.

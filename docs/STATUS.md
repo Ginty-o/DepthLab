@@ -1,6 +1,10 @@
 # Handoff · 2026-12-15
 
-## Current handoff - E107
+## Current handoff - E108
+
+Studio [Fine crop](native.md) now supports experimental 0.05 pitch. See E108 in experiments.md for the can split and synthetic staircase. Only 69% of paired cell depths agreed within 0.05 between alternating subsets. No absolute accuracy claim. Next use a calibrated step artifact and independent captures. No device changes.
+
+## E107
 
 [D10.6–D10.8](native.md) shipped as optional single-take offline Fine crop and GPU detail benchmark. See E107 in experiments.md. Use 0.25 to inspect, keep the full coarse mesh. Fine sampling leaves gaps and is not proof of physical accuracy. Next useful evidence is an independently measured relief target. No hardware or calibration changes.
 

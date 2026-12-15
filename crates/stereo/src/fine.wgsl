@@ -23,7 +23,9 @@ fn integrate(@builtin(global_invocation_id) id:vec3u){
  if(abs(reverse-a.x)>1.1){return;}
  let z=p.config.x/a.x;
  let residual=(z-q.z)/p.origin.w;
- if(abs(residual)>3.){return;}
+ // Fine pitch must not narrow the observation band below the stereo noise floor.
+ let scale=max(0.1,p.origin.w);
+ if(abs(z-q.z)>3.*scale){return;}
  // Local spatial support in both dimensions prevents lone rays from adding sheets.
  let h=min(abs(field[i-1].x-a.x),abs(field[i+1].x-a.x));
  let v=min(abs(field[i-1536].x-a.x),abs(field[i+1536].x-a.x));
@@ -31,6 +33,6 @@ fn integrate(@builtin(global_invocation_id) id:vec3u){
  let index=id.x+p.shape.x*(id.y+p.shape.y*id.z);
  let old=voxels[index];
  let noise=a.z*z/a.x;
- let weight=clamp(a.y/(1.+noise*noise/(p.origin.w*p.origin.w)),0.25,1.);
- voxels[index]=old+vec2f(residual*weight,weight);
+ let weight=clamp(a.y/(1.+noise*noise/(scale*scale)),0.25,1.);
+ voxels[index]=old+vec2f(clamp(residual,-3.,3.)*weight,weight);
 }

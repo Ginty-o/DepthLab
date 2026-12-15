@@ -88,10 +88,16 @@ impl Panel {
         });
         ui.horizontal(|ui| {
             ui.label("Voxel pitch");
-            for v in [0.1, 0.2, 0.25, 0.5, 1.] {
+            for v in [0.05, 0.1, 0.2, 0.25, 0.5, 1.] {
                 ui.selectable_value(&mut self.region.pitch, v, format!("{v}"));
             }
         });
+        if self.region.pitch < 0.1 {
+            ui.colored_label(
+                Color32::YELLOW,
+                "Experimental 50 µm grid · IR detail may be coarser.",
+            );
+        }
         ui.small("Smaller voxels cost memory. Pitch does not guarantee accuracy.");
         ui.add(Slider::new(&mut self.region.budget_mib, 64..=1024).text("Volume limit (MiB)"));
         match self.region.shape() {

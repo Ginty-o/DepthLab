@@ -99,3 +99,7 @@ Run python scripts/can-coverage.py BEFORE.ply AFTER.ply on uncropped E103 and E1
 ## E107 - D10.6 through D10.8 native detail
 
 [Fine crop](native.md) is separate from the live sparse map. It accumulates dense GPU slabs inside a user box and imports supported samples into a bounded CPU grid. The fine importer is private to stereo. Live size checks remain unchanged.
+
+## E108 - Experimental 50 µm grid
+
+For sub-0.1 pitches, decouple the truncation band and confidence scale from grid spacing. See [fine fusion](native.md) and E108 in experiments.md for measured tradeoffs.

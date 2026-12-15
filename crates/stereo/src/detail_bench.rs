@@ -6,10 +6,11 @@ use crate::{
 };
 const Z: f32 = 264.;
 const F: f32 = 1320.;
+const MICRO: [f32; 5] = [0., 0.05, 0.10, 0.15, 0.20];
 const HEIGHTS: [f32; 5] = [0., 0.1, 0.2, 0.5, 1.];
-fn height(y: usize) -> f32 {
+fn height(y: usize, heights: &[f32; 5]) -> f32 {
     if y < 640 {
-        return HEIGHTS[((y - 320) / 64).min(4)];
+        return heights[((y - 320) / 64).min(4)];
     }
     let width = [1, 2, 4, 8, 16][((y - 640) / 80).min(4)];
     if ((y - 640) % 80 / width) % 2 == 1 {
@@ -18,11 +19,11 @@ fn height(y: usize) -> f32 {
         0.
     }
 }
-fn pair(seed: u32, offset: f32, blur: bool) -> (Vec<u8>, Vec<u8>) {
+fn pair(seed: u32, offset: f32, blur: bool, heights: &[f32; 5]) -> (Vec<u8>, Vec<u8>) {
     let mut l = vec![0; 1536 * 1263];
     let mut r = l.clone();
     for y in 320..1040 {
-        let d = F * 96. / (Z - height(y) - offset);
+        let d = F * 96. / (Z - height(y, heights) - offset);
         let row = (y - 1) * 1536;
         // Same projected texture on both eyes, continuous horizontal
         // interpolation and exact changes of range across rows.
@@ -61,11 +62,18 @@ fn median(a: &mut [f32]) -> f32 {
 }
 pub fn run() -> Result<()> {
     println!("Ideal texture / static");
-    trial(false)?;
+    trial(false, 0.1)?;
     println!("Horizontal blur / known axial motion");
-    trial(true)
+    trial(true, 0.1)?;
+    for blur in [false, true] {
+        println!("50 micron staircase / blur and axial motion {blur}");
+        trial(blur, 0.05)?;
+    }
+    Ok(())
 }
-fn trial(blur: bool) -> Result<()> {
+fn trial(blur: bool, pitch: f32) -> Result<()> {
+    let micro = pitch < 0.1;
+    let heights = if micro { MICRO } else { HEIGHTS };
     let mut rig = depthlab_calibration::synthetic::reference();
     rig.lenses[..2].fill([1320., 1320., 768., 632., 0., 0., 0., 0., 0.]);
     rig.extrinsics[0] = [0., 0., 0., -96., 0., 0.];
@@ -73,15 +81,19 @@ fn trial(blur: bool) -> Result<()> {
     let mut solver = Native::new(
         &m,
         Region {
-            min: [-5., -64., 262.],
-            max: [15., 82., 265.],
-            pitch: 0.1,
+            min: [-5., -64., if micro { 263.3 } else { 262. }],
+            max: if micro {
+                [10., 1., 264.5]
+            } else {
+                [15., 82., 265.]
+            },
+            pitch,
             budget_mib: 128,
         },
     )?;
     for seed in 0..8 {
         let offset = if blur { (seed as f32 - 3.5) * 0.18 } else { 0. };
-        let (l, r) = pair(seed * 12458 + 6927, offset, blur);
+        let (l, r) = pair(seed * 12458 + 6927, offset, blur, &heights);
         let mut pose = Pose::identity();
         pose.translation.vector.z = offset;
         solver.add(&m, &l, &r, pose)?;
@@ -99,22 +111,24 @@ fn trial(blur: bool) -> Result<()> {
         let h = Z - p.z;
         if (320..640).contains(&y) && (10..54).contains(&((y - 320) % 64)) {
             let i = (y - 320) / 64;
-            errors.push((h - HEIGHTS[i]).abs());
+            errors.push((h - heights[i]).abs());
             steps[i].push(h);
         }
         if (640..1040).contains(&y) && (8..72).contains(&((y - 640) % 80)) {
-            bands[(y - 640) / 80][usize::from(height(y) > 0.)].push(h);
+            bands[(y - 640) / 80][usize::from(height(y, &heights) > 0.)].push(h);
         }
     }
+    let mut medians = [0.; 5];
     for (i, values) in steps.iter_mut().enumerate() {
         let h = median(values);
+        medians[i] = h;
         println!(
             "step {:.2} measured {:.4} support {}",
-            HEIGHTS[i],
+            heights[i],
             h,
             values.len()
         );
-        if values.len() < 100 || (h - HEIGHTS[i]).abs() > 0.03 {
+        if values.len() < 100 || (h - heights[i]).abs() > 0.03 {
             return Err("synthetic step regression".into());
         }
     }
@@ -126,6 +140,16 @@ fn trial(blur: bool) -> Result<()> {
     );
     if errors[errors.len() * 95 / 100] > if blur { 0.12 } else { 0.04 } {
         return Err("step error distribution regression".into());
+    }
+    if micro {
+        for pair in medians.windows(2) {
+            let rise = pair[1] - pair[0];
+            println!("adjacent step {rise:.4}");
+            if !rise.is_finite() || (rise - 0.05).abs() > 0.015 {
+                return Err("50 micron staircase regression".into());
+            }
+        }
+        return Ok(());
     }
     let required = if blur { 3 } else { 2 };
     for (i, [lo, hi]) in bands.iter_mut().enumerate() {

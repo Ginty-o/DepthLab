@@ -191,3 +191,7 @@ Retain factory calibration and use the user-approved 32 mm pitch only for evalua
 ## E107 - D10.6 through D10.8 native detail
 
 Keep native stereo and fine fusion optional and offline. A full Test A pass takes about 20 seconds before export and finer sampling reduced coverage. Reuse accepted poses so comparisons isolate reconstruction from tracking changes. Keep gaps visible. Distinguish sampling, cylinder residuals, step height and stripe resolution. Do not rescale data to a nominal can or claim 0.1 physical resolution.
+
+## E108 - Experimental 50 µm grid
+
+Keep 0.25 as the Studio default and expose 0.05 only as an experimental choice. Simply halving the grid also halved the physical observation band, creating many apparent secondary surfaces on the can. Preserve the 0.1 noise scale and require repeated support for finer grids. Accept a small loss of coverage. Changes to this path do not affect live acquisition.

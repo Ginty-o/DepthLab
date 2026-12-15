@@ -15,8 +15,8 @@ pub struct Region {
 }
 impl Region {
     pub fn shape(self) -> Result<[u32; 3]> {
-        if !(0.1..=2.).contains(&self.pitch) || !(1..=1024).contains(&self.budget_mib) {
-            return Err("pitch must be 0.1..2 and volume budget 1..1024 MiB".into());
+        if !(0.05..=2.).contains(&self.pitch) || !(1..=1024).contains(&self.budget_mib) {
+            return Err("pitch must be 0.05..2 and volume budget 1..1024 MiB".into());
         }
         let mut dims = [0; 3];
         for (k, d) in dims.iter_mut().enumerate() {
@@ -117,7 +117,15 @@ impl Fine {
             pass.dispatch_workgroups(w.div_ceil(8), h.div_ceil(8), s.depth.div_ceil(4));
         }
     }
-    pub fn finish(self, d: &Device, q: &Queue, min_weight: f32) -> Result<Mesh> {
+    pub fn finish(self, d: &Device, q: &Queue, frames: usize) -> Result<Mesh> {
+        // Sub-0.1 crops are intended for repeated views. Discard weak secondary sheets.
+        let min_weight = if self.region.pitch < 0.1 {
+            (frames as f32 * 0.025)
+                .max((frames as f32 * 0.45).min(3.5))
+                .clamp(2., 12.)
+        } else {
+            2.
+        };
         let mut map = Volume::import_fine(self.region.pitch);
         let [w, h, _] = self.dims;
         for s in self.slabs {
@@ -159,6 +167,11 @@ fn bounded() {
     assert!(r.shape().is_err());
     r.max = [10.; 3];
     assert_eq!(r.shape().unwrap(), [101; 3]);
+    r.pitch = 0.05;
+    assert_eq!(r.shape().unwrap(), [201; 3]);
+    r.pitch = 0.049;
+    assert!(r.shape().is_err());
+    r.pitch = 0.1;
     r.min[1] = f32::NAN;
     assert!(r.shape().is_err());
 }
