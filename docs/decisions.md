@@ -79,3 +79,7 @@ Keep USB exclusive to EXStar during owner calibration. Compare private snapshots
 ## D19 · 2026-12-14 · Separate the live white balance query from camera activation
 
 A plain status query must never silently start a camera when the device returns an error. Use an explicit ambient camera plan to issue the same query in-band, skipping exposure and gain setters. Preserve raw bytes. Live values can differ from the last EXStar calibration readback.
+
+## D20 · Separate saved white data from transient gain trials
+
+Use a fixed idle read for the E49 field, without a general storage interface. Treat each camera trigger restart as invalidating previous gain assumptions. Gate temporary live writes on the observed starting values and verify both application and restoration. Keep automatic application out of normal capture until other modes and units are characterized.

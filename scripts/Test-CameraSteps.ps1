@@ -1,6 +1,6 @@
 param(
  [Parameter(Mandatory)][ValidatePattern('^[a-zA-Z0-9_-]+$')][string]$Scenario,
- [Parameter(Mandatory)][ValidateSet('white-balance','pre','inherit','mono','gain','color','reset','fast','short','split','split-reset')][string]$Plan
+ [Parameter(Mandatory)][ValidateSet('wb-restart','wb-trial','wb-stages','white-balance','pre','inherit','mono','gain','color','reset','fast','short','split','split-reset')][string]$Plan
 )
 $ErrorActionPreference='Stop'
 . "$PSScriptRoot/Assert-DepthLabLink.ps1"

@@ -162,9 +162,18 @@ fn run(
     if let Some(dir) = dir {
         std::fs::create_dir(dir)?;
     }
+    let stage = |name| {
+        if plan == Some(crate::steps::Plan::WbStages) {
+            crate::status::wb_stage(&h, name)
+        } else {
+            Ok(())
+        }
+    };
     send(&h, crate::control::WIRED)?;
+    stage("wired")?;
     send(&h, STOP)?;
     send(&h, &[48, 3, 16, 20, 6, 0, 45])?;
+    stage("mode")?;
     const PERIOD50: &[u8] = &[48, 3, 16, 17, 10, 8, 0, 0, 195, 80, 73];
     const PERIOD25: &[u8] = &[48, 3, 16, 17, 10, 8, 0, 0, 97, 168, 63];
     let fast = plan == Some(crate::steps::Plan::Fast);
@@ -172,11 +181,13 @@ fn run(
     for msg in DARK {
         send(&h, msg)?
     }
+    stage("period_dark")?;
     let mut pipe = CameraPipe(iface.endpoint(2)?, false);
     pipe.set(false)?;
     std::thread::sleep(Duration::from_millis(100));
     let before = drain(&mut eps[0])?;
     pipe.set(true)?;
+    stage("pipe")?;
     const BLOCK: usize = 256 * 1024;
     const CAP: usize = 384 * BLOCK;
     let seconds = monitor.unwrap_or(0);
@@ -211,6 +222,7 @@ fn run(
     send(&h, &[48, 3, 16, 36, 6, 0, 61])?;
     send(&h, &[48, 3, 16, 31, 6, 1, 57])?;
     send(&h, &[48, 3, 16, 30, 8, 1, 0, 0, 58])?;
+    stage("pretrigger")?;
     use crate::steps::Plan;
     let settings = plan.map_or(Some(profile.settings()), |p| p.initial());
     let split = matches!(
@@ -236,11 +248,14 @@ fn run(
     }
     let mut change = 0;
     let mut reads = 0;
+    let restart = plan == Some(Plan::WbRestart);
+    let mut restart_step = 0;
+    let mut wb = crate::white::Trial::new(&h);
     let optical = monitor == Some(3) && light != Light::Ambient;
     let mut pulse = pulse::Pulse::begin(&h, if optical { Light::Ambient } else { light })?;
     let mut onset: Option<Duration> = None;
     let mut ended = false;
-    let t = Instant::now();
+    let mut t = Instant::now();
     let mut next_sample = Duration::from_millis(100);
     let mut sizes = [vec![], vec![]];
     let mut next_progress = Duration::from_secs(1);
@@ -260,13 +275,48 @@ fn run(
         if let Some(p) = plan {
             p.advance(&h, t.elapsed().as_millis(), data[0].len(), &mut change)?;
         }
-        if plan == Some(Plan::WhiteBalance)
-            && reads < 5
+        if restart
+            && !data[0].is_empty()
+            && let Some(&when) = [700, 1400, 2100, 2400, 2700, 3450, 3850, 4450].get(restart_step)
+            && t.elapsed().as_millis() >= when
+        {
+            println!("restart_step={restart_step} ms={}", t.elapsed().as_millis());
+            match restart_step {
+                0..=2 => wb.step(restart_step as u128)?,
+                3 | 4 => {
+                    // STOP and START block for seconds. Budget sample time separately.
+                    let start = Instant::now();
+                    send(&h, if restart_step == 3 { STOP } else { START })?;
+                    let latency = start.elapsed();
+                    t += latency;
+                    println!("trigger_latency_ms={}", latency.as_millis());
+                    crate::camera::cooling(&h, "trigger_ack")?;
+                }
+                5 => wb.after_restart()?,
+                6 => wb.step(3)?,
+                7 => wb.step(4)?,
+                _ => unreachable!(),
+            }
+            restart_step += 1;
+        }
+        if matches!(
+            plan,
+            Some(Plan::WhiteBalance | Plan::WbStages | Plan::WbTrial)
+        ) && reads < 5
             && t.elapsed().as_millis() >= 750 + 800 * reads
             && !data[0].is_empty()
         {
-            let [r, g, b] = crate::status::read_white_balance(&h)?;
-            println!("texture_rgb_raw={r},{g},{b} ms={}", t.elapsed().as_millis());
+            if plan == Some(Plan::WbTrial) {
+                println!(
+                    "wb_step={reads} ms={} offset={}",
+                    t.elapsed().as_millis(),
+                    data[0].len()
+                );
+                wb.step(reads)?;
+            } else {
+                let [r, g, b] = crate::status::read_white_balance(&h)?;
+                println!("texture_rgb_raw={r},{g},{b} ms={}", t.elapsed().as_millis());
+            }
             reads += 1;
         }
         if optical && !ended {
@@ -325,16 +375,23 @@ fn run(
             }
         }
     }
+    drop(wb);
+
     let elapsed = t.elapsed();
     pulse.end()?;
     stop.finish()?;
+    stage("stopped")?;
     pipe.set(false)?;
     let after = drain(&mut eps[0])?;
+    stage("closed")?;
     if fast {
         send(&h, PERIOD50)?;
     }
     if seconds > 0 {
         crate::camera::cooling(&h, "stopped")?;
+        if restart && restart_step != 8 {
+            return Err("Incomplete restart sequence".into());
+        }
         if let Some(s) = stream {
             println!("stream_ms={} {}", elapsed.as_millis(), s.summary());
             s.finish(seconds)?;
@@ -342,7 +399,11 @@ fn run(
         if let Some(p) = plan {
             p.advance(&h, t.elapsed().as_millis(), data[0].len(), &mut change)?;
         }
-        if plan == Some(Plan::WhiteBalance) && reads != 5 {
+        if matches!(
+            plan,
+            Some(Plan::WhiteBalance | Plan::WbStages | Plan::WbTrial)
+        ) && reads != 5
+        {
             return Err("Incomplete white balance reads".into());
         }
         if optical && !ended {

@@ -2,6 +2,15 @@
 use crate::{Result, button::open_hid, open_scanner};
 use std::time::{Duration, Instant};
 
+#[derive(Debug)]
+struct DeviceStatus(u8);
+impl std::fmt::Display for DeviceStatus {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "Device returned status {}", self.0)
+    }
+}
+impl std::error::Error for DeviceStatus {}
+
 #[derive(Debug, PartialEq)]
 pub struct Connection {
     pub channel: u8,
@@ -22,6 +31,7 @@ enum Property {
 }
 #[derive(Clone, Copy)]
 enum Query {
+    SavedWhite,
     WhiteBalance,
     FanTarget,
     FanActual,
@@ -35,6 +45,7 @@ enum Query {
 impl Query {
     fn code(self) -> u8 {
         match self {
+            Self::SavedWhite => 9,
             Self::WhiteBalance => 0x81,
             Self::FanTarget => 0x50,
             Self::FanActual => 0x51,
@@ -48,7 +59,8 @@ impl Query {
     }
     fn sensor(self) -> Option<u8> {
         match self {
-            Self::FanTarget
+            Self::SavedWhite
+            | Self::FanTarget
             | Self::FanActual
             | Self::Connection
             | Self::Health
@@ -61,6 +73,11 @@ impl Query {
     }
     fn report(self) -> [u8; 255] {
         let mut b = [0; 255];
+        if matches!(self, Self::SavedWhite) {
+            // EXStar fixed 24-byte white balance field only.
+            b[..14].copy_from_slice(&[48, 3, 3, 9, 13, 0, 11, 255, 232, 0, 0, 0, 24, 38]);
+            return b;
+        }
         let len = if self.sensor().is_some() { 6 } else { 5 };
         b[..6].copy_from_slice(&[
             0x30,
@@ -83,11 +100,12 @@ impl Query {
             return Err("Invalid HID reply length or checksum".into());
         }
         if b[4] != 0 {
-            return Err(format!("Device returned status {}", b[4]).into());
+            return Err(DeviceStatus(b[4]).into());
         }
         let data = &b[5..len - 1];
 
         let expected = match self {
+            Self::SavedWhite => 24,
             Self::WhiteBalance => 4,
             Self::Connection => 2,
             Self::Keys => 3,
@@ -121,6 +139,16 @@ pub(crate) fn read_white_balance(hid: &hidapi::HidDevice) -> Result<[u8; 3]> {
     let data = Query::WhiteBalance.request(hid)?;
     Ok([data[1], data[2], data[3]])
 }
+pub(crate) fn wb_stage(hid: &hidapi::HidDevice, stage: &str) -> Result<()> {
+    match read_white_balance(hid) {
+        Ok(rgb) => println!("wb_stage={stage} rgb={rgb:?}"),
+        Err(e) if matches!(e.downcast_ref::<DeviceStatus>(), Some(DeviceStatus(252))) => {
+            println!("wb_stage={stage} status=252")
+        }
+        Err(e) => return Err(e),
+    }
+    Ok(())
+}
 fn sum(bytes: &[u8]) -> u8 {
     bytes.iter().fold(0u8, |a, b| a.wrapping_add(*b))
 }
@@ -152,6 +180,9 @@ impl StatusClient {
     /// Live texture RGB register bytes, distinct from the saved floating-point gains.
     pub fn white_balance(&mut self) -> Result<[u8; 3]> {
         read_white_balance(&self.hid)
+    }
+    pub fn saved_white_balance(&mut self) -> Result<[f32; 4]> {
+        crate::white::decode(&Query::SavedWhite.request(&self.hid)?)
     }
     pub fn fan(&mut self) -> Result<(u8, u8)> {
         Ok((
@@ -267,6 +298,23 @@ mod tests {
                 .decode(&[3, 3, 22, 15, 0, 16, 0, 100, 0, 100, 0, 100, 0, 100, 203])
                 .is_ok()
         );
+    }
+    #[test]
+    fn saved_balance_packet() {
+        let q = Query::SavedWhite;
+        assert_eq!(
+            q.report()[..14],
+            [48, 3, 3, 9, 13, 0, 11, 255, 232, 0, 0, 0, 24, 38]
+        );
+        let mut response = vec![3, 3, 9, 30, 0];
+        response.extend_from_slice(b"AADAPwAAgD8AAIA/AACgPw==");
+        response.push(sum(&response));
+        assert_eq!(
+            crate::white::decode(&q.decode(&response).unwrap()).unwrap(),
+            [1.5, 1., 1., 1.25]
+        );
+        response[6] ^= 1;
+        assert!(q.decode(&response).is_err());
     }
     #[test]
     fn white_balance_queries() {

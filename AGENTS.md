@@ -48,3 +48,5 @@ Treat Test-CameraSteps.ps1 and usb --camera-steps as active ambient camera tests
 Treat usb --chart as supervised ambient acquisition with private raw output in local. See docs/camera.md. Re-decode pre-E45 mono frames before pixel-coordinate comparisons.
 
 Treat usb --white-pulse-chart as active illumination. Follow camera.md B1.5 and the white chart procedure. Private captures only.
+
+The wb-trial and wb-restart plans write temporary live RGB gains and attempt restoration. Use only with the E49 setup and explicit authorization, see docs/camera.md B2.7. The saved-white-balance query is read-only. Follow docs/calibration.md for any recalibration.

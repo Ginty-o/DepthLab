@@ -38,3 +38,5 @@ B2 uses steps.rs for fixed settings and aggregate frame statistics, live.rs for 
 The offline color-frame CLI selects a texture plane by index. render/color.rs owns provisional UV conversion and optional preview normalization. The monitored white chart reuses camera profiles and the original optics guard.
 
 B2.6 uses one fixed status.rs query for standalone and in-stream RGB reads. The white-balance steps plan shares the existing live.rs HID owner during ambient acquisition. It never opens a second device client during the stream.
+
+B2.7 uses usb/white.rs for fixed-record decoding and a bounded live gain guard, status.rs for fixed HID reads and live.rs for timing and trigger control. steps.rs checks both sides of the intentional gap. Ordinary streaming checks stay strict.

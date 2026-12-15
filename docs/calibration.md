@@ -28,3 +28,9 @@ Observed white balance exchange in hex, with transport padding omitted. These ar
 - Second reply 03 03 81 0a 00 10 71 80 69 fb
 
 The vendor logged RGB bytes 115/128/105 then 113/128/105, consistent with R and B divided by 64 for readback. Both green gains stayed at 1 with byte 128. Independent green control, exact rounding rules and persistence remain untested. The float file and quantized live readback are distinct. A separate vendor save reported success.
+
+## E51 · Stored and live gains
+
+DepthLab can read the previously saved four floats independently over USB while idle. The E49 device read returned a fixed 24-byte Base64 field containing 16 bytes, four positive finite little-endian floats. The live camera uses three quantized bytes. Neither the observed registers nor the host file is a substitute for the other. The E51 live write trials use only this unit's observed values. No persistent writer is implemented.
+
+For a future recalibration follow the matching EINSTAR 2 Hub sequence observed in E49. Use the matching factory board, reflective-dot recognition and guided poses first, then the separate calibrated white reference card step. Preserve snapshots and compare both saved and live results. The printed chart is for response tests only. No recalibration was needed for E51.

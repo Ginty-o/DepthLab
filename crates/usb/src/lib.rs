@@ -86,6 +86,8 @@ pub use button::check_button;
 #[cfg(windows)]
 pub mod status;
 pub mod trace;
+#[cfg(windows)]
+mod white;
 
 #[cfg(windows)]
 pub mod camera;

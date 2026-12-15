@@ -14,6 +14,9 @@ pub(crate) enum Plan {
     Pre,
     Inherit,
     WhiteBalance,
+    WbStages,
+    WbTrial,
+    WbRestart,
     Mono,
     Gain,
     Color,
@@ -29,7 +32,11 @@ impl Plan {
     pub(crate) fn initial(self) -> Option<(u16, u16, u16)> {
         match self {
             Self::Pre | Self::Short | Self::Split => Some((650, 400, 1000)),
-            Self::Inherit | Self::WhiteBalance => None,
+            Self::Inherit
+            | Self::WhiteBalance
+            | Self::WbStages
+            | Self::WbTrial
+            | Self::WbRestart => None,
             Self::BrightGain => Some((8000, 400, 3000)),
             _ => Some((2000, 400, 3000)),
         }
@@ -70,6 +77,9 @@ pub fn capture(name: &str, dir: Option<&std::path::Path>) -> Result<()> {
         "bracket"=>Plan::Bracket,
         "bright-gain"=>Plan::BrightGain,
         "pre" => Plan::Pre,
+        "wb-restart" => Plan::WbRestart,
+        "wb-trial" => Plan::WbTrial,
+        "wb-stages" => Plan::WbStages,
         "white-balance" => Plan::WhiteBalance,
         "inherit" => Plan::Inherit,
         "mono" => Plan::Mono,
@@ -81,7 +91,7 @@ pub fn capture(name: &str, dir: Option<&std::path::Path>) -> Result<()> {
         "split" => Plan::Split,
         "split-reset" => Plan::SplitReset,
         _ => return Err(
-            "Expected white-balance, bracket, bright-gain, pre, inherit, mono, gain, color, short, fast, split, split-reset or reset"
+            "Expected wb-restart, wb-trial, wb-stages, white-balance, bracket, bright-gain, pre, inherit, mono, gain, color, short, fast, split, split-reset or reset"
                 .into(),
         ),
     };
@@ -120,6 +130,25 @@ pub fn capture(name: &str, dir: Option<&std::path::Path>) -> Result<()> {
             "frame,{offset},{},{},{},{mean:.5},{sd:.5}",
             f.channel, f.id, f.counter
         );
+    }
+    if plan == Plan::WbRestart {
+        // One deliberate stop/start. Validate each continuous segment independently.
+        let split = frames
+            .windows(2)
+            .position(|w| {
+                let delta = w[1].counter.wrapping_sub(w[0].counter);
+                (1200..70000).contains(&delta)
+            })
+            .ok_or("No restart gap")?
+            + 1;
+        for part in [&frames[..split], &frames[split..]] {
+            let n = part.iter().filter(|f| f.channel == "mono0").count();
+            if !(30..=60).contains(&n) {
+                return Err("Unexpected restart segment length".into());
+            }
+            println!("segment {}", readiness::validate(part)?);
+        }
+        return Ok(());
     }
     let expected = if plan == Plan::Fast { 250 } else { 500 };
     println!("{}", readiness::validate_at(&frames, expected)?);

@@ -156,3 +156,15 @@ With the camera.md ambient setup, operator present, clear vents and EXStar close
 ~~~
 
 This is a five-second camera acquisition. The shared initialization sets wired mode, camera mode, period and trigger. The white-balance plan omits exposure and gain writes, leaves illumination off and monitors stock cooling. Five fixed reads on the same HID handle are scheduled from 750 ms at 800 ms intervals. Reported times include reply latency. Confirm the frame verdict, idle and quiet. No raw images saved by the wrapper. No calibration reload, RGB writes or split-reset needed for this observation-only plan. See calibration.md for E49 live versus stored representations.
+
+## B2.7 · E51 white balance
+
+The read-only Windows command depthlab usb --saved-white-balance reads the fixed device calibration field with cameras stopped. No EXStar process, vendor files or active preview required. Calibration.md describes the difference from live RGB readback.
+
+Use the same operator, fan, SuperSpeed, ambient-only and shutdown precautions as B2.6. Use a fresh scenario and one command at a time with Test-CameraSteps.ps1. The chart variant also stores private raw frames. Keep the device connected through verified restoration and shutdown.
+
+- wb-stages samples the live registers at wired, mode, dark, pipe open, pretrigger, streaming, stopped and closed checkpoints. Only the nonstream checkpoints tolerate status 252.
+- wb-trial actively changes the live registers on the E49 unit. Require a starting read of 107/128/100. Apply the observed E49 triplet 113/128/105, verify, restore 107/128/100 and verify again. No arbitrary gains or persistent writes. These fixed values are specific to this test.
+- wb-restart also stops and restarts the trigger with the temporary gains applied. Measure the first read after restart before explicitly restoring. The five-second sample budget excludes the two intermediate command latencies. Check both frame segments independently. HID cooling reads pause during blocking commands and resume at acknowledgment.
+
+The drop guard attempts restoration on errors before final stop. USB loss, forced termination or a stopped sensor can prevent restoration. On failure review the log, idle status, quiet USB, cooling and saved gains before further action. If state is uncertain, power cycle and recheck with the read-only plans. No new calibration is part of this procedure.
