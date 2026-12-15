@@ -80,3 +80,7 @@ Fine crop offers independent trajectory and subpixel options for single-take reb
 ## E111 - Marker assist
 
 Enable **Marker assist · experimental** before scanning. See [the workflow and readouts](hybrid.md) for the sampled marker inset, single-take rebuild and offline commands.
+
+## E112 · Test B
+
+See [Test B](hybrid.md#e112--test-b) for offline marker-only and matched-pose mesh commands. Strong disagreement can still leave the ordinary display tracking a sliding surface.

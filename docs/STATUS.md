@@ -1,6 +1,10 @@
 # Handoff · 2026-12-15
 
-## Current handoff - E111
+## Current handoff - E112
+
+Test B completed, USB idle. See [Test B](hybrid.md#e112--test-b) and experiments.md. The captured Studio version missed the illuminated markers. Revised detection and a separate marker-only reconstruction corrected severe vertical stretching offline. The regular hybrid policy still favors slipping geometry on conflict. Next work should gate fusion on observable geometry and persistent marker disagreement, then validate with the saved take before another physical scan. The dark tape measure is incomplete. Private outputs local/e112-comparison.html and local/e112-corrected.ply.
+
+## Previous handoff - E111
 
 [D11.6–D11.10 marker assist](hybrid.md) is opt-in. Offline ambient motion, Rapid negative controls, composite conflict and missed-pose tests, paced GPU replay and single-take Finish exercised. 125 workspace and 3 GPU tests passed. No device access during E111. Next step is a supervised RapidFill take with real stickers and depth in the same scene. Launch the new build for that check. Prior open Studio instances can predate these changes.
 

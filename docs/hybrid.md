@@ -26,3 +26,12 @@ Use the dash only for ambient USB marker diagnostics. Rapid requires a matching 
 ## Next physical check
 
 A single attended 12-second RapidFill recording should compare the unchanged geometry table against the assisted solution on the same raw data. Use a matte textured corner, irregular fixed stickers on light backing, and a clear optical path. Start still, slide slightly, let one or two dots leave the frame and return. Check live and full-rate detection under real IR, motion continuity, unmatched frames, shutdown, and agreement on held-out features. Do not infer external accuracy from fit RMS.
+
+## E112 · Test B
+
+The ambient window gain clipped the dark band on illuminated rings. Bright high-contrast cores now receive priority and native gain. Use the following read-only commands after single-take Finish, each with a fresh output stem.
+
+    target/release/depthlab-studio.exe --marker-mesh TAKE.dlfr ORIGINAL.geometry.csv NEW.ply
+    target/release/depthlab-studio.exe --mesh-poses TAKE.dlfr MATCHED.csv CONTROL.ply
+
+The first reads the geometry table for frame identity, point counts and exclusions, clears all prior pose estimates, then fits and optimizes the fixed constellation on valid Rapid frames. No marker pose means no integration. It writes pose and diagnostic CSV files. The second integrates a trusted matching single-take pose CSV as supplied, including any retained preview rows. Both use detailed stereo, a 1 mm grid and 550 mm camera depth cutoff. Neither changes the Studio default or calibrates the device. To isolate pose differences, match IDs and ticks and mark unsupported rows lost in both copies before running the second command. Do not judge vertical motion using ICP acceptance alone.

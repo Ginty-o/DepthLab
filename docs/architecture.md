@@ -137,3 +137,7 @@ stereo marker_windows proposes local windows for the existing annulus detector. 
 ## E111 - Marker assist
 
 The stereo hybrid module owns measured poses, bounded gyro predictions and joint refinement. Studio hybrid owns read-only replay and evidence tables. Live consumes matched pairs, updates the active tracker and annotates its depth inset. Scan independently reconstructs the single-take volume after an accepted pose table change. See [hybrid](hybrid.md).
+
+## E112 · Test B
+
+Studio scan shares single-take integration between Finish, marker-only diagnostic and explicit pose table replay. Hybrid clears geometry estimates for the independent marker solve. See [Test B](hybrid.md#e112--test-b).

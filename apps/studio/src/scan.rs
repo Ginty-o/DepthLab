@@ -192,33 +192,13 @@ pub fn reconstruct(
     drop(csv);
     if hybrid {
         let take = &project.takes[0];
-        super::hybrid::run(root, take, Some(&raw), &poses, project.gyro)?;
+        super::hybrid::run(root, take, Some(&raw), &poses, project.gyro, false)?;
         let text = std::fs::read_to_string(&poses)?;
         if text != std::fs::read_to_string(&raw)? {
-            let mut rows = text.lines().skip(1);
-            map = Volume::new(project.voxel)?;
-            let mut pairs = super::live::Pairer::default();
-            let mut accepted = 0;
-            session::replay(File::open(take)?, |_, e| {
-                if let Event::Usb(f) = e
-                    && let Some(p) = pairs.accept(f)?
-                {
-                    let line = rows.next().ok_or("missing hybrid pose")?;
-                    if let Some(pose) = super::fine::row(line, p.left.id, p.left.tick)? {
-                        let points = gpu.compute(&model, &p.left.data, &p.right.data)?;
-                        let mut cloud = rectified(&model, &points);
-                        cloud.retain(|v| v.z <= project.far);
-                        map.integrate(pose, &cloud)?;
-                        accepted += 1;
-                    }
-                }
-                Ok(())
-            })?
-            .verify()?;
-            if rows.next().is_some()
-                || accepted < tracker.accepted
-                || accepted > tracker.accepted + tracker.lost
-            {
+            let (rebuilt, accepted) =
+                reintegrate(take, &text, &model, &mut gpu, project.voxel, project.far)?;
+            map = rebuilt;
+            if accepted < tracker.accepted || accepted > tracker.accepted + tracker.lost {
                 return Err("hybrid pose count mismatch".into());
             }
             tracker.lost -= accepted - tracker.accepted;
@@ -331,4 +311,80 @@ fn texture_is_local_and_wrap_safe() {
     assert_eq!(texture_at(&[(1, 10), (2, 50)], u32::MAX), Some((1, 11)));
     assert_eq!(texture_at(&[(1, 10)], 135), None);
     assert_eq!(texture_at(&[(1, 10)], 134), Some((1, -124)));
+}
+
+fn reintegrate(
+    take: &Path,
+    text: &str,
+    model: &depthlab_stereo::Model,
+    gpu: &mut Preview,
+    voxel: f32,
+    far: f32,
+) -> Result<(Volume, usize)> {
+    let mut rows = text.lines().skip(1);
+    let mut map = Volume::new(voxel)?;
+    let mut pairs = super::live::Pairer::default();
+    let mut accepted = 0;
+    session::replay(File::open(take)?, |_, e| {
+        if let Event::Usb(f) = e
+            && let Some(p) = pairs.accept(f)?
+        {
+            let line = rows.next().ok_or("missing hybrid pose")?;
+            if let Some(pose) = super::fine::row(line, p.left.id, p.left.tick)? {
+                let points = gpu.compute(model, &p.left.data, &p.right.data)?;
+                let mut cloud = rectified(model, &points);
+                cloud.retain(|v| v.z <= far);
+                map.integrate(pose, &cloud)?;
+                accepted += 1;
+            }
+        }
+        Ok(())
+    })?
+    .verify()?;
+
+    if rows.next().is_some() || accepted < 1 {
+        return Err("empty or unmatched pose file".into());
+    }
+    Ok((map, accepted))
+}
+/// Replay a matching single-take pose table or solve independently using only markers.
+pub fn pose_mesh(
+    root: &Path,
+    take: &Path,
+    source: &Path,
+    out: &Path,
+    marker_only: bool,
+) -> Result<()> {
+    if out.extension().is_none_or(|v| v != "ply")
+        || out.exists()
+        || out.with_extension("png").exists()
+    {
+        return Err("fresh PLY required".into());
+    }
+    let poses = if marker_only {
+        let dst = out.with_extension("poses.csv");
+        super::hybrid::run(root, take, Some(source), &dst, true, true)?;
+        dst
+    } else {
+        source.to_path_buf()
+    };
+    let model = super::depth::model(root)?;
+    let (map, n) = reintegrate(
+        take,
+        &std::fs::read_to_string(poses)?,
+        &model,
+        &mut Preview::detailed()?,
+        1.,
+        550.,
+    )?;
+    let mesh = map.mesh(&model);
+    println!(
+        "pose table · {n} integrated frames, {} triangles",
+        mesh.faces.len()
+    );
+    mesh.save(out)?;
+    let mut scene = render(mesh);
+    scene.scanner_view(model.view(depthlab_stereo::tracking::Pose::identity()));
+    super::depth::save_image(&mut scene, &out.with_extension("png"))?;
+    Ok(())
 }

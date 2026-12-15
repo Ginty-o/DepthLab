@@ -14,6 +14,7 @@ pub fn run(
     source: Option<&Path>,
     out: &Path,
     use_gyro: bool,
+    marker_only: bool,
 ) -> Result<()> {
     let dest = out.with_extension("landmarks.csv");
     let trace = out.with_extension("tracking.csv");
@@ -81,6 +82,25 @@ pub fn run(
     {
         return Err("Rapid requires its matching geometry CSV, ambient requires -".into());
     }
+    if marker_only {
+        if source.is_none() {
+            return Err("Rapid geometry required".into());
+        }
+        let window = audit.mapping_start() as usize..audit.mapping_end() as usize;
+        for (i, (_, c, geo, _)) in frames.iter_mut().enumerate() {
+            *geo = None;
+            c[3] = if window.contains(&i) && c[3] != "control" {
+                "lost"
+            } else {
+                "control"
+            }
+            .into();
+            c[4] = "0".into();
+            for field in &mut c[5..13] {
+                field.clear();
+            }
+        }
+    }
     if !use_gyro {
         gyro.clear();
     }
@@ -101,7 +121,7 @@ pub fn run(
             if usable { dots } else { &[] },
             *geo,
             &gyro,
-            source.is_none(),
+            source.is_none() || marker_only,
         );
         gaps += usize::from(f.prediction.is_some());
         hints += usize::from(f.used_gyro);

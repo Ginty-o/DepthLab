@@ -1,4 +1,4 @@
-//! Ambient sticker fast path. Find dark disks on bright backings, then verify
+//! Ambient and IR sticker fast path. Find dark disks on bright backings, then verify
 //! the inner aperture at native resolution with the existing annulus detector.
 const W: usize = 1536;
 pub fn find(raw: &[u8]) -> Vec<([f64; 2], f64, usize)> {
@@ -58,7 +58,14 @@ pub fn find(raw: &[u8]) -> Vec<([f64; 2], f64, usize)> {
                     } else {
                         0
                     };
-                    peaks.push((delta + priority * 2, x, y));
+                    // Gain intended for ambient captures clips the dark band under IR.
+                    let bright = core > 400 && core > band * 3;
+                    peaks.push((
+                        delta + priority * 2 + if bright { 120 } else { 0 },
+                        x,
+                        y,
+                        bright,
+                    ));
                 }
             }
         }
@@ -67,7 +74,7 @@ pub fn find(raw: &[u8]) -> Vec<([f64; 2], f64, usize)> {
     let mut heads: Vec<(usize, usize)> = vec![];
     let mut out = vec![];
     let levels = (2..82).step_by(2).collect::<Vec<_>>();
-    for (_, x, y) in peaks {
+    for (_, x, y, bright) in peaks {
         if heads
             .iter()
             .any(|&(a, b)| x.abs_diff(a) < 22 && y.abs_diff(b) < 22)
@@ -83,7 +90,7 @@ pub fn find(raw: &[u8]) -> Vec<([f64; 2], f64, usize)> {
             tile.extend(
                 raw[k * W + x - 40..k * W + x + 40]
                     .iter()
-                    .map(|v| v.saturating_mul(8)),
+                    .map(|v| if bright { *v } else { v.saturating_mul(8) }),
             );
         }
         for ([a, b], d, n) in depthlab_core::board::annuli(&tile, 80, &levels) {
@@ -121,4 +128,29 @@ fn bright_distractors_do_not_evict_faint_ring() {
             .iter()
             .any(|([x, y], _, _)| (x - 100.).abs() < 1. && (y - 120.).abs() < 1.)
     );
+}
+
+#[test]
+fn illuminated_ring_preserves_dark_band() {
+    let mut pixels = vec![42u8; W * 1263];
+    for x in -22i32..=22 {
+        for y in -22i32..=22 {
+            let d = x * x + y * y;
+            pixels[(500 + y) as usize * W + (500 + x) as usize] = match d {
+                0..=144 => {
+                    if (x + y) % 4 == 0 {
+                        90
+                    } else {
+                        210
+                    }
+                }
+                145..=400 => 18,
+                _ => 42,
+            };
+        }
+    }
+    let detected = find(&pixels);
+    assert_eq!(detected.len(), 1);
+    let ([x, y], _, _) = detected[0];
+    assert!((x - 500.).abs() < 0.5 && (y - 500.).abs() < 0.5);
 }

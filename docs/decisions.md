@@ -207,3 +207,7 @@ Retain five-inlier minimum. Use a fixed anchor for the windowed test and recover
 ## E111 - Marker assist
 
 Keep assistance opt-in. Anchor Rapid to measured geometry before using marker-only recovery. Preserve geometry when constraints disagree. Never fuse a prediction. Keep the fixed landmark set per take until a physical comparison validates identities across pauses. Sample every fourth pair live and use all eligible pairs offline.
+
+## E112 · Test B
+
+Keep the marker-only comparison separate from normal hybrid tracking. Fixed markers exposed tangential slip despite geometry acceptance. A high count of accepted frames cannot validate the map. Preserve both outputs and compare the same supported views. Avoid switching directly between divergent coordinate frames on a conflict.
