@@ -131,3 +131,7 @@ Offer steady white explicitly to maintain visible contrast through tracking gaps
 ## E87 · [Partial boards](partial-board.md)
 
 Accept distributed measured subsets to avoid losing a pose over edge clipping. Keep all ID slots, ignore missing residuals and reject weak geometry. Keep FAST after holdout regression.
+
+## E88 · [Full-board calibration](calibration-ux.md)
+
+Owner requires the full board in every camera. Supersede E87 partial acceptance. Keep guidance and defer UX redesign to scan app integration.

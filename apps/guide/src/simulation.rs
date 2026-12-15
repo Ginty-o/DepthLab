@@ -59,6 +59,12 @@ fn raster(shadow: bool, partial: bool) -> Result<()> {
             &std::iter::repeat_n(planes, 2).collect(),
             Instant::now(),
         );
+        if partial {
+            if reading.pose.is_some() || reading.display.is_none() {
+                return Err(format!("partial stage {i} must be preview-only").into());
+            }
+            continue;
+        }
         let Some(pose) = reading.pose else {
             return Err(format!(
                 "stage {i} missing sites {:?}",
@@ -75,6 +81,10 @@ fn raster(shadow: bool, partial: bool) -> Result<()> {
         }
         coverage.saved.push(pose);
         views.push(reading.views);
+    }
+    if partial {
+        println!("15 partial views tracked for display, zero accepted");
+        return Ok(());
     }
     let candidate = fit::solve(&synthetic::seed(), &views)?;
     println!(
@@ -111,6 +121,8 @@ mod tests {
                         }
                     }
                 }
+                assert!(fit::locate(&rig, &v).is_err());
+                let v = rig.predict(p);
                 let fitted = fit::locate(&rig, &v).unwrap();
                 let e = fit::rms(&rig, fitted, &v);
                 assert!(e.iter().all(|&x| x < 0.001));

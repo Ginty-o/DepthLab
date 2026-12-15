@@ -458,3 +458,7 @@ E86 A used USB with EXStar closed. 15/15 in 84.111 s, normal white shutdown conf
 ## E87 · [Partial boards](partial-board.md)
 
 Offline C5/C6 passed three raster sweeps, four real replays including two clipped boards, and the masked E86 solve. No USB device at initial preflight. See the report for evidence and reproduction.
+
+## E88 · [Full-board calibration](calibration-ux.md)
+
+Offline workspace tests, Clippy and release build passed. E82 C and E83 B returned full poses. E82 D and E rejected clipped boards while retaining guidance. Two complete raster sweeps passed and all 15 partial views were preview-only. No new hardware run.

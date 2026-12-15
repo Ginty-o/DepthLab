@@ -78,3 +78,7 @@ GuideLight selects ambient, a board pulse or steady white. The UI sends a heartb
 ## E87 · [Partial boards](partial-board.md)
 
 The core detector refines ellipses and recovers IDs. The guide keeps a short pose prior and bounded private samples. Calibration owns mask validation, serialization and scoring.
+
+## E88 · [Full-board calibration](calibration-ux.md)
+
+The guide can track a partial grid for display. Shared calibration validation requires exactly 40 finite measured points per camera. This applies to saving, replacement, resume and fitting.

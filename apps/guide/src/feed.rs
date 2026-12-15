@@ -136,7 +136,7 @@ fn tracked_inspect(r: &Rig, q: &Window, at: Instant, prior: Option<Pose>) -> Rea
                 points
             })
             .unwrap_or_default();
-        let mut recovered = false;
+
         if v.is_empty()
             && hint.count < 28
             && let Some(ref predictions) = expected
@@ -146,16 +146,8 @@ fn tracked_inspect(r: &Rig, q: &Window, at: Instant, prior: Option<Pose>) -> Rea
                 .map(|&[x, y]| [x, y - f64::from(k != 2)])
                 .collect();
             if let Some(h) = depthlab_core::board::follow(&avg, width, levels, &prior) {
-                recovered = true;
                 hint = h;
             }
-        }
-        if v.is_empty() && ((24..40).contains(&hint.count) || recovered) {
-            v = hint
-                .measured
-                .iter()
-                .map(|p| p.unwrap_or([f64::NAN; 2]))
-                .collect();
         }
         if k != 2 {
             for p in &mut v {

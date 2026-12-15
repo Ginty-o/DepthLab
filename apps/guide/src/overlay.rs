@@ -158,7 +158,7 @@ pub fn paint(ui: &mut Ui, a: &App) {
         for (i, name) in ["Left", "Right", "Color"].iter().enumerate() {
             let at = rect.right_top() + vec2(-68., 75. + i as f32 * 30.) * scale;
             let count = r.hints[i].count;
-            let color = if count < 28 {
+            let color = if count < 40 {
                 Color32::LIGHT_RED
             } else if r.errors[i] <= 1.8 {
                 ACTIVE

@@ -1,5 +1,7 @@
 # E87 · C5 and C6 calibration checks
 
+> Historical experiment superseded by E88. Partial observations are now preview-only. The masked solve below is expected to fail on current builds. See [current capture rules](calibration-ux.md).
+
 ## Detector and tracking
 
 The guide uses a sparse brightness histogram for bright color planes, existing dim stereo retries and local normalization. It refines subpixel ring centers by intersecting lines fit to horizontal and vertical chord midpoints. Shifts of 0.75 px or more retain the silhouette centroid. An accepted pose up to 350 ms old can guide a fresh search when a camera detects fewer than 28 sites. Search uses ring size, unique assignments within 0.22 pitch and a planar consistency check. Predictions never enter the solver as observations. The guide shows per-camera measured counts and prompts smaller tilt when the display pose is steep and the fit fails.

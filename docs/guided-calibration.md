@@ -19,7 +19,7 @@ From the repository root on Windows, build with `cargo build --workspace --relea
 
 ## How acceptance works
 
-Three parallel detectors average the latest two frames per camera. A rendezvous channel skips stale work. A partial fit with at least 24 observed marker IDs and under 3 px pooled error can drive the overlay. A faded dot may persist for up to 450 ms. E87 accepts distributed partial grids under the [C5/C6 checks](partial-board.md). Skip results over 800 ms or above 1.8 px RMS in any camera.
+Three parallel detectors average the latest two frames per camera. A rendezvous channel skips stale work. A partial fit with at least 24 observed marker IDs and under 3 px pooled error can drive the overlay. A faded dot may persist for up to 450 ms. E88 requires all 40 measured IDs in each of three cameras. See the [scan app UX handoff](calibration-ux.md). Skip results over 800 ms or above 1.8 px RMS in any camera.
 
 Flat accepts up to 14° on either axis relative to the approximate optical bisector. Its ranges are 285–347, 347–408 and 408–500, with at least 12 depth units between accepted views. The median flat orientation sets zero. The largest absolute pitch or yaw component selects a quadrant at 6–28°. In each quadrant accept 285–365, 333–423 and 390–500 with at least 20 depth units between observations. Overlap goes to the nearest eligible unused nominal ring. No countdown. Preserve the final solver coverage checks.
 
@@ -65,7 +65,7 @@ $poses = @(Get-ChildItem local/board01/pose-*.csv | ForEach-Object FullName)
 & $cal evaluate local/candidate01.json local/unseen/pose-01.csv
 ~~~
 
-For a closed window, use `& $guide validate-session $seed local/board01` offline. For a supervised continuation on the same physical hardware use `./scripts/Start-Calibration.ps1 -Scenario board01 -Resume -Seconds 60`. The loader requires consecutive private CSVs, recomputes each observation using the supplied seed and replays the fit and ring checks before opening cameras. It cannot confirm hardware identity. Use -UntilDone in place of -Seconds 60 to continue until all rings clear, manual stop or a diagnostic fault. This option applies only to ambient guide mode. Cooling checks run every 250 ms and the stream checks for stalls. A nonzero raw fan value of 255 cannot confirm RPM. Resume uses a separate log and leaves previous observations intact.
+For a closed window, use `& $guide validate-session $seed local/board01` offline. For a supervised continuation on the same physical hardware use `./scripts/Start-Calibration.ps1 -Scenario board01 -Resume -Seconds 60`. The loader requires consecutive private CSVs, recomputes each observation using the supplied seed and replays the fit and ring checks before opening cameras. It cannot confirm hardware identity. Use -UntilDone in place of -Seconds 60 to continue until all rings clear, manual stop or a diagnostic fault. Steady white requires explicit supervised use. Cooling checks run every 250 ms and the stream checks for stalls. A nonzero raw fan value of 255 cannot confirm RPM. Resume uses a separate log and leaves previous observations intact.
 
 ## Model and limits
 

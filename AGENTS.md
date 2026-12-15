@@ -2,7 +2,7 @@
 
 ## Current priority
 
-Keep the CLI as default. The owner approved a separate live calibration overlay in apps/guide. Read docs/guided-calibration.md before using it. Use offline simulation first. Only run supervised USB with confirmed vents and fan. Read docs/calibration-feedback.md before the explicit -WhiteCheck board pulse. Read docs/steady-white.md before an explicitly supervised -SteadyWhite run. Ambient remains the default. Never treat the general calibration request as approval for lasers or continuous illumination. The explicit -UntilDone mode runs until completion, manual stop or fault. The owner requires hardware control, characterization and documentation before reconstruction. Read docs/hardware.md and record evidence by function. Keep unknown codes raw. Defer reconstruction until that milestone is reviewed.
+Keep the CLI as default. The owner approved a separate live calibration overlay in apps/guide. Read docs/guided-calibration.md before using it. Preserve 40/40 measured markers in all three cameras. See docs/calibration-ux.md for the future scan app. Use offline simulation first. Only run supervised USB with confirmed vents and fan. Read docs/calibration-feedback.md before the explicit -WhiteCheck board pulse. Read docs/steady-white.md before an explicitly supervised -SteadyWhite run. Ambient remains the default. Never treat the general calibration request as approval for lasers or continuous illumination. The explicit -UntilDone mode runs until completion, manual stop or fault. The owner requires hardware control, characterization and documentation before reconstruction. Read docs/hardware.md and record evidence by function. Keep unknown codes raw. Defer reconstruction until that milestone is reviewed.
 
 ## Start each session
 

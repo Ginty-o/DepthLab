@@ -127,43 +127,12 @@ fn optimize(
     }
     Err(format!("iteration limit, shared={shared}, SSE={best}").into())
 }
-// A pair of NaNs is an explicit mask. Never infer ID from a shortened list.
+/// Calibration always requires the complete board in each camera.
 pub fn check(v: &Views) -> Result<()> {
-    let grid = depthlab_core::board::grid();
-    let mut common = [true; 40];
-    for c in v {
-        if c.len() != 40 {
-            return Err("need exactly 40 ID slots".into());
+    for (camera, sites) in ["left", "right", "color"].into_iter().zip(v) {
+        if sites.len() != 40 || sites.iter().flatten().any(|x| !x.is_finite()) {
+            return Err(format!("need all 40 measured markers in the {camera} camera").into());
         }
-        let mut quadrants = [0; 4];
-        let mut count = 0;
-        for (i, &[x, y]) in c.iter().enumerate() {
-            if x.is_nan() && y.is_nan() {
-                common[i] = false;
-                continue;
-            }
-            if !x.is_finite() || !y.is_finite() {
-                return Err("invalid marker coordinates".into());
-            }
-            count += 1;
-            let [u, w] = grid[i];
-            if u != 3. && w != 2. {
-                quadrants[usize::from(u > 3.) + 2 * usize::from(w > 2.)] += 1;
-            }
-        }
-        if count < 28
-            || quadrants.contains(&0)
-            || [11, 25, 27, 30]
-                .iter()
-                .filter(|&&i| c[i][0].is_finite())
-                .count()
-                < 3
-        {
-            return Err("insufficient distributed markers or anchors".into());
-        }
-    }
-    if common.iter().filter(|&&x| x).count() < 18 {
-        return Err("too few shared IDs".into());
     }
     Ok(())
 }

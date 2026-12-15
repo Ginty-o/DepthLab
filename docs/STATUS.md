@@ -1,8 +1,12 @@
 # Handoff · 2026-12-15
 
-## Current handoff • E87
+## Current handoff • E88
 
-[C5 and C6](partial-board.md) passed offline checks. Windows and the Rust CLI saw no scanner via USB at preflight. Next verify stationary white samples and time a supervised sweep. Preserve FAST.
+Calibration work is parked until scan app integration. Require 40/40 in each camera. See [UX handoff](calibration-ux.md). No pending calibration sweep. Preserve FAST.
+
+## Previous handoff • E87
+
+[C5 and C6](partial-board.md) passed offline checks. Windows and the Rust CLI saw no scanner via USB at preflight. Preserve FAST.
 
 ## Previous handoff • E86
 

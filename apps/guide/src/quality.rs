@@ -10,7 +10,10 @@ fn worst(e: [f64; 3]) -> f64 {
     e.into_iter().fold(0., f64::max)
 }
 fn score(e: [f64; 3], v: &Views) -> f64 {
-    worst(e) + v.iter().flatten().filter(|p| p[0].is_nan()).count() as f64 * 0.012
+    if fit::check(v).is_err() {
+        return f64::INFINITY;
+    }
+    worst(e)
 }
 impl Selection {
     pub fn record(&mut self, e: [f64; 3], v: &Views) {
@@ -152,6 +155,10 @@ mod tests {
         assert!(s.upgrades.is_empty());
         p[5] = 352.;
         s.consider(&mut g, p, [0.94; 3], &r.predict(p));
+        assert!(s.upgrades.is_empty());
+        let mut clipped = r.predict(p);
+        clipped[2][0] = [f64::NAN; 2];
+        s.consider(&mut g, p, [0.1; 3], &clipped);
         assert!(s.upgrades.is_empty());
         s.consider(&mut g, p, [0.83; 3], &r.predict(p));
         assert_eq!(s.upgrades.len(), 1);
