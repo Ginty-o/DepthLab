@@ -4,6 +4,7 @@ const MAX: usize = 3_456_065;
 #[derive(Default)]
 struct Channel {
     report_timing: bool,
+    rapid: bool,
     last: Option<(u32, u32)>,
     count: u64,
     previous: Vec<u8>,
@@ -13,7 +14,9 @@ impl Channel {
     fn accept(&mut self, id: u32, tick: u32, pixels: &[u8]) -> Result<()> {
         if let Some((prev, t)) = self.last {
             let dt = tick.wrapping_sub(t);
-            if id != prev.wrapping_add(1) || (!self.report_timing && !(499..=501).contains(&dt)) {
+            if id != prev.wrapping_add(1)
+                || (!self.report_timing && dt.abs_diff(if self.rapid { 250 } else { 500 }) > 1)
+            {
                 return Err(format!("Frame discontinuity {prev}->{id}, ticks {dt}").into());
             }
             if pixels.iter().all(|p| *p == pixels[0]) || self.previous == pixels {
@@ -43,10 +46,19 @@ pub struct Stream {
     buf: Vec<u8>,
     channels: [Channel; 3],
     pending: Option<(u32, u32)>,
+    rapid: Option<Vec<[f64; 2]>>,
     pairs: u64,
     bytes: u64,
 }
 impl Stream {
+    pub(crate) fn rapid() -> Self {
+        let mut s = Self::recording();
+        for ch in &mut s.channels[..2] {
+            ch.rapid = true;
+        }
+        s.rapid = Some(Vec::with_capacity(250));
+        s
+    }
     pub(crate) fn recording() -> Self {
         let mut s = Self::default();
         s.channels[2].report_timing = true;
@@ -82,7 +94,14 @@ impl Stream {
                 }
                 self.pairs += 1;
             }
-            if self.pairs.abs_diff(self.channels[2].count) > 2 {
+            if let Some(levels) = &mut self.rapid {
+                if i == 1 {
+                    if levels.len() >= 250 {
+                        return Err("Rapid preview exceeded budget".into());
+                    }
+                    levels.push([self.channels[0].mean, self.channels[1].mean]);
+                }
+            } else if self.pairs.abs_diff(self.channels[2].count) > 2 {
                 return Err("Texture stream falling behind or ahead".into());
             }
             self.buf.drain(..stride);
@@ -114,6 +133,12 @@ impl Stream {
         self.pairs
     }
     pub fn finish(&self, seconds: u64) -> Result<()> {
+        if let Some(levels) = &self.rapid {
+            if seconds != 6 || self.pairs.abs_diff(seconds * 40) > 4 {
+                return Err(format!("Rapid pair count failed {}", self.summary()).into());
+            }
+            return verify_rapid(levels);
+        }
         if self.pairs < 5
             || self.pairs.abs_diff(self.channels[2].count) > 1
             || self.channels[0].count.abs_diff(seconds * 20) > 2
@@ -122,6 +147,25 @@ impl Stream {
         }
         Ok(())
     }
+}
+// 0.85 s dark, 4 s lit, then dark. Ignore edges for pipeline lag.
+fn verify_rapid(levels: &[[f64; 2]]) -> Result<()> {
+    if !(236..=244).contains(&levels.len()) {
+        return Err("Incomplete rapid trial".into());
+    }
+    let avg =
+        |rows: &[[f64; 2]], k: usize| rows.iter().map(|v| v[k]).sum::<f64>() / rows.len() as f64;
+    let base = [0, 1].map(|k| avg(&levels[10..25], k));
+    let tail = [0, 1].map(|k| avg(&levels[levels.len() - 12..], k));
+    let lit = levels[48..184]
+        .iter()
+        .filter(|row| (0..2).all(|k| row[k] > 1.5 * base[k] + 1.))
+        .count();
+    println!("rapid baseline={base:?} bright={lit}/136 tail={tail:?}");
+    if lit < 125 || (0..2).any(|k| (base[k] - tail[k]).abs() > 1. + base[k] * 0.2) {
+        return Err("Sustained IR response or return to ambient unverified".into());
+    }
+    Ok(())
 }
 #[cfg(test)]
 mod tests {
@@ -146,6 +190,26 @@ mod tests {
             s.push(part)?
         }
         Ok(())
+    }
+    #[test]
+    fn rapid_cadence_and_recovery() {
+        let mut s = Stream::rapid();
+        for id in 1..=5 {
+            for i in 0..2 {
+                let mut b = packet(i, id);
+                b[12..16].copy_from_slice(&(250 * id).to_be_bytes());
+                feed(&mut s, &b).unwrap();
+            }
+        }
+        assert_eq!(s.pairs(), 4);
+        assert!(s.finish(6).is_err());
+        assert!(s.channels[0].accept(6, 1750, &[1, 2]).is_err());
+        let mut levels = vec![[3., 4.]; 240];
+        assert!(verify_rapid(&levels).is_err());
+        levels[36..195].fill([36., 41.]);
+        verify_rapid(&levels).unwrap();
+        levels[225..].fill([36., 41.]);
+        assert!(verify_rapid(&levels).is_err());
     }
     #[test]
     fn fragmented_bounded() {

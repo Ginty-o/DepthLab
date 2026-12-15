@@ -26,6 +26,9 @@ struct Pairer {
     unpaired: usize,
     drops: usize,
     gaps: usize,
+    rapid: bool,
+    texture: usize,
+    first_tick: Option<u32>,
     previous: Option<(u32, u32)>,
 }
 struct Plane {
@@ -51,6 +54,7 @@ impl Pairer {
     }
     fn accept(&mut self, f: Frame<'_>) -> Result<Option<Pair>> {
         if f.channel >= 2 {
+            self.texture += 1;
             return Ok(None);
         }
         let p = Plane {
@@ -73,10 +77,15 @@ impl Pairer {
                 return Ok(None);
             }
             if let Some((id, t)) = self.previous
-                && (l.id != id.wrapping_add(1) || !(499..=501).contains(&l.tick.wrapping_sub(t)))
+                && (l.id != id.wrapping_add(1)
+                    || l.tick
+                        .wrapping_sub(t)
+                        .abs_diff(if self.rapid { 250 } else { 500 })
+                        > 1)
             {
                 self.gaps += 1;
             }
+            self.first_tick.get_or_insert(l.tick);
             self.previous = Some((l.id, l.tick));
             self.count += 1;
             return Ok(Some(Pair {
@@ -95,6 +104,8 @@ struct Stats {
     good: usize,
     last_ms: f32,
     peak_ms: f32,
+    times: Vec<f32>,
+    trace: Vec<(u32, u32, usize, f32)>,
     fps: f32,
     latest: Option<Vec<Point>>,
     id: u32,
@@ -115,14 +126,36 @@ fn process(
     rx: mpsc::Receiver<Pair>,
     stats: Shared,
     ready: mpsc::Sender<()>,
+    control: Arc<DepthControl>,
+    slopes: bool,
 ) -> Result<()> {
-    let m = super::depth::model(root)?;
-    let mut gpu = Preview::new()?;
+    let m = Arc::new(super::depth::model(root)?);
+    let mut gpu = Preview::with_slopes(slopes)?;
     stats.lock().unwrap().name = gpu.name.clone();
+    let blank = vec![0; 1536 * 1263];
+    gpu.compute(&m, &blank, &blank)?;
+    // Overlap CPU rectification of the next pair with current GPU readback.
+    let model = m.clone();
+    let (tx, prepared) = mpsc::sync_channel(1);
+    let cpu = thread::spawn(move || -> std::result::Result<(), String> {
+        for pair in rx {
+            let planes = model
+                .prepare(&pair.left.data, &pair.right.data)
+                .map_err(|e| e.to_string())?;
+            if tx
+                .send((pair.at, pair.left.id, pair.left.tick, planes))
+                .is_err()
+            {
+                break;
+            }
+        }
+        Ok(())
+    });
     ready.send(())?;
     let mut first = None;
-    for pair in rx {
-        let pts = gpu.compute(&m, &pair.left.data, &pair.right.data)?;
+    for (at, id, tick, planes) in prepared {
+        let pts = gpu.prepared(&m, planes)?;
+        control.processed();
         // The first packet can precede exposure settling. Never use it for view fit.
         let median = if first.is_some() && pts.len() >= 200 {
             let mut z: Vec<_> = pts.iter().map(|p| p.xyz[2]).collect();
@@ -130,9 +163,11 @@ fn process(
         } else {
             0.
         };
-        let ms = pair.at.elapsed().as_secs_f32() * 1000.;
+        let ms = at.elapsed().as_secs_f32() * 1000.;
         let mut s = stats.lock().unwrap();
         s.frames += 1;
+        s.times.push(ms);
+        s.trace.push((id, tick, pts.len(), median));
         s.last_ms = ms;
         s.peak_ms = s.peak_ms.max(ms);
         let t = first.get_or_insert_with(Instant::now);
@@ -141,28 +176,32 @@ fn process(
         }
         s.held = median == 0.;
         if !s.held {
-            println!(
-                "frame {} points {} median Z {:.2}",
-                pair.left.id,
-                pts.len(),
-                median
-            );
+            println!("frame {} points {} median Z {:.2}", id, pts.len(), median);
             s.good += 1;
-            s.id = pair.left.id;
+            s.id = id;
             s.median = median;
             s.latest = Some(pts);
         }
     }
+    cpu.join().map_err(|_| "rectification worker panic")??;
     Ok(())
 }
 fn run(root: PathBuf, source: Source, c: Arc<DepthControl>, stats: Shared) -> Result<String> {
-    let (tx, rx) = mpsc::sync_channel(1);
+    let (tx, rx) = mpsc::sync_channel(3);
     let (ready, wait) = mpsc::channel();
+    let control = c.clone();
     let worker_stats = stats.clone();
     let base = root.clone();
-    let worker =
-        thread::spawn(move || process(&base, rx, worker_stats, ready).map_err(|e| e.to_string()));
-    let mut p = Pairer::default();
+    let worker = thread::spawn(move || {
+        process(&base, rx, worker_stats, ready, control, true).map_err(|e| e.to_string())
+    });
+    let mut p = Pairer {
+        rapid: matches!(
+            source,
+            Source::Usb(DepthMode::RapidInfrared | DepthMode::RapidShort)
+        ),
+        ..Default::default()
+    };
     let mut start = None;
     let paced = matches!(source, Source::Replay(_));
     let mut submit = |f: Frame<'_>| -> Result<()> {
@@ -217,9 +256,18 @@ fn run(root: PathBuf, source: Source, c: Arc<DepthControl>, stats: Shared) -> Re
     } else {
         "USB idle"
     };
+    let dt = p
+        .previous
+        .map_or(0, |(_, t)| t.wrapping_sub(p.first_tick.unwrap_or(t)));
+    let hz = if dt > 0 {
+        10000. * (p.count - 1) as f64 / dt as f64
+    } else {
+        0.
+    };
     let label = format!(
-        "{state} · {} pairs · {} queue drops · {} gaps · {} unmatched · peak {:.1} ms",
+        "{state} · {hz:.2} Hz · {} pairs · {} color · {} queue drops · {} gaps · {} unmatched · peak {:.1} ms",
         p.count,
+        p.texture,
         p.drops,
         p.gaps,
         p.unpaired + p.sides.iter().flatten().count(),
@@ -227,6 +275,59 @@ fn run(root: PathBuf, source: Source, c: Arc<DepthControl>, stats: Shared) -> Re
     );
     println!("{} / {}", s.label(), label);
     Ok(label)
+}
+/// Reuse seven real lit pairs in RAM. No scanner calls or simulated geometry.
+pub fn rate_test(root: &Path, path: &Path, start: usize) -> Result<()> {
+    let frames = (start..start.checked_add(7).ok_or("index overflow")?)
+        .map(|i| super::depth::planes(path, i))
+        .collect::<Result<Vec<_>>>()?;
+    for (hz, slopes) in [(40usize, true), (90, true), (90, false)] {
+        let (tx, rx) = mpsc::sync_channel(3);
+        let (ready, wait) = mpsc::channel();
+        let stats = Shared::default();
+        let s = stats.clone();
+        let base = root.to_owned();
+        let worker = thread::spawn(move || {
+            process(&base, rx, s, ready, Arc::default(), slopes).map_err(|e| e.to_string())
+        });
+        wait.recv()?;
+        let mut p = Pairer::default();
+        let t = Instant::now();
+        for i in 0..hz * 3 {
+            let deadline = t + Duration::from_secs_f64(i as f64 / hz as f64);
+            thread::sleep(deadline.saturating_duration_since(Instant::now()));
+            let plane = |data: &Vec<u8>| Plane {
+                id: i as u32,
+                tick: 0,
+                data: data.clone(),
+            };
+            let (l, r) = &frames[i % frames.len()];
+            p.enqueue(
+                &tx,
+                Pair {
+                    at: Instant::now(),
+                    left: plane(l),
+                    right: plane(r),
+                },
+            )?;
+        }
+        drop(tx);
+        worker.join().map_err(|_| "worker panic")??;
+        let mut s = stats.lock().unwrap();
+        s.times.sort_by(f32::total_cmp);
+        if s.frames + p.drops != hz * 3 || s.good == 0 {
+            return Err("rate test failed".into());
+        }
+        println!(
+            "input {hz} Hz slopes={slopes}, processed {} dropped {} rate {:.2} median/p95 {:.2}/{:.2} ms",
+            s.frames,
+            p.drops,
+            s.fps,
+            s.times[s.frames / 2],
+            s.times[s.frames * 95 / 100]
+        );
+    }
+    Ok(())
 }
 pub fn audit(root: &Path, path: &Path) -> Result<()> {
     let stats = Shared::default();
@@ -248,7 +349,18 @@ pub fn audit(root: &Path, path: &Path) -> Result<()> {
     );
     Ok(())
 }
+fn write_trace(stats: &Stats, path: &Path) -> Result<()> {
+    use std::io::Write;
+    let mut out = std::io::BufWriter::new(std::fs::File::create_new(path)?);
+    writeln!(out, "id,tick,points,median_z,processing_ms")?;
+    for (&(id, tick, n, z), ms) in stats.trace.iter().zip(&stats.times) {
+        writeln!(out, "{id},{tick},{n},{z:.4},{ms:.3}")?;
+    }
+    out.flush()?;
+    Ok(())
+}
 pub struct Live {
+    sweep: bool,
     control: Arc<DepthControl>,
     stats: Shared,
     job: Option<thread::JoinHandle<std::result::Result<String, String>>>,
@@ -259,11 +371,16 @@ pub struct Live {
 }
 impl Live {
     pub fn start(root: PathBuf, source: Source) -> Self {
+        Self::start_with_guide(root, source, false)
+    }
+    pub fn start_with_guide(root: PathBuf, source: Source, sweep: bool) -> Self {
         let stats = Shared::default();
         let control = Arc::<DepthControl>::default();
         let (c, s) = (control.clone(), stats.clone());
         let title = match &source {
             Source::Replay(_) => "Depth replay".to_owned(),
+            Source::Usb(DepthMode::RapidShort) => "USB · 40 fps IR · 650".into(),
+            Source::Usb(DepthMode::RapidInfrared) => "USB · 40 fps IR".into(),
             Source::Usb(m) => format!("USB · {m:?}"),
         };
         let dest = root.join("local").join(format!(
@@ -273,8 +390,20 @@ impl Live {
                 .unwrap_or_default()
                 .as_millis()
         ));
-        let job = thread::spawn(move || run(root, source, c, s).map_err(|e| e.to_string()));
+        let rapid = matches!(
+            source,
+            Source::Usb(DepthMode::RapidShort | DepthMode::RapidInfrared)
+        );
+        let log = dest.with_extension("csv");
+        let job = thread::spawn(move || {
+            let mut result = run(root, source, c, s.clone()).map_err(|e| e.to_string())?;
+            if rapid && let Err(e) = write_trace(&s.lock().unwrap(), &log) {
+                result.push_str(&format!(" · CSV failed: {e}"));
+            }
+            Ok(result)
+        });
         Self {
+            sweep,
             control,
             stats,
             job: Some(job),
@@ -293,6 +422,7 @@ impl Live {
                 Err(_) => "Preview failed · check device before retry".into(),
             };
         }
+        self.control.heartbeat();
         let active = self.job.is_some();
         let closing = ui.input(|i| i.viewport().close_requested());
         if active && closing {
@@ -316,13 +446,33 @@ impl Live {
                 back = ui.button("Back to review").clicked();
             }
             if let Some((cpu, fan)) = self.control.cooling() {
-                ui.label(format!("CPU {cpu} °C   Fan target {fan}"));
+                ui.label(format!(
+                    "CPU {cpu} °C · peak {} °C   Fan target {fan}",
+                    self.control.peak_cpu()
+                ));
+                let ms = self
+                    .control
+                    .ir_ack_ms
+                    .load(std::sync::atomic::Ordering::Relaxed);
+                if ms > 0 {
+                    ui.label(format!("IR off ACK · {ms} ms"));
+                }
             }
         });
         let (label, pts, id, z, held) = {
             let mut s = self.stats.lock().unwrap();
             (s.label(), s.latest.take(), s.id, s.median, s.held)
         };
+        if self.sweep && active {
+            let n = self.stats.lock().unwrap().frames;
+            let cue = match n {
+                0..=41 => "Hold still",
+                42..=104 => "Slowly pull back 1–2 inches",
+                105..=171 => "Return to start",
+                _ => "Hold still until USB idle",
+            };
+            ui.label(RichText::new(cue).size(22.).strong().color(super::MINT));
+        }
         ui.label(label);
         if !self.status.is_empty() {
             ui.label(&self.status);

@@ -69,6 +69,7 @@ pub fn planes(path: &Path, index: usize) -> Result<(Vec<u8>, Vec<u8>)> {
 }
 pub fn cli(root: &Path, args: &[String]) -> Result<()> {
     match args {
+        [arg,path,start] if arg=="--rate-test"=> crate::live::rate_test(root,Path::new(path),start.parse()?)?,
         [arg, path] if arg == "--replay-depth" => crate::live::audit(root, Path::new(path))?,
         [arg, path, index] if arg == "--benchmark" => {
             let m = model(root)?;
@@ -80,7 +81,7 @@ pub fn cli(root: &Path, args: &[String]) -> Result<()> {
             for i in 0..10 {
                 let t = std::time::Instant::now();
                 let pts = g.compute(&m, &l, &r)?;
-                println!("{} {:?}", pts.len(), t.elapsed());
+                println!("{} {:?} near {}", pts.len(), t.elapsed(),pts.iter().filter(|p|p.xyz[2]<220.).count());
                 if i==0{
                     errors.extend(pts.iter().filter_map(|p|{
                         let q=dense[m.ray_index(p)?]?;
@@ -134,7 +135,7 @@ pub fn cli(root: &Path, args: &[String]) -> Result<()> {
             );
             depthlab_stereo::export(Path::new(dest), &p)?;
         }
-        _ => return Err("Use --cloud FILE INDEX NEW.ply, --stationary FILE FIRST NEW.ply, --preview FILE INDEX NEW.png, --benchmark FILE INDEX, --replay-depth FILE or --board-check CSV...".into()),
+        _ => return Err("Use --rate-test FILE FIRST, --cloud FILE INDEX NEW.ply, --stationary FILE FIRST NEW.ply, --preview FILE INDEX NEW.png, --benchmark FILE INDEX, --replay-depth FILE or --board-check CSV...".into()),
     }
     Ok(())
 }

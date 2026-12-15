@@ -30,3 +30,7 @@ Move to app development with the post-E49 FAST seed. For the E86 full-board limi
 ## E92-93 - [Stationary and live depth](live-depth.md)
 
 See the linked controls and verification results. The app now prefers the first IR-prefixed recording in descending filename order. The supervised live depth controls are separate from the original record buttons.
+
+## E94-95 - [IR Rapid](rapid.md)
+
+Use the live rapid checkbox for 40 Hz stereo. A separate short exposure and optional motion guide are available. Preview saves CSV measurements only.

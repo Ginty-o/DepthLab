@@ -1,6 +1,10 @@
 # Handoff · 2026-12-15
 
-## Current handoff - E93
+## Current handoff - E95
+
+[IR Rapid](rapid.md) verified at 40 stereo Hz in four supervised runs including motion. USB idle. 90 Hz is a host benchmark only. Next preserve synchronized inputs for offline tracking and validate higher device rates only with corroborated supported modes. No open-ended IR or laser tests.
+
+## Previous handoff - E93
 
 [Dense stationary reconstruction and live depth](live-depth.md) passed replay and supervised USB checks. Scan app open at last validation, scanner idle. Live ambient at reference exposure lacked texture in this setup. The IR preview produced seven usable clouds during one pulse. Next validate sustained useful depth before relying on tracking. No continuous IR authorization. Native scale remains unverified.
 

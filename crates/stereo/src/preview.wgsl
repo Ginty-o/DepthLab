@@ -5,12 +5,15 @@
 fn main(@builtin(global_invocation_id) id:vec3u){
  let x=i32(id.x);
  let y=i32(id.y)*2;
- let rev=id.z==1u;
+ let rev=(id.z%2u)==1u;
+ let slope=id.z>=2u;
+ // dy=2 steps and disparity gradient -1.5. Reverse changes the shift sign.
+ let stride=1536+select(0,select(3,-3,rev),slope);
  let i=y*768+x;
  let n=768*632;
- let dst=i/1536*768+x+select(0,n/2,rev);
+ let dst=i/1536*768+x+i32(id.z)*(n/2);
  output[dst]=vec2f(0.);
- let limit=min(500,select(x,767-x,rev)-4);
+ let limit=min(500,select(x,767-x,rev)-select(4,10,slope));
  if(y<4||y>=628||x<4||x>763||limit<=66){return;}
  let a=i+select(0,n,rev);
  let b=i+select(n,0,rev);
@@ -39,7 +42,7 @@ fn main(@builtin(global_invocation_id) id:vec3u){
   var xy=0.;
   var low=256.;
   for(var k=0;k<25;k++){
-   let v=input[c+(k/5-2)*1536+(k%5-2)*2];
+   let v=input[c+(k/5-2)*stride+(k%5-2)*2];
    low=min(low,v);
    sy+=v;
    yy+=v*v;

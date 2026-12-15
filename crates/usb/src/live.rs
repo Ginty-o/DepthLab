@@ -49,6 +49,24 @@ impl Drop for CameraPipe {
         }
     }
 }
+struct RestorePeriod<'a>(&'a HidDevice, bool);
+const PERIOD50: &[u8] = &[48, 3, 16, 17, 10, 8, 0, 0, 195, 80, 73];
+impl RestorePeriod<'_> {
+    fn finish(&mut self) -> Result<()> {
+        if self.1 {
+            send(self.0, PERIOD50)?;
+            self.1 = false;
+        }
+        Ok(())
+    }
+}
+impl Drop for RestorePeriod<'_> {
+    fn drop(&mut self) {
+        if self.finish().is_err() {
+            eprintln!("Camera period restoration unconfirmed");
+        }
+    }
+}
 struct Stop<'a>(&'a HidDevice, bool);
 impl Stop<'_> {
     fn finish(&mut self) -> Result<()> {
@@ -173,6 +191,8 @@ pub(crate) fn depth(
     use crate::sdk::DepthMode::*;
     let (light, profile, seconds) = match mode {
         Infrared => (Light::Infrared, Profile::Reference, 3),
+        RapidShort => (Light::Infrared, Profile::ShortMono, 6),
+        RapidInfrared => (Light::Infrared, Profile::Reference, 6),
         Ambient => (Light::Ambient, Profile::Reference, 15),
         AmbientShort => (Light::Ambient, Profile::ShortMono, 15),
         AmbientLong => (Light::Ambient, Profile::LongMono, 15),
@@ -274,9 +294,12 @@ fn run(
     send(&h, STOP)?;
     send(&h, &[48, 3, 16, 20, 6, 0, 45])?;
     stage("mode")?;
-    const PERIOD50: &[u8] = &[48, 3, 16, 17, 10, 8, 0, 0, 195, 80, 73];
+
     const PERIOD25: &[u8] = &[48, 3, 16, 17, 10, 8, 0, 0, 97, 168, 63];
-    let fast = plan == Some(crate::steps::Plan::Fast);
+    let rapid =
+        matches!(tap, Some(Tap::Depth(..))) && monitor == Some(6) && light == Light::Infrared;
+    let fast = rapid || plan == Some(crate::steps::Plan::Fast);
+    let mut restore = RestorePeriod(&h, fast);
     send(&h, if fast { PERIOD25 } else { PERIOD50 })?;
     for msg in DARK {
         send(&h, msg)?
@@ -306,7 +329,9 @@ fn run(
         _ => None,
     };
     // Keep the optical trial's bounded raw buffer for the onset and return checks.
-    let mut stream = if tap.is_some() && !(depth.is_some() && light == Light::Infrared) {
+    let mut stream = if rapid {
+        Some(crate::stream::Stream::rapid())
+    } else if tap.is_some() && !(depth.is_some() && light == Light::Infrared) {
         Some(crate::stream::Stream::recording())
     } else {
         (seconds >= 15).then(crate::stream::Stream::default)
@@ -402,7 +427,8 @@ fn run(
     let restart = plan == Some(Plan::WbRestart);
     let mut restart_step = 0;
     let mut wb = crate::white::Trial::new(&h);
-    let optical = monitor == Some(3) && light != Light::Ambient;
+    let optical = rapid || (monitor == Some(3) && light != Light::Ambient);
+    let duration = Duration::from_millis(if rapid { 4000 } else { 400 });
     if steady
         && guide
             .unwrap()
@@ -422,6 +448,8 @@ fn run(
     if steady {
         println!("steady_white_on_ack exposure=1000");
     }
+    let mut beat = depth.map(|d| d.ticks()).unwrap_or_default();
+    let mut seen = [Instant::now(); 2];
     let mut ui_tick = 0;
     let mut ui_seen = Instant::now();
     let mut onset: Option<Duration> = None;
@@ -540,10 +568,31 @@ fn run(
             }
             reads += 1;
         }
+        if rapid && !ended {
+            let ticks = depth.unwrap().ticks();
+            for (k, changed) in [ticks.0 != beat.0, ticks.1 != beat.1]
+                .into_iter()
+                .enumerate()
+            {
+                if changed {
+                    seen[k] = Instant::now();
+                }
+                if seen[k].elapsed() > Duration::from_millis(600) {
+                    return Err("Live UI or depth worker stalled".into());
+                }
+            }
+            beat = ticks;
+        }
         if optical && !ended {
             if let Some(start) = onset {
-                if t.elapsed() >= start + Duration::from_millis(400) {
+                if t.elapsed() >= start + duration {
                     pulse.end()?;
+                    if let Some(c) = depth {
+                        c.ir_ack_ms.store(
+                            (t.elapsed() - start).as_millis() as u32,
+                            std::sync::atomic::Ordering::Relaxed,
+                        );
+                    }
                     ended = true;
                     println!(
                         "pulse_start_ms={} off_ack_ms={}",
@@ -553,7 +602,11 @@ fn run(
                 }
             } else if t.elapsed() >= Duration::from_millis(850)
                 && t.elapsed() < Duration::from_millis(950)
-                && data[0].len() > 80_000_000
+                && if rapid {
+                    stream.as_ref().is_some_and(|s| s.pairs() >= 25) && beat.1 >= 15
+                } else {
+                    data[0].len() > 80_000_000
+                }
             {
                 onset = Some(t.elapsed());
                 pulse = pulse::Pulse::begin(&h, light)?;
@@ -698,9 +751,7 @@ fn run(
     pipe.set(false)?;
     let after = drain(&mut eps[0])?;
     stage("closed")?;
-    if fast {
-        send(&h, PERIOD50)?;
-    }
+    restore.finish()?;
     if continuous || seconds > 0 {
         crate::camera::cooling_to(&h, "stopped", writer)?;
         if requested {

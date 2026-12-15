@@ -45,3 +45,7 @@ The independent worker pairs ID and tick exactly and offers one pending pair wit
 | New supervised IR | 59 pairs at 20.1 fps, 7 usable, zero drops and gaps, one unmatched mono frame. No unpaired interior frame passed validation. Frame 322 exported with 89691 points, median Z 257.7422 |
 
 SuperSpeed scanner present, EXStar and vendor service guard passed. Reference ambient exposure and one IR preview tested. Observed CPU readouts 36–37 °C and fan target 102. The preflight raw actual value 255 has unknown RPM semantics. Both trials returned to verified idle and quiet. The IR cloud was visible during the acquisition. The missing ambient texture in this setup precludes continuous useful depth between pulses. Other live exposure presets and sustained illuminated depth remain unverified. Preserve the bounded optical trial until the next supervised work. No tracking or fusion yet.
+
+## E94-95 - [IR Rapid](rapid.md)
+
+This supersedes the one-pair queue and adds a separate supervised rapid preview with sparse color. The original pulse remains available.

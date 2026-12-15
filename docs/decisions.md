@@ -151,3 +151,7 @@ Keep the single view with the most accepted matches for the first export. Scores
 ## E92–93 · [Stationary and live depth](live-depth.md)
 
 E92 adds a slanted window after widening alone failed on the slope. Keep measured samples and use stationary consensus only for fixed scenes. E93 trades vertical preview resolution for latency. Keep recording and preview distinct. One supervised IR pulse uses the verified optics envelope. A held cloud must be marked to avoid suggesting tracking.
+
+## E94-95 - [IR Rapid](rapid.md)
+
+Use the measured 25 ms period with a bounded four-second IR window. Keep recording and rapid preview separate. Queue depth three absorbed short host delays at 90 Hz offline. No unsupported frame period writes.

@@ -44,7 +44,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         ..Default::default()
     };
     eframe::run_native(
-        "DepthLab Studio · Live depth",
+        "DepthLab Studio · IR Rapid",
         options,
         Box::new(move |cc| {
             cc.egui_ctx.set_visuals(Visuals::dark());
@@ -104,6 +104,9 @@ struct Studio {
     texture: Option<TextureHandle>,
     recording: bool,
     ir: bool,
+    rapid: bool,
+    short_ir: bool,
+    sweep: bool,
     scene: Option<viewport::Scene>,
     building: Option<thread::JoinHandle<Result<Vec<depthlab_stereo::Point>, String>>>,
 }
@@ -119,6 +122,7 @@ impl Studio {
         self.recording = path.is_none();
         let ir = self.ir;
         self.ir = false;
+        self.rapid = false;
         self.message = if self.recording {
             "Checking USB, recording and verifying shutdown…"
         } else {
@@ -247,9 +251,32 @@ impl Studio {
         {
             self.ready = false;
             self.seconds = 3;
+            self.rapid = false;
+            self.short_ir = false;
+            self.sweep = false;
         }
         if self.ir {
-            ui.label("Stationary matte target. Clear light path. Stay behind scanner. No IMU.");
+            if ui
+                .checkbox(&mut self.rapid, "Live only · 40 fps · 4 s IR")
+                .changed()
+            {
+                self.ready = false;
+            }
+            if self.rapid
+                && ui
+                    .checkbox(&mut self.short_ir, "Short exposure · 650")
+                    .changed()
+            {
+                self.ready = false;
+            }
+            if self.rapid
+                && ui
+                    .checkbox(&mut self.sweep, "Guide a slow depth sweep")
+                    .changed()
+            {
+                self.ready = false;
+            }
+            ui.label("Matte target. Clear light path. Stay behind scanner. No IMU.");
         } else {
             ui.label("Ambient light  /  IMU on");
             ui.horizontal(|ui| {
@@ -306,7 +333,11 @@ impl Studio {
             .add_enabled(
                 self.ready,
                 Button::new(if self.ir {
-                    "Live 3D · one IR pulse"
+                    if self.rapid {
+                        "Live 3D · 4 s IR at 40 fps"
+                    } else {
+                        "Live 3D · one IR pulse"
+                    }
                 } else {
                     "Live 3D · 15 s ambient"
                 }),
@@ -315,14 +346,26 @@ impl Studio {
         {
             self.play = None;
             self.ready = false;
-            let mode = if self.ir { Infrared } else { self.mode };
+            let mode = if self.ir && self.rapid {
+                if self.short_ir {
+                    RapidShort
+                } else {
+                    RapidInfrared
+                }
+            } else if self.ir {
+                Infrared
+            } else {
+                self.mode
+            };
+            self.rapid = false;
             self.ir = false;
-            self.live = Some(live::Live::start(
+            self.live = Some(live::Live::start_with_guide(
                 self.root.clone(),
                 live::Source::Usb(mode),
+                self.sweep && matches!(mode, RapidShort | RapidInfrared),
             ));
         }
-        ui.small("Live preview does not record.");
+        ui.small("Rapid saves stats only. No video.");
     }
     fn viewer(&mut self, ui: &mut Ui) {
         if let Some(live) = &mut self.live {

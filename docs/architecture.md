@@ -94,3 +94,7 @@ crates/stereo owns rectification, correspondence, left-camera triangulation and 
 ## E92–93 · [Stationary and live depth](live-depth.md)
 
 crates/stereo owns cached warp maps, dense matching, stationary agreement and DX12 compute. apps/studio/live.rs owns ID/tick pairing, bounded GPU delivery, stats and UI. crates/usb owns all HID and endpoint activity, health checks and cancellation. Keep processing off the USB thread.
+
+## E94-95 - [IR Rapid](rapid.md)
+
+Add a pipelined CPU warp worker and GPU slope pass. Studio tracks sensor rates separately from throughput. Stream validates sparse texture independently in rapid mode.

@@ -197,18 +197,40 @@ pub enum DepthMode {
     Ambient,
     AmbientLong,
     Infrared,
+    RapidInfrared,
+    RapidShort,
 }
 #[derive(Default)]
 pub struct DepthControl {
     stop: std::sync::atomic::AtomicBool,
     cooling: std::sync::atomic::AtomicU16,
+    peak: std::sync::atomic::AtomicI8,
+    pub ir_ack_ms: std::sync::atomic::AtomicU32,
+    heartbeat: std::sync::atomic::AtomicUsize,
+    progress: std::sync::atomic::AtomicUsize,
 }
 impl DepthControl {
+    pub fn heartbeat(&self) {
+        self.heartbeat
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    }
+    pub fn processed(&self) {
+        self.progress
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    }
+    #[cfg(windows)]
+    pub(crate) fn ticks(&self) -> (usize, usize) {
+        use std::sync::atomic::Ordering::Relaxed;
+        (self.heartbeat.load(Relaxed), self.progress.load(Relaxed))
+    }
     pub fn stop(&self) {
         self.stop.store(true, std::sync::atomic::Ordering::Release)
     }
     pub fn stopped(&self) -> bool {
         self.stop.load(std::sync::atomic::Ordering::Acquire)
+    }
+    pub fn peak_cpu(&self) -> i8 {
+        self.peak.load(std::sync::atomic::Ordering::Relaxed)
     }
     pub fn cooling(&self) -> Option<(i8, u8)> {
         let [t, f] = self
@@ -219,6 +241,8 @@ impl DepthControl {
     }
     #[cfg(windows)]
     pub(crate) fn sample(&self, cpu: i8, fan: u8) {
+        self.peak
+            .fetch_max(cpu, std::sync::atomic::Ordering::Relaxed);
         self.cooling.store(
             u16::from_le_bytes([cpu as u8, fan]),
             std::sync::atomic::Ordering::Relaxed,

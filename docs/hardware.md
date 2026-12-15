@@ -81,3 +81,7 @@ See [E52–60](sdk-verification.md) for stock fan response, calibration identity
 ## E92-93 - [Stationary and live depth](live-depth.md)
 
 Studio live preview reused reference mono exposure, fixed IR trial, firmware fan and cooling guards on SuperSpeed. Stop verified under ambient. No new device commands. No sustained IR test.
+
+## E94-95 - [IR Rapid](rapid.md)
+
+The E44 period and existing IR path now work together for four supervised seconds, with automatic cooling, shutdown checks and period restoration. No device rate above 40 Hz established.

@@ -478,3 +478,7 @@ Used E86 poses for alignment and two independent saved IR bursts for dense recon
 ## E92–93 · [Stationary and live depth](live-depth.md)
 
 E92 repeated the seven-pair export with identical PLY hashes. E93 passed paced replay on three recordings and a live SuperSpeed USB stop test with 165 ambient pairs. One supervised IR pulse gave 7 usable clouds in 59 pairs. Both returned idle and quiet. See the linked results for limitations.
+
+## E94-95 - [IR Rapid](rapid.md)
+
+Repeated host rate tests at 40 and 90 Hz. Four 40 Hz physical trials passed with 159 usable clouds each. Moving repeat had a 55.52-unit median depth excursion. See linked results and restrictions.
