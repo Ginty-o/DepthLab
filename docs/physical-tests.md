@@ -64,3 +64,17 @@ All four return differences below 10%. Both automatic trials still darkened mark
 ## E68 • H07 moving chart
 
 e68a and e68b used ambient motion-chart, nominal mono exposure 8000 gain 400, texture 3000. 99 stereo pairs in each, 98 then 99 texture frames. scripts/measure-chart-motion.py tracks median horizontal motion by optical flow on one-third-resolution image planes. The best whole-frame lag was zero for both right and texture against left in both trials. Peak correlations 0.9996 and 0.9997 then 0.9827 and 0.9882. Stationary chart 11 was a negative control with peak correlations below 0.22. Motion was mostly one direction in the tracked regions and timing was not instrumented. This supports frame-level alignment only. No subframe timing, shutter type or absolute exposure inference.
+
+## E69 • H09 supervised optical checks
+
+Supported matte chart, overhead light, owner confirmed clear path and normal fan. Two texture and two IR sessions with Test-MonitoredOptics.ps1. White pulses measured 404 and 405 ms between command acknowledgments. Luma 55.44 → 159.20 → 55.26 and 55.13 → 159.09 → 54.82. Eight bright texture frames per pulse and zero bright mono frames. First trial e69a failed the first luma interval (440 ticks, before light onset). Preserve failure. Confirmed idle and independent quiet listen before e69b, which passed timing.
+
+Both IR requests had 407 ms ACK intervals. Seven bright frames per mono camera per pulse. Left 3.57 → 26.27 → 3.55 and 3.59 → 26.29 → 3.63. Right 3.11 → 22.21 → 3.09 and 3.13 → 22.23 → 3.15. No bright texture frames. Both passed timing. All four sessions idle and quiet, 60 cooling samples total with no reported blockage or MIPI errors. ACK intervals are host timing. They do not measure optical duty cycle.
+
+Owner observed two brief white flashes and a fan rise and fall. No acoustic timing attribution.
+
+## E70 • H08 ambient board observations
+
+Factory board approximately 227 × 173 mm per owner. Two separate motion-chart captures with board fixed then raised. scripts/board-observations.py averages the last 20 frames of each channel. Fit nested rings across several thresholds, locate four larger asymmetric anchors, match the 40-site pattern with affine and projective predictions, and use the post-E49 FAST model for consistency. The 7 × 5 regular positions plus five additional positions are inferred from this physical board. Exclude partial observations from acceptance. An early version missed four texture rings on pose B. Smoothing and choosing the largest interior contour recovered them from the same capture. Negative control e68a rejected.
+
+Each camera found 40/40 on both views. Fitted pitch via right projection 31.98 and 31.99 in native calibration units. With pitch fixed at 32 after pose A, RMS pixels left/right/texture were 0.770/0.870/0.993 and 0.733/0.787/0.933. Pose B was used to refine detection, so repeat on unseen poses before using for calibration. This is an observed upright pattern model, no generic board recognition, metric certification or Hub-equivalent calibration. Both captures passed 100 pairs, 99 texture and quiet stop.
