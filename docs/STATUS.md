@@ -1,6 +1,10 @@
 # Handoff · 2026-12-15
 
-## Current handoff - E106
+## Current handoff - E107
+
+[D10.6–D10.8](native.md) shipped as optional single-take offline Fine crop and GPU detail benchmark. See E107 in experiments.md. Use 0.25 to inspect, keep the full coarse mesh. Fine sampling leaves gaps and is not proof of physical accuracy. Next useful evidence is an independently measured relief target. No hardware or calibration changes.
+
+## E106
 
 [Stationary marker checks](board.md) replaced the proposed paper wrap. The centered factory grid passed all cameras. See [measurements](experiments.md) for limits. No calibration writes. Next test native stereo sampling versus the half-height preview and finer bounded volumes.
 

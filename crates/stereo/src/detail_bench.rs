@@ -1,0 +1,163 @@
+//! Synthetic native stereo and fusion, with no saved poses or device input.
+use crate::{
+    Model, Result,
+    native::{Native, Region},
+    tracking::Pose,
+};
+const Z: f32 = 264.;
+const F: f32 = 1320.;
+const HEIGHTS: [f32; 5] = [0., 0.1, 0.2, 0.5, 1.];
+fn height(y: usize) -> f32 {
+    if y < 640 {
+        return HEIGHTS[((y - 320) / 64).min(4)];
+    }
+    let width = [1, 2, 4, 8, 16][((y - 640) / 80).min(4)];
+    if ((y - 640) % 80 / width) % 2 == 1 {
+        0.6
+    } else {
+        0.
+    }
+}
+fn pair(seed: u32, offset: f32, blur: bool) -> (Vec<u8>, Vec<u8>) {
+    let mut l = vec![0; 1536 * 1263];
+    let mut r = l.clone();
+    for y in 320..1040 {
+        let d = F * 96. / (Z - height(y) - offset);
+        let row = (y - 1) * 1536;
+        // Same projected texture on both eyes, continuous horizontal
+        // interpolation and exact changes of range across rows.
+        let mut rand = seed.wrapping_add(y as u32).wrapping_mul(2654435761);
+        for x in 620..1300 {
+            rand ^= rand << 13;
+            rand ^= rand >> 17;
+            rand ^= rand << 5;
+            l[row + x] = if (730..780).contains(&x) {
+                110
+            } else {
+                30 + (rand % 160) as u8
+            };
+        }
+        if blur {
+            let line = l[row..row + 1536].to_vec();
+            for x in 620..1300 {
+                l[row + x] = ((u16::from(line[x - 1])
+                    + 2 * u16::from(line[x])
+                    + u16::from(line[x + 1]))
+                    / 4) as u8;
+            }
+        }
+        for x in 100..830 {
+            let u = x as f32 + d;
+            let j = row + u as usize;
+            r[row + x] =
+                ((1. - u.fract()) * l[j] as f32 + u.fract() * l[j + 1] as f32).round() as u8;
+        }
+    }
+    (l, r)
+}
+fn median(a: &mut [f32]) -> f32 {
+    a.sort_by(f32::total_cmp);
+    a.get(a.len() / 2).copied().unwrap_or(f32::NAN)
+}
+pub fn run() -> Result<()> {
+    println!("Ideal texture / static");
+    trial(false)?;
+    println!("Horizontal blur / known axial motion");
+    trial(true)
+}
+fn trial(blur: bool) -> Result<()> {
+    let mut rig = depthlab_calibration::synthetic::reference();
+    rig.lenses[..2].fill([1320., 1320., 768., 632., 0., 0., 0., 0., 0.]);
+    rig.extrinsics[0] = [0., 0., 0., -96., 0., 0.];
+    let m = Model::new(&rig)?;
+    let mut solver = Native::new(
+        &m,
+        Region {
+            min: [-5., -64., 262.],
+            max: [15., 82., 265.],
+            pitch: 0.1,
+            budget_mib: 128,
+        },
+    )?;
+    for seed in 0..8 {
+        let offset = if blur { (seed as f32 - 3.5) * 0.18 } else { 0. };
+        let (l, r) = pair(seed * 12458 + 6927, offset, blur);
+        let mut pose = Pose::identity();
+        pose.translation.vector.z = offset;
+        solver.add(&m, &l, &r, pose)?;
+    }
+    let mesh = solver.finish()?;
+    let mut steps: [Vec<f32>; 5] = Default::default();
+    let mut bands: [[Vec<f32>; 2]; 5] = Default::default();
+    let mut errors = vec![];
+    for p in &mesh.vertices {
+        let y = (632. + F * p.y / p.z).round() as usize;
+        let x = 768. + F * p.x / p.z;
+        if (749.0..761.0).contains(&x) {
+            return Err("blank strip was filled".into());
+        }
+        let h = Z - p.z;
+        if (320..640).contains(&y) && (10..54).contains(&((y - 320) % 64)) {
+            let i = (y - 320) / 64;
+            errors.push((h - HEIGHTS[i]).abs());
+            steps[i].push(h);
+        }
+        if (640..1040).contains(&y) && (8..72).contains(&((y - 640) % 80)) {
+            bands[(y - 640) / 80][usize::from(height(y) > 0.)].push(h);
+        }
+    }
+    for (i, values) in steps.iter_mut().enumerate() {
+        let h = median(values);
+        println!(
+            "step {:.2} measured {:.4} support {}",
+            HEIGHTS[i],
+            h,
+            values.len()
+        );
+        if values.len() < 100 || (h - HEIGHTS[i]).abs() > 0.03 {
+            return Err("synthetic step regression".into());
+        }
+    }
+    errors.sort_by(f32::total_cmp);
+    println!(
+        "step interior absolute error median {:.4} p95 {:.4}",
+        errors[errors.len() / 2],
+        errors[errors.len() * 95 / 100]
+    );
+    if errors[errors.len() * 95 / 100] > if blur { 0.12 } else { 0.04 } {
+        return Err("step error distribution regression".into());
+    }
+    let required = if blur { 3 } else { 2 };
+    for (i, [lo, hi]) in bands.iter_mut().enumerate() {
+        if i < required && (lo.is_empty() || hi.is_empty()) {
+            println!(
+                "stripe width {:.2} insufficient support {}/{}",
+                0.2 * (1 << i) as f32,
+                lo.len(),
+                hi.len()
+            );
+            continue;
+        }
+        let amplitude = median(hi) - median(lo);
+        println!(
+            "stripe width {:.2}, height 0.60 recovered {:.4} support {}/{}",
+            0.2 * (1 << i) as f32,
+            amplitude,
+            lo.len(),
+            hi.len()
+        );
+        if i >= required
+            && (lo.len().min(hi.len()) < 100
+                || !amplitude.is_finite()
+                || (amplitude - 0.6).abs() > 0.15)
+        {
+            return Err("wide stripe regression".into());
+        }
+    }
+    Ok(())
+}
+#[test]
+#[ignore = "explicit native GPU regression"]
+fn native_detail() {
+    run().unwrap();
+}

@@ -524,3 +524,20 @@ Texture indices 2 and 18 show a higher angle at finish with the top visible, not
 See [board diagnostics](board.md). The 5 by 10 sticker sheet gave 44 accepted stereo positions and 50 right and texture candidates assigned by layout. Stereo median pitch 12.002 and 12.020 native units, actual sticker dimensions unknown. A portrait board clipped the top. Wide pose clipped the left camera and was rejected even by the new fallback. Centered landscape yielded 40/40 on all three cameras using clustered thresholds. --board-check vertical RMS 0.040 rectified px, peak 0.086. Median depth 307.11. Assuming nominal pitch 32, 60 adjacent distances averaged 31.986, range 31.342 to 32.566, 28 outside +/-0.1. Five full spans averaged 192.027, range 191.716 to 192.429. Plane RMS 0.049. No evidence for a large uniform scale correction. Marker centroid agreement cannot establish dense surface accuracy.
 
 Test A crop median unique triangle edge 0.994 over 49787 edges. Live fusion uses 2.5 and final used 1.0. The 660 px rectified focal length and every second row imply 0.465 by 0.931 sampling around depth 307. Native mono at 1318 px focal length gives about 0.233 per pixel. See https://www.einstar.com/pages/einstar-2-specs for published IR Rapid and Laser HD ranges.
+
+## E107 - D10.6 through D10.8 native detail
+
+[Procedure](native.md). Saved recordings only. No device access. Full stereo and fixed-pose fusion on the local GPU. Test A accepted 477 views, first can accepted 479. Crop bounds below are X, Y, Z pairs. Timings include replay through mesh extraction, excluding initial setup and export.
+
+| Take and pitch | Bounds | seconds | triangles | median edge | fitted diameter | median radial residual |
+|---|---|---:|---:|---:|---:|---:|
+| Test A previous 1 | prior can crop | — | 32075 | 0.9943 | 68.81 | 0.21 |
+| Test A 0.50 | -30 48 -50 70 252 296 | 19.48 | 90544 | 0.5000 | 69.18 | 0.14 |
+| Test A 0.20 | same | 19.91 | 748780 | 0.1902 | 68.93 | 0.15 |
+| Test A patch 0.10 | -4 24 -46 -26 257 271 | 19.53 | 190708 | 0.1001 | — | — |
+| First previous 1 | prior can crop | — | 28877 | 1.0000 | 66.47 | 0.09 |
+| First 0.25 | -16 66 -49 68 205 279 | 19.69 | 335942 | 0.2409 | 66.53 | 0.07 |
+
+Use scripts/mesh-spacing.py and scripts/fit-cylinder.py with -30 48 -47 -10 252 293 for A or -15 64 -47 -10 210 250 for first. Different arcs and support bias the comparison. No measured diameter. scripts/can-coverage.py for first only shows 1151/1260 previous, 1025/1260 fine. Test A 0.20 has 71412 open edges and 11899 edges incident to more than two faces. First accepted pair had 60164 coarse vs 478188 refined matches across the view. A mismatched pose file failed before publication. Stride 25 published 20 of 477 accepted views. Studio interaction itself remains untested.
+
+Initial quadratic subpixel fitting gave 0.0346 on the ideal 0.1 step. Revised peak model and narrower vertical support gave 0.0999. Eight ideal and eight blurred translated synthetic pairs via --detail-bench. Median/p95 absolute interior step errors 0.0041/0.0181 ideal and 0.0046/0.0915 blurred. Measured heights for 0.6 relief at widths 0.2, 0.4, 0.8, 1.6, 3.2 respectively were missing, missing, 0.5987, 0.5985, 0.5987 ideal and -0.1171, 0.1382, 0.3400, 0.5048, 0.5880 blurred. Narrowest blurred pattern inverted. Both negative blank strips stayed empty. Regression limits cover broad steps and wider stripes only. Check physical relief independently.

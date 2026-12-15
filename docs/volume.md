@@ -95,3 +95,7 @@ Use --cloud FILE 60 NEW.ply for CPU single pair and --mesh-including-preview for
 Using E103 --mesh-including-preview on the original DLFR with default parameters, 479 accepted, 0 lost, 80 excluded, 400091 vertices and 763470 triangles. Manual foreground crop as E103 gives 16335 vertices and 28877 triangles. Same lower-body cylinder bounds as E103, 66.47 native units vs 67.81 prior, 3694/3745 supported, median radial residual 0.09 and approximate arc 140 degrees. Bands -47..-25, -25..0 and 0..23 measured 66.45, 66.46 and 66.78. Earlier detailed variant without phase correction measured 66.44 with lower coverage.
 
 Run python scripts/can-coverage.py BEFORE.ply AFTER.ply on uncropped E103 and E104 meshes. This fixture-specific diagnostic uses 30 four-degree bins across the front 120 degrees and 42 two-unit height bands. Count cells with at least one vertex within three units of the independent pair-60 fitted shell. 1067 to 1151 out of 1260, upper 550 to 630 of 720, lower 517 to 521 of 540. This proxy can include noise and excludes the top, back and base. The physical can was not measured. Missing front regions and rough shoulder remain. Nominal dimensions are not solver inputs.
+
+## E107 - D10.6 through D10.8 native detail
+
+[Fine crop](native.md) is separate from the live sparse map. It accumulates dense GPU slabs inside a user box and imports supported samples into a bounded CPU grid. The fine importer is private to stereo. Live size checks remain unchanged.

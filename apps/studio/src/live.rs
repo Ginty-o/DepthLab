@@ -784,6 +784,7 @@ fn write_trace(stats: &Stats, path: &Path) -> Result<()> {
     Ok(())
 }
 pub struct Live {
+    crop: Option<super::fine_panel::Panel>,
     fused: Option<super::viewport::Scene>,
     inset: Option<eframe::egui::TextureHandle>,
     use_fused: bool,
@@ -906,6 +907,7 @@ impl Live {
         });
         Self {
             use_fused: true,
+            crop: None,
             fused: None,
             inset: None,
             limit,
@@ -919,7 +921,13 @@ impl Live {
             dest,
         }
     }
-    pub fn ui(&mut self, ui: &mut eframe::egui::Ui) -> bool {
+    pub fn ui(&mut self, ui: &mut eframe::egui::Ui, root: &std::path::Path) -> bool {
+        if let Some(panel) = &mut self.crop {
+            if panel.ui(ui, root) {
+                self.crop = None;
+            }
+            return false;
+        }
         use eframe::egui::*;
         if self.job.as_ref().is_some_and(|j| j.is_finished()) {
             self.status = match self.job.take().unwrap().join() {
@@ -1150,6 +1158,26 @@ impl Live {
                         ui.colored_label(Color32::YELLOW, e);
                     }
                 });
+            });
+        }
+        if !active
+            && final_mesh
+            && let Some(project) = self.project()
+            && let [take] = project.takes.as_slice()
+        {
+            ui.horizontal(|ui| {
+                let picks = self.scene.as_ref().and_then(|s| s.selection());
+                if ui
+                    .add_enabled(picks.is_some(), Button::new("Fine crop…"))
+                    .clicked()
+                {
+                    self.crop = Some(super::fine_panel::Panel::new(
+                        take.clone(),
+                        self.dest.with_extension("poses.csv"),
+                        picks.unwrap(),
+                    ));
+                }
+                ui.small("Pick opposite corners on the mesh to refine a region offline.");
             });
         }
         let show_mesh =

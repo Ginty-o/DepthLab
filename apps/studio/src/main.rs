@@ -1,6 +1,8 @@
 mod capture;
 mod depth;
 mod evidence;
+mod fine;
+mod fine_panel;
 mod fusion;
 mod live;
 mod navigation;
@@ -539,7 +541,7 @@ impl Studio {
     }
     fn viewer(&mut self, ui: &mut Ui) {
         if let Some(live) = &mut self.live {
-            if live.ui(ui) {
+            if live.ui(ui, &self.root) {
                 if let Some(project) = live.project() {
                     self.project = project;
                 }

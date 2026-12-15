@@ -64,3 +64,7 @@ Offline commands accept fresh outputs. Use depthlab-studio --mesh-including-prev
 ## E104 - D10.1 through D10.4
 
 Finish and --mesh use extra low-contrast and horizontal scale hypotheses. Live registration keeps the faster two-pass matcher. Both paths use the same pose validation and fusion rule. Preview generates a surface every second integration and reports the cumulative update count. The UI can skip revisions when busy. --replay-depth also times 30 CPU renders of the last preview mesh at 960 x 540, excluding texture uploads and display. Use a fresh Studio process after upgrading.
+
+## E107 - D10.6 through D10.8 native detail
+
+After single-take Finish, pick two corners on the displayed surface and use Fine crop. See [offline workflow and CLI](native.md) for bounds, pitch, cost and limitations. Refresh the Studio executable before testing.

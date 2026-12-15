@@ -121,3 +121,7 @@ Studio navigation owns path segments and the current depth inset. Stereo View ma
 ## E104 - Detailed reconstruction
 
 Live depth uses the existing two GPU passes in each direction. Studio scan rebuild requests five with Preview::detailed. Extra matches are evaluated only for unresolved pixels after the original passes, with tighter score and neighborhood thresholds. All passes run on the GPU. A per-voxel distance and current-frame vote allow a better ray from the same frame to replace an earlier vote. Normals are derived for display in Studio only.
+
+## E107 - D10.6 through D10.8 native detail
+
+Studio fine_panel owns an offline worker after single-take Finish. fine joins a verified Rapid replay with the pose CSV. Stereo native owns cached remapping, compute pipelines and bidirectional fields. fine_volume projects bounded GPU slabs and hands supported samples to CPU surface nets. detail_bench exercises these stages without a device. Live acquisition is unchanged.

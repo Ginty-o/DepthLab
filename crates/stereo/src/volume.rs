@@ -109,7 +109,30 @@ impl Volume {
             })
             .collect()
     }
-    fn extract(&self) -> Mesh {
+    pub(crate) fn import_fine(size: f32) -> Self {
+        Self {
+            size,
+            blocks: HashMap::new(),
+            frames: 2,
+        }
+    }
+    pub(crate) fn set_fine(&mut self, k: Key, d: f32) -> Result<()> {
+        let (key, i) = address(k);
+        if self.blocks.len() >= 60000 && !self.blocks.contains_key(&key) {
+            return Err("fine extraction block budget exceeded, reduce region".into());
+        }
+        let block = self
+            .blocks
+            .entry(key)
+            .or_insert_with(|| Box::new([Sample::default(); 512]));
+        block[i] = Sample {
+            d,
+            n: 2,
+            ..Default::default()
+        };
+        Ok(())
+    }
+    pub(crate) fn extract(&self) -> Mesh {
         let mut edges = Vec::new();
         for (&key, b) in &self.blocks {
             for (i, s) in b.iter().enumerate() {

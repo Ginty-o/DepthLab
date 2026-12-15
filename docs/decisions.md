@@ -187,3 +187,7 @@ Keep extra disparity hypotheses offline to protect frame deadlines. Verify every
 ## E106 - Keep scale independent of dense reconstruction
 
 Retain factory calibration and use the user-approved 32 mm pitch only for evaluation. Avoid global rescaling from a curved can fit. Test higher native stereo sampling separately from smaller voxels and use an independent fine-detail target before claiming a resolution.
+
+## E107 - D10.6 through D10.8 native detail
+
+Keep native stereo and fine fusion optional and offline. A full Test A pass takes about 20 seconds before export and finer sampling reduced coverage. Reuse accepted poses so comparisons isolate reconstruction from tracking changes. Keep gaps visible. Distinguish sampling, cylinder residuals, step height and stripe resolution. Do not rescale data to a nominal can or claim 0.1 physical resolution.

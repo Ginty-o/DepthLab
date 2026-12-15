@@ -1,0 +1,214 @@
+//! Full sampling for offline USB reconstruction. No hardware I/O.
+pub use super::fine_volume::Region;
+use super::{
+    H, Model, Point, Result, W,
+    fine_volume::Fine,
+    gpu::Preview,
+    tracking::{Mesh, Pose},
+};
+use wgpu::*;
+const N: usize = 4 * W * H;
+const S: usize = W * H / 2;
+pub(crate) fn buffer(device: &Device, size: u64, usage: BufferUsages) -> Buffer {
+    device.create_buffer(&BufferDescriptor {
+        label: None,
+        size,
+        usage,
+        mapped_at_creation: false,
+    })
+}
+pub(crate) fn compute(d: &Device, src: &str, name: &str) -> ComputePipeline {
+    let shader = d.create_shader_module(ShaderModuleDescriptor {
+        label: None,
+        source: ShaderSource::Wgsl(src.into()),
+    });
+    d.create_compute_pipeline(&ComputePipelineDescriptor {
+        label: None,
+        layout: None,
+        module: &shader,
+        entry_point: Some(name),
+        compilation_options: Default::default(),
+        cache: None,
+    })
+}
+pub(crate) fn bind(d: &Device, p: &ComputePipeline, b: &[&Buffer]) -> BindGroup {
+    let entries: Vec<_> = b
+        .iter()
+        .enumerate()
+        .map(|(i, x)| BindGroupEntry {
+            binding: i as u32,
+            resource: x.as_entire_binding(),
+        })
+        .collect();
+    d.create_bind_group(&BindGroupDescriptor {
+        label: None,
+        layout: &p.get_bind_group_layout(0),
+        entries: &entries,
+    })
+}
+pub(crate) fn readback(
+    d: &Device,
+    q: &Queue,
+    src: &Buffer,
+    dst: &Buffer,
+    size: u64,
+) -> Result<BufferView> {
+    let mut enc = d.create_command_encoder(&Default::default());
+    enc.copy_buffer_to_buffer(src, 0, dst, 0, size);
+    q.submit([enc.finish()]);
+    let (tx, rx) = std::sync::mpsc::channel();
+    dst.slice(..size).map_async(MapMode::Read, move |v| {
+        let _ = tx.send(v);
+    });
+    d.poll(PollType::wait_indefinitely())?;
+    rx.recv()??;
+    Ok(dst.slice(..size).get_mapped_range()?)
+}
+type Map = Vec<(u32, f32, f32)>;
+fn warp(map: &Map, data: &[u8]) -> Vec<f32> {
+    map.iter()
+        .map(|&(j, a, b)| {
+            if j == 0 {
+                return -1.;
+            }
+            let row = |i: usize| data[i] as f32 * (1. - a) + data[i + 1] as f32 * a;
+            row(j as usize) * (1. - b) + row(j as usize + 1536) * b
+        })
+        .collect()
+}
+pub struct Native {
+    gpu: Preview,
+    pipe: ComputePipeline,
+    group: BindGroup,
+    images: Buffer,
+    seeds: Buffer,
+    field: Buffer,
+    maps: [Map; 2],
+    volume: Fine,
+    pub frames: usize,
+}
+impl Native {
+    pub fn new(m: &Model, r: Region) -> Result<Self> {
+        r.shape()?;
+        let gpu = Preview::detailed()?;
+        let d = &gpu.device;
+        let pipe = compute(d, include_str!("native.wgsl"), "refine");
+        let input = BufferUsages::STORAGE | BufferUsages::COPY_DST;
+        let images = buffer(d, (8 * N) as u64, input);
+        let seeds = buffer(d, (8 * S) as u64, input);
+        let field = buffer(
+            d,
+            (32 * N) as u64,
+            BufferUsages::STORAGE | BufferUsages::COPY_SRC,
+        );
+        let group = bind(d, &pipe, &[&images, &seeds, &field]);
+        let volume = Fine::new(d, &field, r)?;
+        let maps = [m.warp_map(0, 2), m.warp_map(1, 2)];
+        Ok(Self {
+            gpu,
+            pipe,
+            group,
+            images,
+            seeds,
+            field,
+            maps,
+            volume,
+            frames: 0,
+        })
+    }
+    pub fn add(&mut self, m: &Model, left: &[u8], right: &[u8], pose: Pose) -> Result<usize> {
+        let points = self.gpu.compute(m, left, right)?;
+        let mut seeds = vec![0.; 2 * S];
+        let r = m.axes.transpose().cast::<f32>();
+        for pt in &points {
+            let v = r * nalgebra::Vector3::from(pt.xyz);
+            let x = (660. * v.x / v.z + 384.).round() as usize;
+            let y = (330. * v.y / v.z + 158.).round() as usize;
+            let d = (1320. * m.baseline) as f32 / v.z;
+            if x >= W || y >= H / 2 || (d * 0.5).round() as usize > x {
+                continue;
+            }
+            seeds[y * W + x] = d;
+            let xr = x - (d * 0.5).round() as usize;
+            let cell = &mut seeds[S + y * W + xr];
+            *cell = d.max(*cell);
+        }
+        let (l, r) = std::thread::scope(|s| {
+            let l = s.spawn(|| warp(&self.maps[0], left));
+            let r = warp(&self.maps[1], right);
+            (l.join().unwrap(), r)
+        });
+        self.submit(m, &l, &r, &seeds, pose);
+        Ok(points.len())
+    }
+    fn submit(&mut self, m: &Model, l: &[f32], r: &[f32], seeds: &[f32], pose: Pose) {
+        let q = &self.gpu.queue;
+        q.write_buffer(&self.images, 0, bytemuck::cast_slice(l));
+        q.write_buffer(&self.images, (4 * N) as u64, bytemuck::cast_slice(r));
+        q.write_buffer(&self.seeds, 0, bytemuck::cast_slice(seeds));
+        let mut enc = self.gpu.device.create_command_encoder(&Default::default());
+        {
+            let mut pass = enc.begin_compute_pass(&Default::default());
+            pass.set_pipeline(&self.pipe);
+            pass.set_bind_group(0, &self.group, &[]);
+            pass.dispatch_workgroups(96, 158, 2);
+        }
+        self.volume.integrate(q, &mut enc, m, pose);
+        q.submit([enc.finish()]);
+        self.frames += 1;
+    }
+    pub fn inspect(&self, m: &Model) -> Result<(Vec<Point>, [f32; 3])> {
+        let d = &self.gpu.device;
+        let dst = buffer(
+            d,
+            self.field.size(),
+            BufferUsages::MAP_READ | BufferUsages::COPY_DST,
+        );
+        let bytes = readback(d, &self.gpu.queue, &self.field, &dst, self.field.size())?;
+        let field = bytemuck::cast_slice::<u8, [f32; 4]>(&bytes);
+        let mut cloud = vec![];
+        let mut sigma = vec![];
+        for (i, &[disp, c, s, _]) in field[..N].iter().enumerate() {
+            if disp <= 0.
+                || (i % 1536) < disp.round() as usize
+                || (field[N + i - disp.round() as usize][0] - disp).abs() > 1.1
+            {
+                continue;
+            }
+            let x = i % 1536;
+            let y = i / 1536;
+            if [1, 1536].iter().any(|&k| {
+                (field[i - k][0] - disp)
+                    .abs()
+                    .min((field[i + k][0] - disp).abs())
+                    > 1.6
+            }) {
+                continue;
+            }
+            let xyz = m
+                .xyz(x as f64 * 0.5, y as f64 * 0.5, disp as f64 * 0.5)
+                .cast::<f32>();
+            cloud.push(Point {
+                xyz: xyz.into(),
+                confidence: c,
+                intensity: 0,
+            });
+            sigma.push(s * (1320. * m.baseline) as f32 / (disp * disp));
+        }
+        if sigma.is_empty() {
+            return Err("empty refinement".into());
+        }
+        sigma.sort_unstable_by(f32::total_cmp);
+        let quantiles = [10, 50, 90].map(|p| sigma[p * sigma.len() / 100]);
+        Ok((cloud, quantiles))
+    }
+    pub fn finish(self) -> Result<Mesh> {
+        if self.frames < 3 {
+            return Err("need at least 3 observations".into());
+        }
+        self.volume.finish(&self.gpu.device, &self.gpu.queue, 2.)
+    }
+}
+pub fn rotation([x, y, z, w]: [f32; 4]) -> nalgebra::UnitQuaternion<f32> {
+    nalgebra::UnitQuaternion::new_normalize(nalgebra::Quaternion::new(w, x, y, z))
+}

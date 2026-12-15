@@ -1,6 +1,9 @@
 //! Native USB stereo. The rectified camera sits at the left optical center.
+pub mod detail_bench;
+mod fine_volume;
 pub mod gpu;
 mod matching;
+pub mod native;
 pub mod tracking;
 pub mod volume;
 use depthlab_calibration::{Result, Rig, rotation, translation};
@@ -113,11 +116,16 @@ impl Model {
     fn xyz(&self, x: f64, y: f64, d: f64) -> V {
         self.axes * V::new(x - 384., y - 316., F) * (self.baseline / d)
     }
-    fn warp_map(&self, k: usize) -> Vec<(u32, f32, f32)> {
+    fn warp_map(&self, k: usize, scale: usize) -> Vec<(u32, f32, f32)> {
         let m = self.basis(k);
-        (0..W * H)
+        let width = W * scale;
+        (0..width * H * scale)
             .map(|i| {
-                let p = m * V::new((i % W) as f64 - 384., (i / W) as f64 - 316., F);
+                let p = m * V::new(
+                    (i % width) as f64 / scale as f64 - 384.,
+                    (i / width) as f64 / scale as f64 - 316.,
+                    F,
+                );
                 let [u, v] = distort(self.lens[k], p.x / p.z, p.y / p.z);
                 if !(2.0..1533.).contains(&u) || !(3.0..1261.).contains(&v) {
                     return (0, 0., 0.);
@@ -153,7 +161,7 @@ impl Model {
                 / 16.;
         }
         self.maps[k]
-            .get_or_init(|| self.warp_map(k))
+            .get_or_init(|| self.warp_map(k, 1))
             .iter()
             .map(|&(j, a, b)| {
                 if j == 0 {

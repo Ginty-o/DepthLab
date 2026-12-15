@@ -9,8 +9,8 @@ impl Model {
     }
 }
 pub struct Preview {
-    device: Device,
-    queue: Queue,
+    pub(crate) device: Device,
+    pub(crate) queue: Queue,
     pipeline: ComputePipeline,
     bind: BindGroup,
     input: Buffer,

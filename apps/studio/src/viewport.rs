@@ -57,6 +57,15 @@ impl Scene {
             message: String::new(),
         }
     }
+    pub fn selection(&self) -> Option<[Vec3d; 2]> {
+        let [a, b] = self.picks[..] else { return None };
+        Some([self.points[a].xyz, self.points[b].xyz])
+    }
+    pub fn frame_region(&mut self, min: Vec3d, max: Vec3d) {
+        self.center = std::array::from_fn(|k| (min[k] + max[k]) * 0.5);
+        self.span = (max[0] - min[0]).max((max[1] - min[1]) * 1.45);
+        self.dirty = true;
+    }
     pub fn scanner_view(&mut self, camera: depthlab_stereo::View) {
         self.dirty |= self.follow && self.camera != Some(camera);
         self.camera = Some(camera);
@@ -347,7 +356,7 @@ impl Scene {
                 .sqrt();
             ui.colored_label(super::MINT, format!("Distance {d:.2} native units"));
         } else {
-            ui.label(format!("Median Z {:.1} native units", self.center[2]));
+            ui.label(format!("View center Z {:.1} native units", self.center[2]));
         }
         ui.small(&self.message);
     }
