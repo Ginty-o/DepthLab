@@ -1,6 +1,6 @@
 param(
     [Parameter(Mandatory)][ValidatePattern('^[a-zA-Z0-9_-]+$')][string]$Scenario,
-    [ValidateSet('reference','mono650','mono4000','gain0','gain1200','color1000','load1','load3','load8','stream15','stream30','stream60','stream300')][string[]]$Profiles=@('reference')
+    [ValidateSet('reference','mono650','mono4000','gain0','gain1200','color1000','load1','load3','load8','stream15','stream30','stream60','keys60','stream300')][string[]]$Profiles=@('reference')
 )
 $ErrorActionPreference='Stop'
 . "$PSScriptRoot/Assert-DepthLabLink.ps1"

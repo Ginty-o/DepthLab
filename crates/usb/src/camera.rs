@@ -5,6 +5,7 @@ use crate::{Result, button::open_hid, initialization, live, planes::planes};
 pub(crate) enum Profile {
     #[default]
     Reference,
+    KeyStream,
     ShortMono,
     LongMono,
     LowGain,
@@ -15,7 +16,7 @@ pub(crate) enum Profile {
 impl Profile {
     pub(crate) fn settings(self) -> (u16, u16, u16) {
         match self {
-            Self::Reference => (2000, 400, 3000),
+            Self::Reference | Self::KeyStream => (2000, 400, 3000),
             Self::LongMono => (4000, 400, 3000),
             Self::ShortMono => (650, 400, 3000),
             Self::HighGain => (2000, 1200, 3000),
@@ -78,14 +79,16 @@ fn load_seconds(name: &str) -> Option<u64> {
         "load8" => Some(8),
         "stream15" => Some(15),
         "stream30" => Some(30),
-        "stream60" => Some(60),
+        "stream60" | "keys60" => Some(60),
         "stream300" => Some(300),
         _ => None,
     }
 }
 pub fn trial(name: &str) -> Result<()> {
     let load = load_seconds(name);
-    let p = if load.is_some() {
+    let p = if name == "keys60" {
+        Profile::KeyStream
+    } else if load.is_some() {
         Profile::Reference
     } else {
         profile(name)?
@@ -94,8 +97,8 @@ pub fn trial(name: &str) -> Result<()> {
     cooling(&open_hid()?, "before")?;
     initialization::idle()?;
     let result = live::camera_probe(p, load);
-    let cleanup = initialization::shutdown();
-    cleanup?;
+    initialization::shutdown()
+        .map_err(|e| format!("{e}, acquisition={:?}", result.as_ref().err()))?;
     cooling(&open_hid()?, "after")?;
     initialization::idle()?;
     let burst = result?;

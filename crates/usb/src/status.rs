@@ -161,6 +161,12 @@ impl Query {
         self.decode(&buf[..n])
     }
 }
+pub(crate) fn read_keys(h: &hidapi::HidDevice) -> Result<[u8; 3]> {
+    Query::Keys
+        .request(h)?
+        .try_into()
+        .map_err(|_| "Unexpected key size".into())
+}
 pub(crate) fn read_white_balance(hid: &hidapi::HidDevice) -> Result<[u8; 3]> {
     let data = Query::WhiteBalance.request(hid)?;
     Ok([data[1], data[2], data[3]])
@@ -267,10 +273,7 @@ impl StatusClient {
         Ok(payload.into())
     }
     pub fn keys(&mut self) -> Result<[u8; 3]> {
-        Query::Keys
-            .request(&self.hid)?
-            .try_into()
-            .map_err(|_| "Unexpected key size".into())
+        read_keys(&self.hid)
     }
     pub fn camera_ranges(&mut self) -> Result<Vec<CameraRanges>> {
         [Sensor::A, Sensor::B]

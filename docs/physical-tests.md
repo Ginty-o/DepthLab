@@ -31,3 +31,7 @@ Retest e62b used -PairRetest and 1,154 polls. Owner reported the first pair was 
 
 The owner saw waiting blue and battery yellow before the two cycles. Adjacent raw health reported 45 percent, power status 1, charge status 0 and CPU 37. Test-IndicatorSlots.ps1 runs two 8-second repetitions of the verified indication and waits 8 seconds between. Each cycle reported state 1 immediately after the requests and 0 after the quiet period. No imaging or sound request.
 Owner observed green, flashing blue, green, flashing blue at the upper connection light. Battery stayed yellow. The tested status indication and timeout are independently confirmed twice. Other battery thresholds remain open.
+
+## E64 • H02 during ambient streaming
+
+Owner completed both rounds. 600 samples at nominal 50 ms and 300 at nominal 100 ms with maximum observed gaps of 55 and 100 ms. Both rounds returned Scan tap, Plus double and Minus hold with release. Only 2 of 6 requested paired taps were exact combined tap responses. Three were one hold then the other tap, one Plus/Minus prompt returned Scan hold alone. No independent contact timing. Leave paired-tap reliability open. Final keys zero. 1,199 pairs and 1,198 texture frames in 60 s. Quiet shutdown. 243 cooling samples at targets 102 (220), 127 (15), 153 (8), CPU 37–41. Owner heard occasional fan increase. Speed feedback remains ambiguous.

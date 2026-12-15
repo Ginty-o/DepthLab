@@ -1,4 +1,5 @@
 //! Bounded camera experiment from the E09 TX2 trace.
+mod key_stream;
 mod pulse;
 use crate::control::send;
 use crate::{Result, button::open_hid, open_scanner, trace::Header};
@@ -257,6 +258,8 @@ fn run(
     let mut onset: Option<Duration> = None;
     let mut ended = false;
     let mut t = Instant::now();
+    let mut key_poll =
+        matches!(profile, crate::camera::Profile::KeyStream).then(key_stream::Poll::default);
     let mut next_sample = Duration::from_millis(100);
     let mut sizes = [vec![], vec![]];
     let mut next_progress = Duration::from_secs(1);
@@ -342,6 +345,9 @@ fn run(
                 pulse = pulse::Pulse::begin(&h, light)?;
             }
         }
+        if let Some(poll) = &mut key_poll {
+            poll.advance(&h, t.elapsed().as_millis())?;
+        }
         if dir.is_none() && !interrupt && monitor.is_some() && t.elapsed() >= next_sample {
             crate::camera::cooling(&h, &format!("active_ms={}", t.elapsed().as_millis()))?;
             next_sample += Duration::from_millis(250);
@@ -391,6 +397,9 @@ fn run(
     drop(wb);
 
     let elapsed = t.elapsed();
+    if let Some(poll) = key_poll {
+        poll.report();
+    }
     pulse.end()?;
     stop.finish()?;
     stage("stopped")?;
