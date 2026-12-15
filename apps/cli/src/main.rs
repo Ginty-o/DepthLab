@@ -17,6 +17,10 @@ fn main() -> Result<()> {
             depthlab_usb::steps::trial(a[3].to_str().unwrap_or(""))?
         }
         #[cfg(windows)]
+        (Some("usb"), 5) if a[2] == "--white-pulse-chart" && a[3] == "--monitor-fan" => {
+            depthlab_usb::optics::white_chart(Path::new(&a[4]))?
+        }
+        #[cfg(windows)]
         (Some("usb"), 5) if a[2] == "--optics-test" && a[4] == "--monitor-fan" => {
             depthlab_usb::optics::trial(a[3].to_str().unwrap_or(""))?
         }
@@ -215,7 +219,7 @@ fn main() -> Result<()> {
         }
         _ => {
             return Err(
-                "Usage: depthlab usb [--chart PLAN --monitor-fan NEW_DIR | --camera-steps PLAN --monitor-fan | --optics-test texture|ir --monitor-fan | --camera-test PROFILE --monitor-fan | --fan | --fan-pulse | --select-usb | --init-check | --early-stop | --check-claim | --listen SECONDS | --check-button | --status | --health | --monitor | --ranges | --modes | --indicator-test | --keys | --watch-keys | --camera-limits | --ambient NEW_DIR | --ir-test NEW_DIR | --texture-light-test NEW_DIR | --imu-test NEW.bin | --imu-motion NEW.bin] | stack EP83.bin NEW.png | texture EP83.bin NEW.png | verify-burst EP83.bin | inspect EP83.bin [NEW_DIR] | imu-csv CAPTURE.bin | trace LOG | audit PROJECT | frame PROJECT INDEX NEW.png"
+                "Usage: depthlab usb [--chart PLAN --monitor-fan NEW_DIR | --camera-steps PLAN --monitor-fan | --white-pulse-chart --monitor-fan NEW_DIR | --optics-test texture|ir --monitor-fan | --camera-test PROFILE --monitor-fan | --fan | --fan-pulse | --select-usb | --init-check | --early-stop | --check-claim | --listen SECONDS | --check-button | --status | --health | --monitor | --ranges | --modes | --indicator-test | --keys | --watch-keys | --camera-limits | --ambient NEW_DIR | --ir-test NEW_DIR | --texture-light-test NEW_DIR | --imu-test NEW.bin | --imu-motion NEW.bin] | stack EP83.bin NEW.png | texture EP83.bin NEW.png | verify-burst EP83.bin | inspect EP83.bin [NEW_DIR] | imu-csv CAPTURE.bin | trace LOG | audit PROJECT | frame PROJECT INDEX NEW.png"
                     .into(),
             );
         }

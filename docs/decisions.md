@@ -63,3 +63,7 @@ Keep split sequencing explicit in the B2 test harness until replicated across po
 ## D15 · 2026-12-14 · Preserve complete mono rows
 
 Use packet-relative row alignment after E45 exposed the seam. Drop the first incomplete row, share the pixel origin between buffered and streaming decoders, retain packet offsets separately and preserve original captures for reanalysis. Keep user-facing orientation separate from native coordinates.
+
+## D16 · 2026-12-14 · Preserve monitored white chart samples
+
+Use a separate explicit command sharing the existing texture pulse. Record only after shutdown so disk I/O cannot delay the off command. This preserves ambient and illuminated frames at the cost of private disk space. Keep ordinary optics tests statistics only.

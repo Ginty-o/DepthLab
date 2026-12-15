@@ -29,3 +29,5 @@ E40–41 · B1.5 short tests passed. EXStar reference and monitored Rust pulses 
 E42–44 · B2 ambient tests characterized exposure order, mono gain, phase shifts and mixed frame rates. See camera.md before Test-CameraSteps.ps1. Last split-reset passed. Next use a brighter steady target, then controlled reconnect and cold-start tests. 36 offline tests passed.
 
 E45 · Chart detected on three cameras. Corrected 64-pixel mono wrap, re-decode old images before geometric comparison. Need wider framing for common outer patch coverage. Reference restored. No reconstruction.
+
+E46 · Full chart visible. Stationary mono 8000/400 and brief white texture pulse improve corner repeatability under overhead LEDs. See camera.md for active white chart procedure. Reference restored, idle. White balance and texture exposure under the pulse remain open.

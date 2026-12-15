@@ -46,3 +46,5 @@ The usb --optics-test command and Test-MonitoredOptics.ps1 activate illumination
 Treat Test-CameraSteps.ps1 and usb --camera-steps as active ambient camera tests. See docs/camera.md B2 for profiles, intentional timing changes and split-reset recovery.
 
 Treat usb --chart as supervised ambient acquisition with private raw output in local. See docs/camera.md. Re-decode pre-E45 mono frames before pixel-coordinate comparisons.
+
+Treat usb --white-pulse-chart as active illumination. Follow camera.md B1.5 and the white chart procedure. Private captures only.

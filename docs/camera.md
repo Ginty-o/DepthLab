@@ -116,3 +116,18 @@ All except fast run five seconds at period request 50000. Mid-run changes start 
 ## Chart evidence
 
 The explicit usb --chart PLAN --monitor-fan NEW_DIR variant saves a private ep83.bin after shutdown and before frame validation. Use a fresh gitignored local path, guard with Assert-DepthLabLink first and review cooling, exit status and idle. Reserve about 0.8 GB per trial. Never enable optics with this command. Ordinary camera-steps remains statistics only. Added bracket (mono exposures 650/2000/4000/8000/2000 at gain 400) and bright-gain (mono exposure 8000, gain 0/400/1200/2000/400). Both use the same step schedule. Finish with split-reset. See E45 for decoder coordinate changes.
+
+## White chart comparison
+
+The explicit white-pulse-chart command activates the texture light once. Require all B1.5 conditions including operator authorization and cooling confirmation. Follow the same shutdown checks. This reuses the monitored pulse and saves private data after shutdown. Reserve 0.5 GB. Use a fresh label. The ordinary optics-test still writes no images.
+
+~~~powershell
+$ErrorActionPreference = 'Stop'
+. ./scripts/Assert-DepthLabLink.ps1
+Assert-DepthLabLink
+./target/release/depthlab.exe usb --white-pulse-chart --monitor-fan local/chart-example | Tee-Object -FilePath local/chart-example.txt
+if ($LASTEXITCODE) { throw 'Review shutdown and health before proceeding' }
+./target/release/depthlab.exe usb --status
+~~~
+
+The frame index lists packet byte offset, channel, ID and counter. Determine the illuminated interval from actual brightness for each trial. Do not assume the same frame numbers across sessions.

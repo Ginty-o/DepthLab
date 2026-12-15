@@ -14,6 +14,15 @@ pub fn trial(name: &str) -> Result<()> {
         "ir" => Light::Infrared,
         _ => return Err("Expected texture or ir".into()),
     };
+    run(light, None)
+}
+
+pub fn white_chart(dir: &std::path::Path) -> Result<()> {
+    std::fs::create_dir(dir)?;
+    run(Light::Texture, Some(dir))
+}
+
+fn run(light: Light, dir: Option<&std::path::Path>) -> Result<()> {
     initialization::idle()?;
     cooling(&open_hid()?, "before")?;
     initialization::idle()?;
@@ -27,6 +36,16 @@ pub fn trial(name: &str) -> Result<()> {
         return Err("Secondary input active".into());
     }
     let frames = planes(&burst.data[0]);
+    if let Some(dir) = dir {
+        use std::io::Write;
+        std::fs::File::create_new(dir.join("ep83.bin"))?.write_all(&burst.data[0])?;
+        for f in &frames {
+            println!(
+                "frame,{},{},{},{}",
+                f.packet_offset, f.channel, f.id, f.counter
+            );
+        }
+    }
     let mut ok = true;
     for channel in ["mono0", "mono16", "luma"] {
         let means: Vec<f64> = frames
