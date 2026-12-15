@@ -22,6 +22,7 @@ pub struct Index {
 }
 #[derive(Debug, Default)]
 pub struct Report {
+    pub pause_pair: Option<u64>,
     pub link: Option<Link>,
     pub seconds: u64,
     pub frames: [u64; 3],
@@ -155,6 +156,16 @@ impl State {
         visit: &mut impl FnMut(u64, Event<'_>) -> Result<()>,
     ) -> Result<()> {
         match kind {
+            4 if link.rapid() && self.r.pause_pair.is_none() => {
+                let at = u64::from_le_bytes(b.try_into()?);
+                if !matches!(self.r.frames[1].checked_sub(at), Some(0 | 1))
+                    || !(64..=204).contains(&at)
+                {
+                    return Err("invalid pause marker".into());
+                }
+                self.r.pause_pair = Some(at);
+                return Ok(());
+            }
             3 => {
                 self.r.cooling += 1;
                 return visit(us, Event::Cooling(b.try_into()?));
@@ -261,4 +272,26 @@ pub(super) fn bracket(m: &[u32], t: u32) -> Option<(u32, u32)> {
     }
     let lo = *m.get(i.checked_sub(1)?)?;
     matches!(hi.wrapping_sub(lo), 12 | 13).then_some((lo, hi))
+}
+
+#[cfg(test)]
+mod pause_tests {
+    use super::*;
+    #[test]
+    fn validated_pause() {
+        let mut s = State::default();
+        s.r.frames[1] = 101;
+        let mut visit = |_: u64, _: Event<'_>| Ok(());
+        assert!(
+            s.feed(Link::Usb, 4, &100u64.to_le_bytes(), 2, &mut visit)
+                .is_err()
+        );
+        s.feed(Link::Rapid, 4, &100u64.to_le_bytes(), 2, &mut visit)
+            .unwrap();
+        assert_eq!(s.r.pause_pair, Some(100));
+        assert!(
+            s.feed(Link::Rapid, 4, &100u64.to_le_bytes(), 3, &mut visit)
+                .is_err()
+        );
+    }
 }

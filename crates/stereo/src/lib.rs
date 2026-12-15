@@ -2,6 +2,7 @@
 pub mod gpu;
 mod matching;
 pub mod tracking;
+pub mod volume;
 use depthlab_calibration::{Result, Rig, rotation, translation};
 use nalgebra::{Matrix3, Vector3};
 use std::{io::Write, path::Path};

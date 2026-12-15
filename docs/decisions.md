@@ -160,3 +160,8 @@ Use the measured 25 ms period with a bounded four-second IR window. Keep recordi
 ## E96-97 - [Tracked mesh](tracked-mesh.md)
 
 Keep the verified hardware rate. Preserve raw inputs before mesh generation. Use geometric tracking with independent IMU comparison and no automatic surface completion.
+
+
+## E98-E100
+
+Move preparation before Scan and avoid loading a large recording at launch. Require white fill alongside IR for mapping, retaining dark reference frames for response checks. Keep unobserved surfaces open. See [volume projects](volume.md).

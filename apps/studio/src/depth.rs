@@ -69,6 +69,7 @@ pub fn planes(path: &Path, index: usize) -> Result<(Vec<u8>, Vec<u8>)> {
 }
 pub fn cli(root: &Path, args: &[String]) -> Result<()> {
     match args {
+ [arg,path,out] if arg=="--illumination"=>crate::evidence::compare(Path::new(path),Path::new(out))?,
  [arg,path,out] if arg=="--mesh"=>{let (msg,_)=crate::scan::build(root,Path::new(path),Path::new(out))?;println!("{msg}");}
         [arg,path,start] if arg=="--rate-test"=> crate::live::rate_test(root,Path::new(path),start.parse()?)?,
         [arg, path] if arg == "--replay-depth" => crate::live::audit(root, Path::new(path))?,

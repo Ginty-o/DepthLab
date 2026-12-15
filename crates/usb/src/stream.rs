@@ -108,6 +108,26 @@ impl Stream {
         }
         Ok(())
     }
+    pub(crate) fn light_response(&self, ambient: f64) -> bool {
+        let Some(levels) = &self.rapid else {
+            return false;
+        };
+        if levels.len() < 48 {
+            return false;
+        }
+        let (n, texture) = self.texture_stats();
+        n >= 3
+            && ambient > 0.
+            && texture > ambient * 1.08 + 1.
+            && (0..2).all(|k| {
+                let base = levels[10..25].iter().map(|p| p[k]).sum::<f64>() / 15.;
+                levels[levels.len() - 8..]
+                    .iter()
+                    .filter(|p| p[k] > 1.5 * base + 1.)
+                    .count()
+                    >= 6
+            })
+    }
     pub(crate) fn texture_stats(&self) -> (u64, f64) {
         (self.channels[2].count, self.channels[2].mean)
     }
@@ -132,6 +152,12 @@ impl Stream {
     pub fn pairs(&self) -> u64 {
         self.pairs
     }
+    pub fn finish_paused(&self, at: usize) -> Result<()> {
+        verify_lit(
+            self.rapid.as_ref().ok_or("expected IR")?,
+            at.saturating_sub(8).min(184),
+        )
+    }
     pub fn finish(&self, seconds: u64) -> Result<()> {
         if let Some(levels) = &self.rapid {
             if seconds != 6 || self.pairs.abs_diff(seconds * 40) > 4 {
@@ -150,6 +176,12 @@ impl Stream {
 }
 // 0.85 s dark, 4 s lit, then dark. Ignore edges for pipeline lag.
 fn verify_rapid(levels: &[[f64; 2]]) -> Result<()> {
+    verify_lit(levels, 184)
+}
+fn verify_lit(levels: &[[f64; 2]], end: usize) -> Result<()> {
+    if !(56..=184).contains(&end) {
+        return Err("Insufficient illuminated frames before pause".into());
+    }
     if !(236..=244).contains(&levels.len()) {
         return Err("Incomplete rapid trial".into());
     }
@@ -157,12 +189,14 @@ fn verify_rapid(levels: &[[f64; 2]]) -> Result<()> {
         |rows: &[[f64; 2]], k: usize| rows.iter().map(|v| v[k]).sum::<f64>() / rows.len() as f64;
     let base = [0, 1].map(|k| avg(&levels[10..25], k));
     let tail = [0, 1].map(|k| avg(&levels[levels.len() - 12..], k));
-    let lit = levels[48..184]
+    let lit = levels[48..end]
         .iter()
         .filter(|row| (0..2).all(|k| row[k] > 1.5 * base[k] + 1.))
         .count();
-    println!("rapid baseline={base:?} bright={lit}/136 tail={tail:?}");
-    if lit < 125 || (0..2).any(|k| (base[k] - tail[k]).abs() > 1. + base[k] * 0.2) {
+    println!("rapid baseline={base:?} bright={lit} through {end} tail={tail:?}");
+    if lit * 136 < 125 * (end - 48)
+        || (0..2).any(|k| (base[k] - tail[k]).abs() > 1. + base[k] * 0.2)
+    {
         return Err("Sustained IR response or return to ambient unverified".into());
     }
     Ok(())
@@ -192,6 +226,20 @@ mod tests {
         Ok(())
     }
     #[test]
+    fn dual_feedback_requires_three_planes() {
+        let mut s = Stream::rapid();
+        let mut v = vec![[2., 2.]; 48];
+        v[36..].fill([15., 15.]);
+        s.rapid = Some(v);
+        s.channels[2].count = 3;
+        s.channels[2].mean = 58.;
+        assert!(!s.light_response(58.));
+        s.channels[2].mean = 90.;
+        assert!(s.light_response(58.));
+        s.rapid.as_mut().unwrap()[36..].fill([2., 15.]);
+        assert!(!s.light_response(58.));
+    }
+    #[test]
     fn rapid_cadence_and_recovery() {
         let mut s = Stream::rapid();
         for id in 1..=5 {
@@ -208,6 +256,11 @@ mod tests {
         assert!(verify_rapid(&levels).is_err());
         levels[36..195].fill([36., 41.]);
         verify_rapid(&levels).unwrap();
+        assert!(verify_lit(&levels, 55).is_err());
+        let mut short = levels.clone();
+        short[90..].fill([3., 4.]);
+        verify_lit(&short, 82).unwrap();
+        assert!(verify_rapid(&short).is_err());
         levels[225..].fill([36., 41.]);
         assert!(verify_rapid(&levels).is_err());
     }

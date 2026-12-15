@@ -41,3 +41,8 @@ One stereo pair is 3883009 bytes. Each texture frame adds 3456065 bytes. With th
 ## E96-97 - [Tracked mesh](tracked-mesh.md)
 
 Rapid now saves native recordings, estimates pose and creates meshes. The four-second illumination and cooling checks remain unchanged.
+
+
+## E98-E100
+
+The original IR-only diagnostic remains separate. Studio Scan uses RapidFill with dual command acknowledgements, camera response gates, stock cooling and bounded shutdown. Physical verification pending. See [volume projects](volume.md).

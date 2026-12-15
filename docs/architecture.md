@@ -103,3 +103,8 @@ Add a pipelined CPU warp worker and GPU slope pass. Studio tracks sensor rates s
 ## E96-97 - [Tracked mesh](tracked-mesh.md)
 
 USB recording uses the session writer alongside the live depth sink. Stereo owns pose estimation and fusion. Studio scan orchestrates verified replay and its viewport rasterizes indexed triangles.
+
+
+## E98-E100
+
+Studio owns project recipes and the live map. Stereo owns local registration and sparse volume fusion. USB owns trigger preparation, pause timing and optical checks. See [volume projects](volume.md).

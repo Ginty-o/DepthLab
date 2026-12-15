@@ -1,0 +1,100 @@
+//! Local, non-destructive project recipes. Source captures stay immutable.
+use depthlab_usb::Result;
+use std::{
+    io::Write,
+    path::{Path, PathBuf},
+};
+#[derive(Clone, Debug)]
+pub struct Project {
+    pub takes: Vec<PathBuf>,
+    pub voxel: f32,
+    pub far: f32,
+    pub gyro: bool,
+}
+impl Default for Project {
+    fn default() -> Self {
+        Self {
+            takes: vec![],
+            voxel: 1.,
+            far: 550.,
+            gyro: true,
+        }
+    }
+}
+impl Project {
+    pub fn add(&mut self, path: &Path) -> Result<()> {
+        if self.takes.len() >= 16
+            || self.takes.iter().any(|p| p == path)
+            || path.extension().is_none_or(|x| x != "dlfr")
+        {
+            return Err("expected a new DLFR take, maximum 16".into());
+        }
+        self.takes.push(path.to_owned());
+        Ok(())
+    }
+    pub fn save(&self, path: &Path) -> Result<()> {
+        let mut text = format!("DLPROJECT1 {} {} {}\n", self.voxel, self.far, self.gyro);
+        for p in &self.takes {
+            if p.parent() != path.parent() {
+                return Err("project and takes must share a directory".into());
+            }
+            let name = p
+                .file_name()
+                .and_then(|n| n.to_str())
+                .ok_or("invalid recording name")?;
+            text.push_str(name);
+            text.push('\n');
+        }
+        let mut f = std::fs::File::create_new(path)?;
+        f.write_all(text.as_bytes())?;
+        f.sync_all()?;
+        Ok(())
+    }
+    pub fn load(path: &Path) -> Result<Self> {
+        let text = std::fs::read_to_string(path)?;
+        let mut lines = text.lines();
+        let parts: Vec<_> = lines
+            .next()
+            .ok_or("empty project")?
+            .split_whitespace()
+            .collect();
+        let ["DLPROJECT1", size, far, gyro] = parts[..] else {
+            return Err("unknown project".into());
+        };
+        let mut p = Self {
+            takes: vec![],
+            voxel: size.parse()?,
+            far: far.parse()?,
+            gyro: gyro.parse()?,
+        };
+        if !(0.5..=4.).contains(&p.voxel) || !(150. ..=1000.).contains(&p.far) {
+            return Err("invalid project settings".into());
+        }
+        for name in lines {
+            if Path::new(name).file_name().and_then(|x| x.to_str()) != Some(name) {
+                return Err("expected local take name".into());
+            }
+            p.add(&path.with_file_name(name))?;
+        }
+        if p.takes.is_empty() {
+            return Err("project has no takes".into());
+        }
+        Ok(p)
+    }
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn recipe_roundtrip() {
+        let path = std::env::temp_dir().join(format!("depthlab-{}.dlproj", std::process::id()));
+        let mut p = Project::default();
+        p.add(&path.with_file_name("take one.dlfr")).unwrap();
+        assert!(p.add(&p.takes[0].clone()).is_err());
+        p.save(&path).unwrap();
+        let q = Project::load(&path).unwrap();
+        assert_eq!(p.takes, q.takes);
+        assert!(p.save(&path).is_err());
+        std::fs::remove_file(path).unwrap();
+    }
+}

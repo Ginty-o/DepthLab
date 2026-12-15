@@ -1,6 +1,8 @@
 mod capture;
 mod depth;
+mod evidence;
 mod live;
+mod project;
 mod review;
 mod scan;
 mod viewport;
@@ -49,30 +51,16 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         options,
         Box::new(move |cc| {
             cc.egui_ctx.set_visuals(Visuals::dark());
-            let mut app = Studio {
+            let app = Studio {
                 root,
                 files: library(&local),
                 seconds: 3,
                 contrast: true,
+                key_start: true,
+                sounds: true,
+                short_ir: true,
                 ..Default::default()
             };
-            if let Some(first) = app
-                .files
-                .iter()
-                .find(|p| {
-                    p.file_name()
-                        .is_some_and(|v| v.to_string_lossy().starts_with("preview-"))
-                })
-                .or_else(|| {
-                    app.files.iter().find(|p| {
-                        p.file_name()
-                            .is_some_and(|v| v.to_string_lossy().starts_with("IR-"))
-                    })
-                })
-                .or_else(|| app.files.first())
-            {
-                app.start(Some(first.clone()));
-            }
             Ok(Box::new(app))
         }),
     )?;
@@ -95,6 +83,11 @@ type Job = thread::JoinHandle<Result<(PathBuf, Take), String>>;
 #[derive(Default)]
 struct Studio {
     live: Option<live::Live>,
+    project: project::Project,
+    key_start: bool,
+    sounds: bool,
+    tools: bool,
+
     mode: depthlab_usb::sdk::DepthMode,
     root: PathBuf,
     files: Vec<PathBuf>,
@@ -218,13 +211,94 @@ impl Studio {
         }
         self.recording = false;
     }
+    fn scan_panel(&mut self, ui: &mut Ui) {
+        let count = self.project.takes.len();
+        ui.horizontal(|ui| {
+            ui.label(
+                RichText::new(format!("PROJECT   /   {count} takes"))
+                    .strong()
+                    .color(MINT),
+            );
+            if ui.small_button("New").clicked() {
+                self.project = project::Project::default();
+                self.ready = false;
+            }
+        });
+        ui.small("IR + white   /   40 fps   /   4 s");
+        ui.horizontal(|ui| {
+            ui.label("Voxel");
+            for v in [0.75, 1., 1.5] {
+                ui.selectable_value(&mut self.project.voxel, v, format!("{v}"));
+            }
+        });
+        ui.add(Slider::new(&mut self.project.far, 150.0..=1000.).text("Far limit"));
+        ui.checkbox(&mut self.project.gyro, "Gyro hints on rebuild");
+        ui.checkbox(&mut self.key_start, "Prepare before Scan tap");
+        ui.checkbox(&mut self.sounds, "Tracking sound alerts");
+        ui.small("Experimental dual light. Matte target, clear path. Stay behind scanner.");
+        ui.checkbox(
+            &mut self.ready,
+            "EXStar closed, vents clear, fan audible. I’m monitoring.",
+        );
+        let title = match (self.key_start, count) {
+            (true, _) => "Prepare scanner",
+            (false, 0) => "Start scan",
+            _ => "Resume scan",
+        };
+        if ui
+            .add_enabled(
+                self.ready && count < 16,
+                Button::new(RichText::new(title).strong().color(Color32::BLACK))
+                    .fill(MINT)
+                    .min_size(vec2(204., 36.)),
+            )
+            .clicked()
+        {
+            self.ready = false;
+            self.play = None;
+            self.live = Some(live::Live::start_with_guide(
+                self.root.clone(),
+                live::Source::Usb(depthlab_usb::sdk::DepthMode::RapidFill),
+                false,
+                self.project.clone(),
+                self.key_start,
+                self.sounds,
+            ));
+        }
+        if let Some(last) = self.project.takes.last() {
+            if ui.button("Finish · Rebuild mesh").clicked() {
+                self.ready = false;
+                self.play = None;
+                self.live = Some(live::Live::start_with_guide(
+                    self.root.clone(),
+                    live::Source::Replay(last.clone()),
+                    false,
+                    self.project.clone(),
+                    false,
+                    false,
+                ));
+            }
+            ui.small("Resume near the previous view. Every sweep saves a new project revision.");
+        }
+    }
     fn sidebar(&mut self, ui: &mut Ui) {
         ui.set_width(214.);
+        ui.horizontal(|ui| {
+            if ui
+                .selectable_value(&mut self.tools, false, "Scan")
+                .changed()
+                | ui.selectable_value(&mut self.tools, true, "Diagnostics")
+                    .changed()
+            {
+                self.ready = false;
+            }
+        });
+        ui.separator();
         ui.label(RichText::new("RECORDINGS").strong().color(MUTED));
         ui.add_space(6.);
         let mut chosen = None;
         ScrollArea::vertical()
-            .max_height((ui.available_height() - 397.).max(55.))
+            .max_height((ui.available_height() - 510.).max(75.))
             .show(ui, |ui| {
                 for file in &self.files {
                     let label = file.file_stem().unwrap().to_string_lossy();
@@ -243,7 +317,46 @@ impl Studio {
                 }
             });
         if let Some(file) = chosen {
+            self.ready = false;
             self.start(Some(file))
+        }
+        if !self.tools {
+            let mut choice = None;
+            ComboBox::from_id_salt("projects")
+                .selected_text("Open project…")
+                .show_ui(ui, |ui| {
+                    let mut paths: Vec<_> = std::fs::read_dir(self.root.join("local"))
+                        .into_iter()
+                        .flatten()
+                        .flatten()
+                        .map(|d| d.path())
+                        .filter(|p| p.extension().is_some_and(|x| x == "dlproj"))
+                        .collect();
+                    paths.sort();
+                    for path in paths.into_iter().rev() {
+                        if ui
+                            .selectable_label(false, path.file_stem().unwrap().to_string_lossy())
+                            .clicked()
+                        {
+                            choice = Some(path);
+                        }
+                    }
+                });
+            if let Some(file) = choice {
+                match project::Project::load(&file) {
+                    Ok(p) => {
+                        self.start(p.takes.last().cloned());
+                        self.project = p;
+                    }
+                    Err(e) => {
+                        self.message = e.to_string();
+                        self.take = None;
+                    }
+                }
+            }
+            ui.separator();
+            self.scan_panel(ui);
+            return;
         }
         if ui.small_button("Refresh library").clicked() {
             self.files = library(&self.root.join("local"));
@@ -370,6 +483,9 @@ impl Studio {
                 self.root.clone(),
                 live::Source::Usb(mode),
                 self.sweep && matches!(mode, RapidShort | RapidInfrared),
+                self.project.clone(),
+                false,
+                false,
             ));
         }
         ui.small("Rapid records stereo + IMU (~1 GB) and builds a mesh.");
@@ -377,6 +493,11 @@ impl Studio {
     fn viewer(&mut self, ui: &mut Ui) {
         if let Some(live) = &mut self.live {
             if live.ui(ui) {
+                if let Some(project) = live.project() {
+                    self.project = project;
+                }
+                self.files = library(&self.root.join("local"));
+                self.ready = false;
                 self.live = None;
             }
             return;
@@ -388,7 +509,7 @@ impl Studio {
                     ui.spinner();
                 }
                 ui.label(if self.message.is_empty() {
-                    "Record a USB take or add a DLFR file to local/ and refresh."
+                    "Select a recording to review, or prepare the scanner for a new project."
                 } else {
                     &self.message
                 });
@@ -452,9 +573,15 @@ impl Studio {
             {
                 self.play = None;
                 self.ready = false;
-                self.live = Some(live::Live::start(
+                let mut project = self.project.clone();
+                project.takes.clear();
+                self.live = Some(live::Live::start_with_guide(
                     self.root.clone(),
                     live::Source::Replay(self.path.clone()),
+                    false,
+                    project,
+                    false,
+                    false,
                 ));
             }
         });
@@ -575,7 +702,7 @@ impl eframe::App for Studio {
                     ui.label(RichText::new("DEPTHLAB").size(22.).strong().color(MINT));
                     ui.label(RichText::new("Studio").size(22.));
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        ui.colored_label(MUTED, "EINSTAR 2    /    Live depth    ·    03");
+                        ui.colored_label(MUTED, "EINSTAR 2    /    Volumetric scanning    ·    04");
                     });
                 });
                 ui.add_space(8.);
@@ -588,12 +715,14 @@ impl eframe::App for Studio {
                             ui.set_min_height(ui.available_height() - 4.);
                             ui.vertical(|ui| {
                                 ui.set_width(214.);
-                                ui.add_enabled_ui(
-                                    self.job.is_none()
-                                        && self.building.is_none()
-                                        && self.live.is_none(),
-                                    |ui| self.sidebar(ui),
-                                );
+                                ScrollArea::vertical().id_salt("sidebar").show(ui, |ui| {
+                                    ui.add_enabled_ui(
+                                        self.job.is_none()
+                                            && self.building.is_none()
+                                            && self.live.is_none(),
+                                        |ui| self.sidebar(ui),
+                                    );
+                                });
                             });
                         });
                     ui.add_space(5.);

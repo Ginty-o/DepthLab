@@ -99,6 +99,11 @@ impl Pairer {
 }
 #[derive(Default)]
 struct Stats {
+    project: Option<super::project::Project>,
+    far: f32,
+    rapid: bool,
+    feedback: bool,
+
     building: bool,
     surface: Option<super::viewport::Scene>,
     tracking: String,
@@ -133,11 +138,13 @@ fn process(
     slopes: bool,
     track: bool,
 ) -> Result<()> {
+    let prep = Instant::now();
     let m = Arc::new(super::depth::model(root)?);
     let mut gpu = Preview::with_slopes(slopes)?;
     stats.lock().unwrap().name = gpu.name.clone();
     let blank = vec![0; 1536 * 1263];
     gpu.compute(&m, &blank, &blank)?;
+    println!("GPU and model ready_ms={}", prep.elapsed().as_millis());
     // Overlap CPU rectification of the next pair with current GPU readback.
     let model = m.clone();
     let (tx, prepared) = mpsc::sync_channel(1);
@@ -157,7 +164,12 @@ fn process(
     });
     ready.send(())?;
     let mut tracker = depthlab_stereo::tracking::Tracker::default();
+    let mut coverage = depthlab_stereo::tracking::Coverage::default();
+    let far = stats.lock().unwrap().far;
+    let rapid = stats.lock().unwrap().rapid;
+    let mut previous = None;
     let mut first = None;
+    let mut stable = 0;
     for (at, id, tick, planes) in prepared {
         let pts = gpu.prepared(&m, planes)?;
         control.processed();
@@ -168,22 +180,78 @@ fn process(
         } else {
             0.
         };
+        let mut accumulated = None;
         let mut status = String::new();
-        if track && pts.len() >= 4000 && median > 0. {
+        let lit = !rapid
+            || control.active_ir.load(std::sync::atomic::Ordering::Acquire)
+            || (control.stage.load(std::sync::atomic::Ordering::Acquire) == 0
+                && (35..195).contains(&stats.lock().unwrap().frames));
+        if track && lit && pts.len() >= 4000 && median > 0. {
             let cloud = depthlab_stereo::tracking::rectified(&m, &pts);
-            status = match tracker.update(&cloud) {
-                Some(f) => format!(
-                    "Tracking · {} frames · residual {:.2} · travel {:.1}",
-                    tracker.accepted,
-                    f.rms,
-                    f.pose.translation.vector.norm()
-                ),
-                None => "Tracking lost · return to the previous view".into(),
+            let hint = previous.map_or([0.; 3], |t| {
+                super::scan::gyro_step(&control.recent_motion(), t, tick)
+            });
+            previous = Some(tick);
+            status = match tracker.guided(&cloud, None, hint) {
+                Some(f) => {
+                    stable += 1;
+                    if let Some(start) = control.scan_start.get() {
+                        control
+                            .first_cloud_ms
+                            .get_or_init(|| start.elapsed().as_millis());
+                    }
+                    if far > 0. && (tracker.accepted == 1 || tracker.accepted.is_multiple_of(3)) {
+                        let preview = coverage.observe(&m, f.pose, &cloud, far);
+                        if !preview.is_empty() {
+                            accumulated = Some(preview);
+                        }
+                    }
+                    format!(
+                        "Tracking · {} frames · residual {:.2} · travel {:.1}",
+                        tracker.accepted,
+                        f.rms,
+                        f.pose.translation.vector.norm()
+                    )
+                }
+                None => {
+                    stable = 0;
+                    if tracker.accepted == 0 {
+                        "Finding initial alignment · hold steady".into()
+                    } else if tracker.failures < 3 {
+                        "Checking alignment · slow down".into()
+                    } else {
+                        "Tracking lost · return to the previous view".into()
+                    }
+                }
             };
+        }
+        if lit && track && median > 0. && far > 0. && accumulated.is_none() && tracker.accepted == 0
+        {
+            accumulated = Some(pts.clone());
+            status = "Finding initial alignment · hold steady".into();
+        }
+        if lit && track && far > 0. && median > far && status.starts_with("Tracking ·") {
+            status.push_str(" · beyond far limit");
         }
         let ms = at.elapsed().as_secs_f32() * 1000.;
         let mut s = stats.lock().unwrap();
         if !status.is_empty() {
+            if s.feedback
+                && (tracker.failures == 3
+                    || (stable == 1 && s.tracking.starts_with("Tracking lost")))
+            {
+                #[cfg(windows)]
+                {
+                    #[link(name = "user32")]
+                    unsafe extern "system" {
+                        fn MessageBeep(sound: u32) -> i32;
+                    }
+                    // Standard asynchronous system cue, no volume or device changes.
+                    unsafe {
+                        MessageBeep(if tracker.failures > 0 { 48 } else { 64 });
+                    }
+                }
+            }
             s.tracking = status;
         }
         s.frames += 1;
@@ -201,7 +269,11 @@ fn process(
             s.good += 1;
             s.id = id;
             s.median = median;
-            s.latest = Some(pts);
+            if far == 0. {
+                s.latest = Some(pts)
+            } else if accumulated.is_some() {
+                s.latest = accumulated
+            }
         }
     }
     cpu.join().map_err(|_| "rectification worker panic")??;
@@ -222,6 +294,9 @@ fn run(
     } else {
         None
     };
+    if matches!(session, Some(3..=5)) {
+        stats.lock().unwrap().rapid = true;
+    }
     let (tx, rx) = mpsc::sync_channel(3);
     let (ready, wait) = mpsc::channel();
     let control = c.clone();
@@ -233,8 +308,8 @@ fn run(
     let mut p = Pairer {
         rapid: matches!(
             source,
-            Source::Usb(DepthMode::RapidInfrared | DepthMode::RapidShort)
-        ) || matches!(session, Some(3 | 4)),
+            Source::Usb(DepthMode::RapidInfrared | DepthMode::RapidShort | DepthMode::RapidFill)
+        ) || matches!(session, Some(3..=5)),
         ..Default::default()
     };
     let mut start = None;
@@ -252,6 +327,11 @@ fn run(
         Ok(())
     };
     let acquired = (|| -> Result<()> {
+        #[cfg(windows)]
+        if !paced {
+            c.stage.store(1, std::sync::atomic::Ordering::Release);
+            super::capture::guard(&root)?;
+        }
         if wait.recv().is_err() || c.stopped() {
             return Ok(());
         }
@@ -268,6 +348,10 @@ fn run(
                     use depthlab_usb::session::{self, Event};
                     session::replay(file, |_, e| match e {
                         Event::Usb(f) => accept(f),
+                        Event::Motion(m) => {
+                            c.push_motion(m.ticks, [m.axes[3], m.axes[4], m.axes[5]]);
+                            Ok(())
+                        }
                         Event::Jpeg { .. } => Err("native USB only".into()),
                         _ => Ok(()),
                     })
@@ -282,7 +366,7 @@ fn run(
             Source::Usb(mode) => {
                 #[cfg(windows)]
                 {
-                    super::capture::guard(&root)?;
+                    c.stage.store(2, std::sync::atomic::Ordering::Release);
                     if let Some(path) = record {
                         let tmp = path.with_extension("partial");
                         let report = depthlab_usb::sdk::record_rapid(mode, &c, &tmp, submit)?;
@@ -320,8 +404,12 @@ fn run(
     } else {
         0.
     };
+    let timing = c
+        .first_cloud_ms
+        .get()
+        .map_or(String::new(), |ms| format!(" · trigger to pose {ms} ms"));
     let label = format!(
-        "{state} · {hz:.2} Hz · {} pairs · {} color · {} queue drops · {} gaps · {} unmatched · peak {:.1} ms",
+        "{state}{timing} · {hz:.2} Hz · {} pairs · {} color · {} queue drops · {} gaps · {} unmatched · peak {:.1} ms",
         p.count,
         p.texture,
         p.drops,
@@ -395,6 +483,7 @@ pub fn rate_test(root: &Path, path: &Path, start: usize) -> Result<()> {
 }
 pub fn audit(root: &Path, path: &Path) -> Result<()> {
     let stats = Shared::default();
+    stats.lock().unwrap().far = 400.;
     run(
         root.to_owned(),
         Source::Replay(path.to_owned()),
@@ -435,15 +524,23 @@ pub struct Live {
     dest: PathBuf,
 }
 impl Live {
-    pub fn start(root: PathBuf, source: Source) -> Self {
-        Self::start_with_guide(root, source, false)
+    pub fn project(&self) -> Option<super::project::Project> {
+        self.stats.lock().unwrap().project.clone()
     }
-    pub fn start_with_guide(root: PathBuf, source: Source, sweep: bool) -> Self {
+    pub fn start_with_guide(
+        root: PathBuf,
+        source: Source,
+        sweep: bool,
+        mut project: super::project::Project,
+        key: bool,
+        feedback: bool,
+    ) -> Self {
         let stats = Shared::default();
         let control = Arc::<DepthControl>::default();
         let (c, s) = (control.clone(), stats.clone());
         let title = match &source {
             Source::Replay(_) => "Depth replay".to_owned(),
+            Source::Usb(DepthMode::RapidFill) => "USB · IR + white".into(),
             Source::Usb(DepthMode::RapidShort) => "USB · 40 fps IR · 650".into(),
             Source::Usb(DepthMode::RapidInfrared) => "USB · 40 fps IR".into(),
             Source::Usb(m) => format!("USB · {m:?}"),
@@ -457,8 +554,19 @@ impl Live {
         ));
         let rapid = matches!(
             source,
-            Source::Usb(DepthMode::RapidShort | DepthMode::RapidInfrared)
+            Source::Usb(DepthMode::RapidShort | DepthMode::RapidInfrared | DepthMode::RapidFill)
         );
+        {
+            let mut s = stats.lock().unwrap();
+            if rapid || matches!(source, Source::Replay(_)) {
+                s.far = project.far;
+            }
+            s.rapid = rapid;
+            control
+                .key_start
+                .store(key && rapid, std::sync::atomic::Ordering::Release);
+            s.feedback = feedback && rapid;
+        }
         let log = dest.with_extension("csv");
         let dest_mesh = dest.with_extension("ply");
         let path = match &source {
@@ -480,7 +588,13 @@ impl Live {
             }
             if (rapid || replay) && !c.stopped() && path.exists() {
                 s.lock().unwrap().building = true;
-                match super::scan::build(&root, &path, &dest_mesh) {
+                if !project.takes.contains(&path) {
+                    project.add(&path).map_err(|e| e.to_string())?;
+                }
+                let recipe = dest_mesh.with_extension("dlproj");
+                project.save(&recipe).map_err(|e| e.to_string())?;
+                s.lock().unwrap().project = Some(project.clone());
+                match super::scan::build_project(&root, &project, &dest_mesh) {
                     Ok((msg, pts)) => {
                         result.push_str(&format!(" / {msg}"));
                         s.lock().unwrap().surface = Some(pts);
@@ -536,7 +650,7 @@ impl Live {
                     ui.label("Stopping…");
                 }
             } else {
-                back = ui.button("Back to review").clicked();
+                back = ui.button("Back to project").clicked();
             }
             if let Some((cpu, fan)) = self.control.cooling() {
                 ui.label(format!(
@@ -556,6 +670,65 @@ impl Live {
             let mut s = self.stats.lock().unwrap();
             (s.label(), s.latest.take(), s.id, s.median, s.held)
         };
+        let stage = self
+            .control
+            .stage
+            .load(std::sync::atomic::Ordering::Acquire);
+        let preparing = active
+            && self.source.starts_with("USB")
+            && self.stats.lock().unwrap().rapid
+            && stage < 4;
+        let settling = active && stage == 5;
+        if active
+            && self
+                .control
+                .armed
+                .load(std::sync::atomic::Ordering::Acquire)
+        {
+            ui.colored_label(super::MINT, "Ready · Tap Scan within 30 seconds");
+        } else if preparing {
+            ui.label(match stage {
+                1 => "Preparing GPU and checking USB ownership…",
+                2 => "Preparing scanner · lights off…",
+                3 => "Measuring ambient baseline…",
+                _ => "Preparing…",
+            });
+        } else if active && stage == 4 {
+            let fill = self
+                .control
+                .fill_ack
+                .load(std::sync::atomic::Ordering::Acquire);
+            ui.colored_label(
+                super::MINT,
+                if self
+                    .control
+                    .optical_response
+                    .load(std::sync::atomic::Ordering::Acquire)
+                {
+                    "IR + white · brightness rise on all three cameras"
+                } else if fill {
+                    "IR + white · commands acknowledged"
+                } else {
+                    "IR · command acknowledged"
+                },
+            );
+        } else if settling {
+            ui.label("Capture complete · checking shutdown and building surface…");
+        }
+        if active
+            && self
+                .control
+                .active_ir
+                .load(std::sync::atomic::Ordering::Acquire)
+            && !self.control.paused()
+            && (ui.button("Pause and save sweep · Space / Scan").clicked()
+                || ui.input(|i| i.key_pressed(Key::Space)))
+        {
+            self.control.pause();
+        }
+        if self.control.paused() {
+            ui.label("Pause requested · Wait for shutdown. Resume from the project panel.");
+        }
         if self.sweep && active && !self.stats.lock().unwrap().building {
             let n = self.stats.lock().unwrap().frames;
             let cue = match n {
@@ -568,7 +741,12 @@ impl Live {
         }
         ui.label(label);
         let tracking = self.stats.lock().unwrap().tracking.clone();
-        if active && !tracking.is_empty() {
+        if active
+            && !preparing
+            && !settling
+            && !tracking.is_empty()
+            && !self.stats.lock().unwrap().building
+        {
             ui.label(tracking);
         }
         if !self.status.is_empty() {
@@ -587,7 +765,7 @@ impl Live {
             self.scene = Some(surface);
         }
         if let Some(scene) = &mut self.scene {
-            if scene.faces.is_empty() {
+            if scene.faces.is_empty() && !settling && !preparing {
                 ui.colored_label(
                     if held { Color32::YELLOW } else { super::MINT },
                     format!(
@@ -601,8 +779,14 @@ impl Live {
                 );
             }
             scene.ui(ui, &self.dest.with_extension(format!("{id}.ply")));
+        } else if preparing || settling {
+            ui.spinner();
         } else if held || !active {
-            ui.label("No reliable depth. Check texture, lighting and distance.");
+            ui.label(if active {
+                "Acquiring initial geometry · keep the target centered"
+            } else {
+                "No reliable depth. Check texture, lighting and distance."
+            });
         } else {
             ui.spinner();
             ui.label("Preparing GPU and waiting for synchronized frames…");

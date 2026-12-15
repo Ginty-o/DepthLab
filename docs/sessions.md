@@ -62,3 +62,8 @@ DLFR0002 starts with those eight ASCII bytes. Each block has link u8 (1 USB, 2 W
 ## E96-97 - [Tracked mesh](tracked-mesh.md)
 
 Rapid adds DLFR0002 transport/profile identifiers 3 and 4 for native USB 40 Hz with sparse texture. Original identifiers and validation remain available.
+
+
+## E98-E100
+
+RapidFill uses discriminator 5. Pause block 4 stores the complete stereo pair count as little-endian u64. Project recipes reference local recordings. See [volume projects](volume.md).

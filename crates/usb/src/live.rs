@@ -3,7 +3,7 @@ mod key_stream;
 mod lighting;
 mod pulse;
 use crate::control::send;
-use crate::{Result, button::open_hid, open_scanner, trace::Header};
+use crate::{Result, trace::Header};
 use hidapi::HidDevice;
 use nusb::{
     MaybeFuture,
@@ -192,7 +192,7 @@ pub(crate) fn depth(
     use crate::sdk::DepthMode::*;
     let (light, profile, seconds) = match mode {
         Infrared => (Light::Infrared, Profile::Reference, 3),
-        RapidShort => (Light::Infrared, Profile::ShortMono, 6),
+        RapidShort | RapidFill => (Light::Infrared, Profile::ShortMono, 6),
         RapidInfrared => (Light::Infrared, Profile::Reference, 6),
         Ambient => (Light::Ambient, Profile::Reference, 15),
         AmbientShort => (Light::Ambient, Profile::ShortMono, 15),
@@ -205,7 +205,7 @@ pub(crate) fn depth(
         profile,
         Some(seconds),
         None,
-        Some(Tap::Depth(sink, control, writer)),
+        Some(Tap::Depth(sink, control, writer, mode == RapidFill)),
     )
 }
 enum Tap<'a> {
@@ -213,6 +213,7 @@ enum Tap<'a> {
         Raw<'a>,
         &'a crate::sdk::DepthControl,
         Option<&'a crate::session::Writer>,
+        bool,
     ),
     Raw(Raw<'a>),
     Sensors(&'a crate::session::Writer),
@@ -255,17 +256,23 @@ fn run(
     plan: Option<crate::steps::Plan>,
     mut tap: Option<Tap<'_>>,
 ) -> Result<Burst> {
-    let state = crate::status::StatusClient::open()?.connection()?.0;
+    let recording = matches!(tap, Some(Tap::Depth(_, _, Some(_), _)));
+    let fill = matches!(tap, Some(Tap::Depth(_, _, Some(_), true)));
+    let mut client = crate::status::StatusClient::open()?;
+    let state = client.connection()?.0;
     if state.channel != 0 || state.state != 0 {
         return Err("Scanner is not idle".into());
     }
-    let dev = open_scanner()?;
+    if recording && client.imu_switch()? != 0 {
+        return Err("IMU busy".into());
+    }
+    let (dev, h) = client.into_parts();
     let iface = dev.claim_interface(2).wait()?;
     let mut eps = [
         iface.endpoint::<Bulk, In>(0x83)?,
         iface.endpoint::<Bulk, In>(0x84)?,
     ];
-    let h = open_hid()?;
+
     if eps[0].max_packet_size() != 1024 {
         return Err("Full-frame capture requires the tested SuperSpeed link".into());
     }
@@ -276,7 +283,7 @@ fn run(
         Some(Tap::Guide(_, g)) => Some(*g),
         _ => None,
     };
-    if guide.is_some() {
+    if guide.is_some() || recording {
         // A health query changes connection state. Only sample after ownership
         // is verified and before sending any camera or illumination command.
         let t = Instant::now();
@@ -330,7 +337,7 @@ fn run(
     let mut cancelled = false;
     let mut requested = false;
     let depth = match &tap {
-        Some(Tap::Depth(_, c, _)) => Some(*c),
+        Some(Tap::Depth(_, c, _, _)) => Some(*c),
         _ => None,
     };
     // Keep the optical trial's bounded raw buffer for the onset and return checks.
@@ -355,7 +362,7 @@ fn run(
         Vec::with_capacity(if stream.is_some() { 0 } else { CAP }),
     ];
     let writer = match &tap {
-        Some(Tap::Sensors(w) | Tap::Depth(_, _, Some(w))) => Some(*w),
+        Some(Tap::Sensors(w) | Tap::Depth(_, _, Some(w), _)) => Some(*w),
         _ => None,
     };
     let block = |i: usize| {
@@ -384,7 +391,7 @@ fn run(
         }
     }
     let mut imu = crate::motion::Reset(&h, writer.is_some());
-    if writer.is_some() {
+    if writer.is_some() && !recording {
         send(&h, crate::motion::ON)?;
     }
     let mut stop = Stop(&h, true);
@@ -393,6 +400,17 @@ fn run(
     send(&h, &[48, 3, 16, 31, 6, 1, 57])?;
     send(&h, &[48, 3, 16, 30, 8, 1, 0, 0, 58])?;
     stage("pretrigger")?;
+    if recording {
+        let c = depth.unwrap();
+        c.await_scan(&h)?;
+        if c.stopped() {
+            return Err("Cancelled while preparing".into());
+        }
+        let _ = c.scan_start.set(Instant::now());
+        crate::camera::cooling(&h, "armed")?;
+        c.stage.store(3, std::sync::atomic::Ordering::Release);
+        send(&h, crate::motion::ON)?;
+    }
     use crate::steps::Plan;
     let steady = guide.is_some_and(|g| g.light == crate::sdk::GuideLight::SteadyWhite);
     let mut settings = plan.map_or(Some(profile.settings()), |p| p.initial());
@@ -450,6 +468,7 @@ fn run(
         light
     };
     let mut pulse = pulse::Pulse::begin(&h, mode)?;
+    let mut white = pulse::Pulse::begin(&h, Light::Ambient)?;
     if steady {
         println!("steady_white_on_ack exposure=1000");
     }
@@ -465,6 +484,10 @@ fn run(
         crate::camera::Profile::LightRepeat => Some(lighting::Trial::repeat()),
         _ => None,
     };
+    let mut scan_ready = false;
+    let mut paused_at = None;
+    let mut ambient = 0.;
+    let mut next_key = Duration::ZERO;
     let mut key_poll =
         matches!(profile, crate::camera::Profile::KeyStream).then(key_stream::Poll::default);
     let mut next_sample = Duration::from_millis(100);
@@ -588,11 +611,51 @@ fn run(
             }
             beat = ticks;
         }
+        if fill
+            && !ended
+            && let Some(start) = onset
+        {
+            let c = depth.unwrap();
+            if stream.as_ref().is_some_and(|s| s.light_response(ambient)) {
+                c.optical_response
+                    .store(true, std::sync::atomic::Ordering::Release);
+            } else if t.elapsed() >= start + Duration::from_millis(1050)
+                && !c
+                    .optical_response
+                    .load(std::sync::atomic::Ordering::Acquire)
+            {
+                return Err(
+                    "No verified brightness increase on all cameras. Stopping both lights.".into(),
+                );
+            }
+        }
         if optical && !ended {
             if let Some(start) = onset {
-                if t.elapsed() >= start + duration {
-                    pulse.end()?;
+                if t.elapsed() >= start + duration || (rapid && depth.is_some_and(|d| d.paused())) {
+                    let off = pulse.end();
+                    let dark = white.end();
+                    off?;
+                    dark?;
                     if let Some(c) = depth {
+                        c.stage.store(5, std::sync::atomic::Ordering::Release);
+                        c.fill_ack
+                            .store(false, std::sync::atomic::Ordering::Release);
+                        c.active_ir
+                            .store(false, std::sync::atomic::Ordering::Release);
+                        if fill
+                            && !c
+                                .optical_response
+                                .load(std::sync::atomic::Ordering::Acquire)
+                        {
+                            return Err("Stopped before confirming both light responses".into());
+                        }
+                        if rapid && c.paused() {
+                            let pairs = stream.as_ref().unwrap().pairs();
+                            paused_at = Some(pairs as usize);
+                            if let Some(w) = writer {
+                                w.push(4, &pairs.to_le_bytes())?;
+                            }
+                        }
                         c.ir_ack_ms.store(
                             (t.elapsed() - start).as_millis() as u32,
                             std::sync::atomic::Ordering::Relaxed,
@@ -613,12 +676,48 @@ fn run(
                     data[0].len() > 80_000_000
                 }
             {
-                onset = Some(t.elapsed());
+                if depth.is_some_and(|d| d.paused()) {
+                    return Err("Paused before IR".into());
+                }
+                let begin = t.elapsed();
+                onset = Some(begin);
+                if fill {
+                    let (n, y) = stream.as_ref().unwrap().texture_stats();
+                    if n < 2 || y <= 0. {
+                        return Err("Missing pre-light texture baseline".into());
+                    }
+                    ambient = y;
+                    white = pulse::Pulse::begin(&h, Light::Texture)?;
+                    let c = depth.unwrap();
+                    c.fill_ack.store(true, std::sync::atomic::Ordering::Release);
+                    if c.stopped() || c.paused() || t.elapsed() - begin > Duration::from_millis(200)
+                    {
+                        return Err("Fill start interrupted".into());
+                    }
+                }
                 pulse = pulse::Pulse::begin(&h, light)?;
+                if rapid {
+                    depth
+                        .unwrap()
+                        .stage
+                        .store(4, std::sync::atomic::Ordering::Release);
+                }
+                if let Some(c) = depth {
+                    c.active_ir
+                        .store(true, std::sync::atomic::Ordering::Release);
+                }
             }
         }
         if let Some(trial) = &mut lighting {
             trial.advance(&mut ae, t.elapsed().as_millis())?;
+        }
+        if rapid && !ended && onset.is_some() && t.elapsed() >= next_key {
+            let keys = crate::status::read_keys(&h)?;
+            if scan_ready && keys == [1, 0, 0] {
+                depth.unwrap().pause();
+            }
+            scan_ready = keys == [0; 3];
+            next_key = t.elapsed() + Duration::from_millis(50);
         }
         if let Some(poll) = &mut key_poll {
             poll.advance(&h, t.elapsed().as_millis())?;
@@ -674,7 +773,7 @@ fn run(
                 if sizes[i].len() < 12 {
                     sizes[i].push(c.actual_len)
                 }
-                if let Some(Tap::Depth(sink, _, _)) = tap.as_mut()
+                if let Some(Tap::Depth(sink, _, _, _)) = tap.as_mut()
                     && (i == 0 || writer.is_none())
                     && c.actual_len > 0
                 {
@@ -689,6 +788,9 @@ fn run(
                     {
                         w.push(1 + i as u8, &c.buffer[..c.actual_len])?;
                         if i == 1 {
+                            if let Some(ctrl) = depth {
+                                ctrl.motion_block(&c.buffer[..c.actual_len]);
+                            }
                             ep.submit(ep.allocate(block(i)));
                             continue;
                         }
@@ -729,7 +831,10 @@ fn run(
     if let Some(poll) = key_poll {
         poll.report();
     }
-    pulse.end()?;
+    let off = pulse.end();
+    let dark = white.end();
+    off?;
+    dark?;
     if steady {
         println!("steady_white_off_ack ms={}", t.elapsed().as_millis());
     }
@@ -783,7 +888,11 @@ fn run(
         }
         if let Some(s) = stream {
             println!("stream_ms={} {}", elapsed.as_millis(), s.summary());
-            s.finish(seconds)?;
+            if let Some(at) = paused_at {
+                s.finish_paused(at)?;
+            } else {
+                s.finish(seconds)?;
+            }
         }
         if let Some(p) = plan {
             p.advance(&h, t.elapsed().as_millis(), data[0].len(), &mut change)?;

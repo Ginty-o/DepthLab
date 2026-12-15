@@ -199,9 +199,20 @@ pub enum DepthMode {
     Infrared,
     RapidInfrared,
     RapidShort,
+    RapidFill,
 }
 #[derive(Default)]
 pub struct DepthControl {
+    pub scan_start: std::sync::OnceLock<std::time::Instant>,
+    pub first_cloud_ms: std::sync::OnceLock<u128>,
+    pub key_start: std::sync::atomic::AtomicBool,
+    pub armed: std::sync::atomic::AtomicBool,
+    pub stage: std::sync::atomic::AtomicU8,
+    pub optical_response: std::sync::atomic::AtomicBool,
+    pub fill_ack: std::sync::atomic::AtomicBool,
+    gyro: std::sync::Mutex<std::collections::VecDeque<(u32, [i16; 3])>>,
+    pause: std::sync::atomic::AtomicBool,
+    pub active_ir: std::sync::atomic::AtomicBool,
     stop: std::sync::atomic::AtomicBool,
     cooling: std::sync::atomic::AtomicU16,
     peak: std::sync::atomic::AtomicI8,
@@ -210,6 +221,73 @@ pub struct DepthControl {
     progress: std::sync::atomic::AtomicUsize,
 }
 impl DepthControl {
+    pub fn push_motion(&self, tick: u32, axes: [i16; 3]) {
+        if let Ok(mut g) = self.gyro.try_lock() {
+            if g.len() >= 256 {
+                g.pop_front();
+            }
+            g.push_back((tick, axes));
+        }
+    }
+    pub fn recent_motion(&self) -> Vec<(u32, [i16; 3])> {
+        self.gyro.lock().unwrap().iter().copied().collect()
+    }
+    #[cfg(windows)]
+    pub(crate) fn motion_block(&self, b: &[u8]) {
+        if b.len() != 228
+            || b[64..68] != [4, 61, 160, 0]
+            || crate::trace::Header::parse(&b[..64])
+                .is_none_or(|h| (h.kind, h.sensor, h.declared) != (6, 0, 164))
+        {
+            return;
+        }
+        for s in b[68..].chunks_exact(16) {
+            let tick = u32::from_be_bytes([s[1], s[0], s[3], s[2]]);
+            self.push_motion(
+                tick,
+                std::array::from_fn(|i| i16::from_le_bytes([s[10 + 2 * i], s[11 + 2 * i]])),
+            );
+        }
+    }
+    pub fn pause(&self) {
+        self.pause.store(true, std::sync::atomic::Ordering::Release)
+    }
+    pub fn paused(&self) -> bool {
+        self.pause.load(std::sync::atomic::Ordering::Acquire)
+    }
+    #[cfg(windows)]
+    pub(crate) fn await_scan(&self, h: &hidapi::HidDevice) -> Result<()> {
+        use std::sync::atomic::Ordering::{Acquire, Release};
+        if !self.key_start.load(Acquire) {
+            return Ok(());
+        }
+        self.armed.store(true, Release);
+        let start = std::time::Instant::now();
+        let mut clear = false;
+        let mut tick = self.ticks().0;
+        let mut seen = start;
+        let result = (|| {
+            while !self.stopped() && start.elapsed() < Duration::from_secs(30) {
+                let now = self.ticks().0;
+                if now != tick {
+                    tick = now;
+                    seen = std::time::Instant::now();
+                }
+                if seen.elapsed() > Duration::from_millis(600) {
+                    return Err("UI stalled while armed".into());
+                }
+                let keys = crate::status::read_keys(h)?;
+                if clear && keys == [1, 0, 0] {
+                    return Ok(());
+                }
+                clear = keys == [0; 3];
+                std::thread::sleep(Duration::from_millis(40));
+            }
+            Err("Arm cancelled or timed out".into())
+        })();
+        self.armed.store(false, Release);
+        result
+    }
     pub fn heartbeat(&self) {
         self.heartbeat
             .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
@@ -256,6 +334,9 @@ pub fn depth_preview(
     c: &DepthControl,
     sink: impl FnMut(Frame<'_>) -> Result<()>,
 ) -> Result<()> {
+    if mode == DepthMode::RapidFill {
+        return Err("dual illumination requires monitored recording".into());
+    }
     depth_inner(mode, c, None, sink)
 }
 #[cfg(windows)]
@@ -269,12 +350,10 @@ pub fn record_rapid(
     let link = match mode {
         DepthMode::RapidInfrared => Link::Rapid,
         DepthMode::RapidShort => Link::RapidShort,
+        DepthMode::RapidFill => Link::RapidFill,
         _ => return Err("rapid mode required".into()),
     };
     write_session(link, 6, path, |w| {
-        if crate::status::StatusClient::open()?.imu_switch()? != 0 {
-            return Err("IMU busy".into());
-        }
         let result = depth_inner(mode, c, Some(w), sink);
         if crate::status::StatusClient::open()?.imu_switch()? != 0 {
             return Err("IMU off unconfirmed".into());
@@ -297,14 +376,21 @@ fn depth_inner(
     if c.stopped() {
         return Ok(());
     }
-    initialization::idle()?;
-    cooling(&open_hid()?, "before")?;
-    initialization::idle()?;
+    if writer.is_none() {
+        initialization::idle()?;
+        cooling(&open_hid()?, "before")?;
+        initialization::idle()?;
+    }
     if c.stopped() {
         return Ok(());
     }
     let mut dec = crate::recording::Decoder::default();
     let result = live::depth(c, mode, writer, &mut |bytes| dec.push(bytes, &mut sink));
+    c.active_ir
+        .store(false, std::sync::atomic::Ordering::Release);
+    c.fill_ack
+        .store(false, std::sync::atomic::Ordering::Release);
+    c.stage.store(5, std::sync::atomic::Ordering::Release);
     initialization::shutdown()?;
     cooling(&open_hid()?, "after")?;
     initialization::idle()?;

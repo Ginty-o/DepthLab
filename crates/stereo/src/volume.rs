@@ -1,0 +1,221 @@
+//! Sparse signed distance blocks, projective model prediction and dual-grid extraction.
+use crate::{
+    Model, Result,
+    tracking::{Mesh, Pose},
+};
+use nalgebra::Vector3;
+use std::collections::HashMap;
+type V = Vector3<f32>;
+type Key = [i32; 3];
+#[derive(Clone, Copy, Default)]
+struct Sample {
+    d: f32,
+    n: u32,
+    last: u32,
+}
+fn address(k: Key) -> (Key, usize) {
+    let [x, y, z] = k.map(|a| (a & 7) as usize);
+    (k.map(|a| a >> 3), x + 8 * y + 64 * z)
+}
+fn vec(k: Key) -> V {
+    V::from(k.map(|a| a as f32))
+}
+fn shift(mut k: Key, axis: usize, by: i32) -> Key {
+    k[axis] += by;
+    k
+}
+pub struct Volume {
+    blocks: HashMap<Key, Box<[Sample; 512]>>,
+    size: f32,
+    frames: u32,
+}
+impl Volume {
+    pub fn new(size: f32) -> Result<Self> {
+        if !(0.5..=4.).contains(&size) {
+            return Err("voxel size outside 0.5..4".into());
+        }
+        Ok(Self {
+            blocks: HashMap::new(),
+            size,
+            frames: 0,
+        })
+    }
+    fn get(&self, k: Key) -> Option<f32> {
+        let (b, i) = address(k);
+        let v = self.blocks.get(&b)?[i];
+        (v.n >= self.frames.min(2)).then_some(v.d)
+    }
+    /// One vote per voxel per view, in grid units. Positive faces the observing camera.
+    pub fn integrate(&mut self, pose: Pose, points: &[V]) -> Result<()> {
+        self.frames += 1;
+        let z = pose * V::z();
+        let eye = pose.translation.vector / self.size;
+        for &p in points {
+            if p.z <= 0. || !p.iter().all(|a| a.is_finite()) {
+                continue;
+            }
+            let offset = pose * p / self.size;
+            let surface = eye + offset;
+            let ray = offset / offset.norm();
+            for step in -3..=3 {
+                let at = surface + ray * step as f32;
+                let k = at.map(|a| a.round() as i32).into();
+                let (key, i) = address(k);
+                if self.blocks.len() >= 60000 {
+                    return Err("volume block limit reached, use coarser resolution".into());
+                }
+                let b = self
+                    .blocks
+                    .entry(key)
+                    .or_insert_with(|| Box::new([Sample::default(); 512]));
+                let s = &mut b[i];
+                if s.last == self.frames {
+                    continue;
+                }
+                let d = (surface - vec(k)).dot(&z);
+                if d.abs() > 3. {
+                    continue;
+                }
+                s.last = self.frames;
+                s.n += 1;
+                s.d += (d - s.d) / s.n as f32;
+            }
+        }
+        Ok(())
+    }
+    // Predict a zero crossing near measured depth. Never extrapolate over a missing voxel.
+    pub fn predict(&self, pose: Pose, points: &[V]) -> Vec<V> {
+        let z = pose * V::z();
+        let eye = pose.translation.vector / self.size;
+        points
+            .iter()
+            .filter_map(|&p| {
+                let w = eye + pose * p / self.size;
+                let k = w.map(|a| a.round() as i32).into();
+                let delta = self.get(k)? + (vec(k) - w).dot(&z);
+                (delta.abs() < 1.5).then(|| p * (1. + delta * self.size / p.z))
+            })
+            .collect()
+    }
+    fn extract(&self) -> Mesh {
+        let mut edges = Vec::new();
+        for (&key, b) in &self.blocks {
+            for (i, s) in b.iter().enumerate() {
+                if s.n < self.frames.min(2) || s.d.abs() > 2. {
+                    continue;
+                }
+                let k = std::array::from_fn(|j| 8 * key[j] + ((i >> (3 * j)) & 7) as i32);
+                for axis in 0..3 {
+                    let Some(d) = self.get(shift(k, axis, 1)) else {
+                        continue;
+                    };
+                    if (d < 0.) != (s.d < 0.) {
+                        edges.push((k, axis, s.d < 0.))
+                    }
+                }
+            }
+        }
+        edges.sort_unstable();
+        let mut ids = HashMap::new();
+        let mut vertices = vec![];
+        let mut faces = vec![];
+        for (k, a, negative) in edges {
+            let u = (a + 1) % 3;
+            let v = (a + 2) % 3;
+            let cells = [
+                k,
+                shift(k, u, -1),
+                shift(shift(k, u, -1), v, -1),
+                shift(k, v, -1),
+            ];
+            let mut quad = cells.map(|c| {
+                *ids.entry(c).or_insert_with(|| {
+                    let mut ds = [0.; 8];
+                    for (i, d) in ds.iter_mut().enumerate() {
+                        let Some(val) =
+                            self.get(std::array::from_fn(|j| c[j] + ((i >> j) & 1) as i32))
+                        else {
+                            return usize::MAX;
+                        };
+                        *d = val;
+                    }
+                    let mut pos = V::zeros();
+                    let mut n = 0.;
+                    for i in 0..8 {
+                        for j in 0..3 {
+                            let h = i | (1 << j);
+                            if (ds[i] < 0.) == (ds[h] < 0.) {
+                                continue;
+                            }
+                            let mut p =
+                                V::from(std::array::from_fn::<_, 3, _>(|l| ((i >> l) & 1) as f32));
+                            p[j] = ds[i] / (ds[i] - ds[h]);
+                            pos += p;
+                            n += 1.;
+                        }
+                    }
+                    if n == 0. {
+                        return usize::MAX;
+                    }
+                    vertices.push((vec(c) + pos / n) * self.size);
+                    vertices.len() - 1
+                })
+            });
+            if quad.contains(&usize::MAX) {
+                continue;
+            }
+            if !negative {
+                quad.reverse()
+            }
+            let [i, j, k, l] = quad;
+            faces.extend([[i, j, k], [i, k, l]]);
+        }
+        Mesh { vertices, faces }.compact()
+    }
+    pub fn mesh(&self, model: &Model) -> Mesh {
+        let mut mesh = self.extract();
+        let r = model.axes.cast::<f32>();
+        for v in &mut mesh.vertices {
+            *v = r * *v
+        }
+        mesh
+    }
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn opposite_surfaces_and_unknown_space() {
+        let mut v = Volume::new(1.).unwrap();
+        let p: Vec<_> = (-20..=20)
+            .flat_map(|i| (-20..=20).map(move |j| V::new(i as f32, j as f32, 100.25)))
+            .collect();
+        let back = Pose::new(V::new(0., 0., 230.), V::y() * std::f32::consts::PI);
+        for pose in [Pose::identity(), back] {
+            for _ in 0..2 {
+                v.integrate(pose, &p).unwrap()
+            }
+        }
+        let mesh = v.extract();
+        assert!(mesh.faces.len() > 5000);
+        for z in [100.25, 129.75] {
+            assert!(
+                mesh.vertices
+                    .iter()
+                    .filter(|x| (x.z - z).abs() < 0.01)
+                    .count()
+                    > 1200
+            )
+        }
+        for f in mesh.faces {
+            let [a, b, c] = f.map(|i| mesh.vertices[i]);
+            assert!((a - b).norm() < 2. && (b - c).norm() < 2.);
+            assert!((b - a).cross(&(c - a)).z * (a.z - 115.) > 0.);
+        }
+        assert!(
+            v.predict(Pose::identity(), &[V::new(0., 0., 115.)])
+                .is_empty()
+        );
+        assert!((v.predict(Pose::identity(), &[V::new(0., 0., 100.7)])[0].z - 100.25).abs() < 0.01);
+    }
+}

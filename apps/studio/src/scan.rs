@@ -2,7 +2,8 @@
 use depthlab_stereo::{
     Point,
     gpu::Preview,
-    tracking::{Surface, Tracker, rectified},
+    tracking::{Tracker, rectified},
+    volume::Volume,
 };
 use depthlab_usb::{
     Result,
@@ -15,6 +16,20 @@ use std::{
     path::Path,
 };
 pub fn build(root: &Path, path: &Path, out: &Path) -> Result<(String, super::viewport::Scene)> {
+    let project = if path.extension().is_some_and(|e| e == "dlproj") {
+        super::project::Project::load(path)?
+    } else {
+        let mut p = super::project::Project::default();
+        p.add(path)?;
+        p
+    };
+    build_project(root, &project, out)
+}
+pub fn build_project(
+    root: &Path,
+    project: &super::project::Project,
+    out: &Path,
+) -> Result<(String, super::viewport::Scene)> {
     if out.extension().is_none_or(|x| x != "ply") {
         return Err("expected new .ply output".into());
     }
@@ -26,83 +41,132 @@ pub fn build(root: &Path, path: &Path, out: &Path) -> Result<(String, super::vie
     let model = super::depth::model(root)?;
     let mut gpu = Preview::new()?;
     let mut tracker = Tracker::default();
-    let mut map = Surface::default();
-    let mut pairs = super::live::Pairer::default();
-    let mut file = File::open(path)?;
-    let mut magic = [0; 8];
-    file.read_exact(&mut magic)?;
-    file.rewind()?;
-    let mut rows = vec![];
-    let mut times = std::collections::HashMap::new();
-    let mut accept = |f: Frame<'_>| -> Result<()> {
-        let Some(p) = pairs.accept(f)? else {
-            return Ok(());
-        };
-        let pts = gpu.compute(&model, &p.left.data, &p.right.data)?;
-        let mut row = "weak,0,,,,,,,,".to_string();
-        if pts.len() >= 4000 {
-            let cloud = rectified(&model, &pts);
-            if let Some(fix) = tracker.update(&cloud) {
-                map.add(fix.pose, &cloud);
-                let t = fix.pose.translation.vector;
-                let q = fix.pose.rotation.quaternion();
-                row = format!(
-                    "ok,{},{},{},{},{},{},{},{},{}",
-                    fix.support, fix.rms, t.x, t.y, t.z, q.i, q.j, q.k, q.w
-                );
-            } else {
-                row = "lost,0,,,,,,,,".into()
-            }
-        }
-        rows.push((p.left.id, p.left.tick, pts.len(), row));
-        Ok(())
-    };
-    match &magic {
-        b"DLFR0001" => {
-            let r = recording::replay(file, accept)?;
-            if r.missing != [0; 3] || r.repeats_or_resets != [0; 3] || r.queue_drops != [0; 3] {
-                return Err("frame sequence incomplete".into());
-            }
-        }
-        b"DLFR0002" => {
-            let r = session::indexed(
-                file,
-                |_, e| match e {
-                    Event::Usb(f) => accept(f),
-                    Event::Jpeg { .. } => Err("native USB required".into()),
-                    _ => Ok(()),
-                },
-                |i| {
-                    if i.channel == 0 {
-                        times.insert((i.id, i.ticks), i.bracket);
+    let mut map = Volume::new(project.voxel)?;
+    let mut all = vec![];
+    for (part, path) in project.takes.iter().enumerate() {
+        let before = tracker.accepted;
+        let mut gyro = Vec::new();
+        let mut last = None;
+        let mut window = 0..usize::MAX;
+        {
+            let mut src = File::open(path)?;
+            let mut header = [0; 8];
+            src.read_exact(&mut header)?;
+            src.rewind()?;
+            if &header == b"DLFR0002" {
+                let audit = session::replay(src, |_, ev| {
+                    if let Event::Motion(m) = ev {
+                        gyro.push((m.ticks, [m.axes[3], m.axes[4], m.axes[5]]));
                     }
                     Ok(())
-                },
-            )?;
-            println!("{r:?}");
-            r.verify()?;
+                })?;
+                audit.verify()?;
+                if audit.link.is_some_and(session::Link::rapid) {
+                    window = 35..audit.pause_pair.unwrap_or(195) as usize;
+                }
+                if !project.gyro {
+                    gyro.clear();
+                }
+            }
         }
-        _ => return Err("expected DLFR".into()),
+
+        let mut pairs = super::live::Pairer::default();
+        let mut file = File::open(path)?;
+        let mut magic = [0; 8];
+        file.read_exact(&mut magic)?;
+        file.rewind()?;
+        let mut rows = vec![];
+        let mut times = std::collections::HashMap::new();
+        let mut accept = |f: Frame<'_>| -> Result<()> {
+            let Some(p) = pairs.accept(f)? else {
+                return Ok(());
+            };
+            if !window.contains(&rows.len()) {
+                rows.push((p.left.id, p.left.tick, 0, "control,0,,,,,,,,".to_string()));
+                return Ok(());
+            }
+            let pts = gpu.compute(&model, &p.left.data, &p.right.data)?;
+            let mut row = "weak,0,,,,,,,,".to_string();
+            if pts.len() >= 4000 {
+                let cloud = rectified(&model, &pts);
+                let rotation = last.map_or([0.; 3], |start| gyro_step(&gyro, start, p.left.tick));
+                last = Some(p.left.tick);
+                if let Some(fix) = tracker.guided(&cloud, Some(&map), rotation) {
+                    let filtered: Vec<_> =
+                        cloud.into_iter().filter(|p| p.z <= project.far).collect();
+                    map.integrate(fix.pose, &filtered)?;
+                    let t = fix.pose.translation.vector;
+                    let q = fix.pose.rotation.quaternion();
+                    row = format!(
+                        "ok,{},{},{},{},{},{},{},{},{}",
+                        fix.support, fix.rms, t.x, t.y, t.z, q.i, q.j, q.k, q.w
+                    );
+                } else {
+                    row = "lost,0,,,,,,,,".into()
+                }
+            }
+            rows.push((p.left.id, p.left.tick, pts.len(), row));
+            Ok(())
+        };
+        match &magic {
+            b"DLFR0001" => {
+                let r = recording::replay(file, accept)?;
+                if r.missing != [0; 3] || r.repeats_or_resets != [0; 3] || r.queue_drops != [0; 3] {
+                    return Err("frame sequence incomplete".into());
+                }
+            }
+            b"DLFR0002" => {
+                let r = session::indexed(
+                    file,
+                    |_, e| match e {
+                        Event::Usb(f) => accept(f),
+                        Event::Jpeg { .. } => Err("native USB required".into()),
+                        _ => Ok(()),
+                    },
+                    |i| {
+                        if i.channel == 0 {
+                            times.insert((i.id, i.ticks), i.bracket);
+                        }
+                        Ok(())
+                    },
+                )?;
+                println!("{r:?}");
+                r.verify()?;
+            }
+            _ => return Err("expected DLFR".into()),
+        }
+        if tracker.accepted == before {
+            return Err(format!("take {} could not lock to the map", part + 1).into());
+        }
+        all.push((rows, times));
     }
     let mut csv = File::create_new(out.with_extension("poses.csv"))?;
     writeln!(
         csv,
-        "id,tick,points,status,support,rms,tx,ty,tz,qx,qy,qz,qw,imu_before,imu_after"
+        "id,tick,points,status,support,rms,tx,ty,tz,qx,qy,qz,qw,imu_before,imu_after,take"
     )?;
-    for (id, tick, n, row) in &rows {
-        let bracket = times
-            .get(&(*id, *tick))
-            .copied()
-            .flatten()
-            .map_or(",".into(), |(a, b)| format!("{a},{b}"));
-        writeln!(csv, "{id},{tick},{n},{row},{bracket}")?;
+    let mut total = 0;
+    for (part, (rows, times)) in all.iter().enumerate() {
+        total += rows.len();
+        for (id, tick, n, row) in rows {
+            let bracket = times
+                .get(&(*id, *tick))
+                .copied()
+                .flatten()
+                .map_or(",".into(), |(a, b)| format!("{a},{b}"));
+            writeln!(csv, "{id},{tick},{n},{row},{bracket},{}", part + 1)?;
+        }
     }
+    println!(
+        "model updates {} gyro seeds {} recoveries {}",
+        tracker.model_updates, tracker.predictions, tracker.relocalizations
+    );
     let mesh = map.mesh(&model);
     let msg = format!(
-        "{} tracked / {} lost / {} weak · {} triangles · {}",
+        "{} tracked / {} lost / {} excluded · {} triangles · {}",
         tracker.accepted,
         tracker.lost,
-        rows.len() - tracker.accepted - tracker.lost,
+        total - tracker.accepted - tracker.lost,
         mesh.faces.len(),
         out.display()
     );
@@ -128,4 +192,43 @@ fn render(mesh: depthlab_stereo::tracking::Mesh) -> super::viewport::Scene {
     );
     scene.faces = mesh.faces;
     scene
+}
+
+/// Camera-frame rotation guess from gyro channels. Reject incomplete intervals.
+pub fn gyro_step(gyro: &[(u32, [i16; 3])], start: u32, end: u32) -> [f32; 3] {
+    let dt = end.wrapping_sub(start);
+    if dt.abs_diff(250) > 1 {
+        return [0.; 3];
+    }
+    let mut n = 0;
+    let mut sum = [0.; 3];
+    let mut prev = None;
+    for &(t, v) in gyro {
+        if t.wrapping_sub(start) < dt {
+            if let Some(p) = prev
+                && !matches!(t.wrapping_sub(p), 12 | 13)
+            {
+                return [0.; 3];
+            }
+            prev = Some(t);
+            for i in 0..3 {
+                sum[i] += v[i] as f32
+            }
+            n += 1;
+        }
+    }
+    if !(19..=21).contains(&n) {
+        return [0.; 3];
+    }
+    let scale = 0.00013335648 * dt as f32 / 10000. / n as f32;
+    [-sum[1] * scale, sum[0] * scale, 0.]
+}
+#[test]
+fn gyro_gap_ignored() {
+    let mut g: Vec<_> = (0..20).map(|n| (n * 25 / 2, [1000, -500, 400])).collect();
+    let [x, y, z] = gyro_step(&g, 0, 250);
+    assert!((y - 0.003334).abs() < 0.00001 && x == y * 0.5 && z == 0.);
+    assert_eq!(gyro_step(&g, 0, 500), [0.; 3]);
+    g.remove(4);
+    assert_eq!(gyro_step(&g, 0, 250), [0.; 3]);
 }

@@ -39,3 +39,8 @@ Use the live rapid checkbox for 40 Hz stereo. A separate short exposure and opti
 ## E96-97 - [Tracked mesh](tracked-mesh.md)
 
 Use Track + mesh for native IR and Rapid. Rapid now records native images and IMU automatically with the four-second supervised IR mode.
+
+
+## E98-E100
+
+Scan opens without auto-loading a recording. Prepare scanner waits for a physical tap after setup. Rebuild and inspect the full surface and largest component offline. See [volume projects](volume.md).

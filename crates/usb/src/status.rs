@@ -197,6 +197,9 @@ impl StatusClient {
             _device: dev,
         })
     }
+    pub(crate) fn into_parts(self) -> (nusb::Device, hidapi::HidDevice) {
+        (self._device, self.hid)
+    }
     pub fn connection(&mut self) -> Result<(Connection, Duration)> {
         let start = Instant::now();
         let data = Query::Connection.request(&self.hid)?;

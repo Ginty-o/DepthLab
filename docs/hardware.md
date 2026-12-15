@@ -90,3 +90,8 @@ The E44 period and existing IR path now work together for four supervised second
 ## E96-97 - [Tracked mesh](tracked-mesh.md)
 
 USB Rapid acquired IMU and cameras together at 40 stereo Hz. IR off acknowledged at 4007 ms. Target fan 102, raw feedback 255, peak CPU 37 C, USB idle.
+
+
+## E98-E100
+
+E99 confirmed IR on both mono cameras and acknowledged shutdown at 4006 ms. Combined white and IR commands have only been tested in software. See [volume projects](volume.md).

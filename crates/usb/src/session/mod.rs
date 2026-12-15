@@ -20,10 +20,11 @@ pub enum Link {
     Wifi = 2,
     Rapid = 3,
     RapidShort = 4,
+    RapidFill = 5,
 }
 impl Link {
     pub fn rapid(self) -> bool {
-        matches!(self, Self::Rapid | Self::RapidShort)
+        matches!(self, Self::Rapid | Self::RapidShort | Self::RapidFill)
     }
 }
 struct Block {
@@ -174,6 +175,7 @@ pub fn indexed(
             2 => Link::Wifi,
             3 => Link::Rapid,
             4 => Link::RapidShort,
+            5 => Link::RapidFill,
             _ => return Err("invalid transport".into()),
         };
         let us = u64::from_le_bytes(buf[10..18].try_into()?);

@@ -154,3 +154,25 @@ fn sparse_texture_is_rapid_only() {
     r.timing_outliers[0] = 1;
     assert!(r.verify().is_err());
 }
+
+#[test]
+fn pause_marker_matches_stream_and_cannot_repeat() {
+    let mut bytes = MAGIC.to_vec();
+    put(
+        &mut bytes,
+        Link::RapidShort,
+        0,
+        Block {
+            us: 1,
+            kind: 4,
+            data: 90u64.to_le_bytes().to_vec(),
+        },
+    )
+    .unwrap();
+    assert!(
+        replay(&bytes[..], |_, _| Ok(()))
+            .unwrap_err()
+            .to_string()
+            .contains("invalid pause marker")
+    );
+}

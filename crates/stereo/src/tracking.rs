@@ -52,6 +52,18 @@ impl Reference {
     fn align(&self, src: &[V], mut pose: Pose) -> Option<(Pose, usize, f32)> {
         let mut quality = None;
         let seed = pose;
+        // Left/right depth silhouettes constrain sliding along planar faces.
+        // Keep normal-only conditioning for rejecting featureless planes.
+        let mut edges = Vec::new();
+        for pair in src.windows(2) {
+            if (pair[1].x / pair[1].z - pair[0].x / pair[0].z) * 660. > 12. {
+                for (p, dir) in [(pair[0], 1isize), (pair[1], -1)] {
+                    if p.z < 420. && project(p).is_some_and(|j| (24..W - 24).contains(&(j % W))) {
+                        edges.push((p, dir));
+                    }
+                }
+            }
+        }
         for iter in 0..10 {
             let mut h = SMatrix::<f64, 6, 6>::zeros();
             let mut rhs = SVector::<f64, 6>::zeros();
@@ -90,6 +102,34 @@ impl Reference {
                 quality = Some((pose, count, rms));
                 break;
             }
+            for &(s, dir) in edges.iter().step_by(2).take(600) {
+                let p = pose * s + pose.translation.vector;
+                let Some(i) = project(p) else { continue };
+                if !(26..W - 26).contains(&(i % W)) {
+                    continue;
+                }
+                let near = |j: usize| (self.grid[j].z - p.z).abs() < 5.;
+                let Some(j) = (0..=16isize)
+                    .flat_map(|d| [i.wrapping_add_signed(d), i.wrapping_add_signed(-d)])
+                    .find(|&j| {
+                        near(j)
+                            && near(j.wrapping_add_signed(-dir * 4))
+                            && [1, 2, 4, 8]
+                                .iter()
+                                .all(|k| !near(j.wrapping_add_signed(dir * k)))
+                    })
+                else {
+                    continue;
+                };
+                let q = self.grid[j];
+                let n = V::new(1., 0., -q.x / q.z);
+                let a = p.cross(&n) / 300.;
+                let residual = (p - q).dot(&n) as f64;
+                let j = SVector::<f32, 6>::new(a.x, a.y, a.z, n.x, n.y, n.z).cast::<f64>();
+                let w = 0.22 / (1. + (residual / 1.5).powi(2));
+                h += j * j.transpose() * w;
+                rhs -= j * (w * residual);
+            }
             let prior = seed * pose.inverse();
             let a = prior.rotation.scaled_axis() * 300.;
             let t = prior.translation.vector;
@@ -113,6 +153,11 @@ impl Reference {
 pub struct Tracker {
     reference: Option<Reference>,
     last: Pose,
+    bank: std::collections::VecDeque<Reference>,
+    pub relocalizations: usize,
+    pub predictions: usize,
+    pub model_updates: usize,
+    pub failures: usize,
 
     pub accepted: usize,
     pub lost: usize,
@@ -122,50 +167,146 @@ pub struct Fix {
     pub support: usize,
     pub rms: f32,
 }
+/// Lightweight decimated world-space preview. The final volume replays all pairs.
+#[derive(Default)]
+pub struct Coverage {
+    cells: std::collections::HashMap<[i32; 3], Point>,
+}
+impl Coverage {
+    pub fn observe(&mut self, m: &Model, pose: Pose, cloud: &[V], far: f32) -> Vec<Point> {
+        let r = m.axes.cast::<f32>();
+        for &p in cloud.iter().step_by(4) {
+            if p.z > far {
+                continue;
+            }
+            let w = r * (pose * p + pose.translation.vector);
+            if self.cells.len() >= 160000 {
+                break;
+            }
+            self.cells.insert(
+                w.map(|a| (a / 1.5).round() as i32).into(),
+                Point {
+                    xyz: w.into(),
+                    confidence: 1.,
+                    intensity: 180,
+                },
+            );
+        }
+        self.cells.values().copied().collect()
+    }
+}
 pub fn rectified(m: &Model, points: &[Point]) -> Vec<V> {
     let a = m.axes.transpose().cast::<f32>();
     points.iter().map(|p| a * V::from(p.xyz)).collect()
 }
 impl Tracker {
     pub fn update(&mut self, points: &[V]) -> Option<Fix> {
-        if points.len() < 4000 {
-            self.lost += 1;
-            return None;
-        }
-        let fix = if let Some(r) = &self.reference {
-            let seed = r.world.inverse() * self.last;
-            let Some((local, support, rms)) = r.align(points, seed) else {
-                self.lost += 1;
-                return None;
-            };
-            let change = seed.inverse() * local;
-            if change.translation.vector.norm() > 14. || change.rotation.angle() > 0.06 {
-                self.lost += 1;
-                return None;
-            }
-            let mut pose = r.world * local;
-            pose.rotation.renormalize();
-            if local.translation.vector.norm() > 12. || local.rotation.angle() > 0.065 {
-                self.reference = Some(Reference::new(points, pose))
-            }
-            Fix { pose, support, rms }
+        self.guided(points, None, [0.; 3])
+    }
+    pub fn guided(
+        &mut self,
+        points: &[V],
+        model: Option<&crate::volume::Volume>,
+        rotation: [f32; 3],
+    ) -> Option<Fix> {
+        let fix = if points.len() < 4000 {
+            None
         } else {
+            self.solve(points, model, rotation)
+        };
+        if let Some(f) = &fix {
+            self.last = f.pose;
+            self.accepted += 1;
+            self.failures = 0
+        } else {
+            self.lost += 1;
+            self.failures += 1
+        }
+        fix
+    }
+    fn solve(
+        &mut self,
+        points: &[V],
+        model: Option<&crate::volume::Volume>,
+        rotation: [f32; 3],
+    ) -> Option<Fix> {
+        let Some(r) = &self.reference else {
             let r = Reference::new(points, Pose::identity());
-            let Some((_, support, rms)) = r.align(points, Pose::identity()) else {
-                self.lost += 1;
-                return None;
-            };
+            let (_, support, rms) = r.align(points, Pose::identity())?;
             self.reference = Some(r);
-            Fix {
+            return Some(Fix {
                 pose: Pose::identity(),
                 support,
                 rms,
-            }
+            });
         };
-
-        self.last = fix.pose;
-        self.accepted += 1;
-        Some(fix)
+        let seed = r.world.inverse() * self.last;
+        let prior = V::from(rotation);
+        let predict = prior.norm() < 0.035 && prior.norm() > 0. && self.failures == 0;
+        let guess = if predict {
+            self.predictions += 1;
+            seed * Pose::new(V::zeros(), prior)
+        } else {
+            seed
+        };
+        let fit = r.align(points, guess).filter(|(p, _, _)| {
+            let change = seed.inverse() * p;
+            change.translation.vector.norm() <= 14. && change.rotation.angle() <= 0.06
+        });
+        let (mut pose, support, rms, refresh) = if let Some((local, n, e)) = fit {
+            (
+                r.world * local,
+                n,
+                e,
+                local.translation.vector.norm() > 12. || local.rotation.angle() > 0.065,
+            )
+        } else {
+            // Local recovery only. Require substantial overlap and low residual.
+            if !self.failures.is_multiple_of(3) {
+                return None;
+            }
+            let best = self
+                .bank
+                .iter()
+                .rev()
+                .chain([r])
+                .filter_map(|k| {
+                    let (p, n, e) = k.align(points, Pose::identity())?;
+                    (n * 17 * 3 > points.len()
+                        && e < 0.55
+                        && p.translation.vector.norm() < 12.
+                        && p.rotation.angle() < 0.06)
+                        .then_some((k.world * p, n, e))
+                })
+                .min_by(|a, b| a.2.total_cmp(&b.2))?;
+            self.relocalizations += 1;
+            (best.0, best.1, best.2, true)
+        };
+        pose.rotation.renormalize();
+        if refresh {
+            let mut next = Reference::new(points, pose);
+            if let Some(m) = model {
+                let projected = m.predict(pose, points);
+                if projected.len() * 2 >= points.len() {
+                    let predicted = Reference::new(&projected, pose);
+                    if let Some((delta, _, err)) = predicted.align(points, Pose::identity())
+                        && delta.translation.vector.norm() < 1.5
+                        && delta.rotation.angle() < 0.006
+                        && err < 0.7
+                    {
+                        pose *= delta;
+                        pose.rotation.renormalize();
+                        next = predicted;
+                        self.model_updates += 1;
+                    }
+                }
+            }
+            if self.bank.len() == 6 {
+                self.bank.pop_front();
+            }
+            self.bank.push_back(self.reference.replace(next)?);
+        }
+        Some(Fix { pose, support, rms })
     }
 }
 /// Fuse one visible surface per ray of the initial view. No extrapolation.
@@ -241,7 +382,7 @@ pub struct Mesh {
     pub faces: Vec<[usize; 3]>,
 }
 impl Mesh {
-    fn compact(mut self) -> Self {
+    pub(crate) fn compact(mut self) -> Self {
         let mut remap = vec![usize::MAX; self.vertices.len()];
         let mut v = Vec::new();
         for i in self.faces.iter_mut().flatten() {
@@ -359,5 +500,11 @@ mod tests {
         let shifted: Vec<_> = points.iter().map(|p| p + V::new(0., 0., 150.)).collect();
         assert!(t.update(&shifted).is_none());
         assert!(t.update(&points).unwrap().pose.translation.vector.norm() < 0.1);
+        // Return to an older keyframe when the active reference has no overlap.
+        t.bank.push_back(t.reference.take().unwrap());
+        t.reference = Some(Reference::new(&shifted, Pose::identity()));
+        let recovered = t.update(&points).unwrap();
+        assert_eq!(t.relocalizations, 1);
+        assert!(recovered.pose.translation.vector.norm() < 0.1);
     }
 }

@@ -487,3 +487,8 @@ Repeated host rate tests at 40 and 90 Hz. Four 40 Hz physical trials passed with
 ## E96-97 - [Tracked mesh](tracked-mesh.md)
 
 Host rate sweep, one moving capture and offline correction for quaternion drift. Studio and CLI reproduced a 285245 triangle surface on 159 accepted frames.
+
+
+## E98-E100
+
+E98 synthetic volume and split replay passed. E99 recorded one IR sweep. E100 offline replay tracked 159 useful frames. See the linked reproduction commands, counts and evidence limits. See [volume projects](volume.md).

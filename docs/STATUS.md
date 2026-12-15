@@ -1,6 +1,10 @@
 # Handoff · 2026-12-15
 
-## Current handoff - E97
+## Current handoff - E100
+
+[Volume projects](volume.md) covers D7.2 and D8. E99 ended idle. Owner requested offline work only after the first sweep. E100 replay tracked 159 usable pairs and exported checked meshes. No new physical run. Future supervised checks include prepared tap latency, simultaneous IR and white response, pause and real second-take alignment. Preserve existing cooling and stop checks.
+
+## E97
 
 [Tracked mesh](tracked-mesh.md) covers D6.2 and D7.1. One supervised Rapid recording is available for replay. First live run lost 44 frames. Corrected replay tracked 159/159 useful pairs and reproduced the same mesh and poses in Studio and CLI. Scanner idle. Next validate a second scene, improve drift and add multi-view fusion. Physical rate remains 40 Hz.
 
