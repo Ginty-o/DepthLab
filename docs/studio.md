@@ -125,3 +125,7 @@ python scripts/regress-tracking.py 1200 trial.csv --finish trial.poses.csv
 ## E123 - D17.7 through D17.15
 
 Markerless remains the default. Choose Auto to detect stickers opportunistically or Marker assist for a prepared scene. An established marker map can block fusion if measurements conflict. Use a single take in Auto. In offline detail inspection enable trajectory optimization and Refine against earlier surfaces for a markerless project. See [D17](d17.md) for CLI, coverage and recovery limitations.
+
+## E124 - D17.16 A and optional smooth mesh
+
+After a completed mesh use Export smooth copy for a separate .smooth.ply and PNG. The viewport and picks retain the original. CLI --smooth-mesh INPUT.ply NEW.ply PITCH accepts native DepthLab XYZ ASCII triangle meshes. Specify the actual voxel pitch in mm. Check with python scripts/surface-check.py INPUT.ply NEW.ply PITCH. Use the original when measuring.

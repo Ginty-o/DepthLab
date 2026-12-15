@@ -1,6 +1,7 @@
 mod capture;
 mod depth;
 mod evidence;
+mod fair;
 mod fine;
 mod fine_panel;
 mod fusion;

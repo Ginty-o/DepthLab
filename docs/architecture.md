@@ -177,3 +177,7 @@ Rapid markerless live and rebuild share Tracker::markerless. Zero estimates take
 ## E123 - D17.7 through D17.15
 
 Live and rebuild use Tracker::natural for markerless Rapid. See tracking/natural.rs for the bounded feature archive and measured recovery, patches.rs for two-eye patch flow, tracking/model.rs for earlier-surface alignment and tracking/graph.rs for loop refinement. Synthetic dropout is replay only. No capture protocol changes.
+
+## E124 - D17.16 A and optional smooth mesh
+
+crates/stereo/src/surface.rs projects bounded vertex changes onto original normals over a two-ring neighborhood. Lock sharp or open edges and non-manifold edges, limit motion to a quarter voxel and local edge limits, revert collapsed or inverted faces. apps/studio/src/fair.rs saves a separate copy and PNG from the original viewpoint.

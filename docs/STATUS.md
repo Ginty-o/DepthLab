@@ -1,6 +1,10 @@
 # Handoff · 2026-12-15
 
-## Current handoff - E123
+## Current handoff - E124
+
+D17.16 Test A on hardware recovered but missed the tracking target. See E124. Investigate geometry before first tracking loss and progressively fuse known-good views. Current build target/release/depthlab-studio-d1716.exe adds optional smooth export only. Compare local/D1716-A.html. No Test B yet.
+
+## Previous handoff - E123
 
 [D17.7-15](d17.md) offline pass, target/release/depthlab-studio-d17.exe. E122 replay 1199/1200, pooled 5273/5280 below target. Verify return alignment physically in D17.16 before accuracy claims. No physical operations in E123. Local D17-Tracking.html, d17verified.ply and d17suite. Preserve E122 and avoid concurrent paced runs.
 

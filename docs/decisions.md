@@ -251,3 +251,7 @@ Keep surface tracking independent of both sticker detection and factory-board ca
 ## E123 - D17.7 through D17.15
 
 Retain independent depth validation and all nominal slots even when the active interval overlaps initial illumination settling. Preserve natural tracking as the default and offer Auto explicitly. Keep model refinement opt-in until return errors are measured on independent fixtures.
+
+## E124 - D17.16 A and optional smooth mesh
+
+Keep smoothing opt-in. Recovered alignment cannot explain artifacts present before the first loss. Strict multi-view filtering removes substantial box coverage. Do not silently fill holes. Tighten the first smoothing trial because the full scene upper tail got worse.

@@ -1,0 +1,108 @@
+//! Separate inspection copy. Never replace measured points or change a project recipe.
+use depthlab_stereo::tracking::Mesh;
+use depthlab_usb::Result;
+use std::{
+    fs::File,
+    io::{BufRead, BufReader},
+    path::Path,
+};
+pub fn export(root: &Path, mesh: Mesh, pitch: f32, path: &Path) -> Result<String> {
+    if path.extension().is_none_or(|s| s != "ply")
+        || path.exists()
+        || path.with_extension("png").exists()
+        || !(0.05..=4.).contains(&pitch)
+    {
+        return Err("Choose a fresh PLY and pitch 0.05 to 4 mm".into());
+    }
+    let out = mesh.fair(pitch);
+    let mut d: Vec<_> = mesh
+        .vertices
+        .iter()
+        .zip(&out.vertices)
+        .map(|(a, b)| (a - b).norm())
+        .collect();
+    d.sort_unstable_by(f32::total_cmp);
+    let m = super::depth::model(root)?;
+    out.save(path)?;
+    let mut scene = super::scan::render(out);
+    scene.scanner_view(m.view(depthlab_stereo::tracking::Pose::identity()));
+    super::depth::save_image(&mut scene, &path.with_extension("png"))?;
+    Ok(format!(
+        "Saved {} triangles · vertex movement p95 {:.3}, max {:.3} mm · {}",
+        mesh.faces.len(),
+        d[d.len() * 95 / 100],
+        d[d.len() - 1],
+        path.display()
+    ))
+}
+
+pub fn run(root: &Path, src: &Path, dest: &Path, pitch: f32) -> Result<()> {
+    let mut lines = BufReader::new(File::open(src)?).lines();
+    let mut line = || -> Result<String> { Ok(lines.next().ok_or("truncated mesh")??) };
+    let mut counts = [0usize; 2];
+    for (i, expected) in [
+        "ply",
+        "format ascii 1.0",
+        "comment DepthLab native left camera units",
+        "element vertex ",
+        "property float x",
+        "property float y",
+        "property float z",
+        "element face ",
+        "property list uchar int vertex_indices",
+        "end_header",
+    ]
+    .iter()
+    .enumerate()
+    {
+        let s = line()?;
+        if i == 3 || i == 7 {
+            counts[usize::from(i == 7)] = s
+                .strip_prefix(expected)
+                .ok_or("expected element count")?
+                .parse()?;
+        } else if &s != expected {
+            return Err("Expected DepthLab XYZ triangle mesh".into());
+        }
+    }
+    let [nv, nf] = counts;
+    if nv < 3 || nf == 0 || nv > 4_000_000 || nf > 8_000_000 {
+        return Err("mesh size outside inspection limits".into());
+    }
+    let mut mesh = Mesh {
+        vertices: vec![],
+        faces: vec![],
+    };
+    for _ in 0..nv {
+        let s = line()?;
+        let mut it = s.split_whitespace();
+        let mut p = [0f32; 3];
+        for v in &mut p {
+            *v = it.next().ok_or("missing coordinate")?.parse()?
+        }
+        if it.next().is_some() || p.iter().any(|v| !v.is_finite() || v.abs() > 1e6) {
+            return Err("invalid vertex".into());
+        }
+        mesh.vertices.push(p.into());
+    }
+    for _ in 0..nf {
+        let s = line()?;
+        let mut it = s.split_whitespace();
+        let mut p = [0usize; 3];
+        if it.next() != Some("3") {
+            return Err("expected triangle".into());
+        }
+        for v in &mut p {
+            *v = it.next().ok_or("missing index")?.parse()?
+        }
+        if it.next().is_some() || p.iter().any(|&v| v >= nv) {
+            return Err("invalid index".into());
+        }
+        mesh.faces.push(p);
+    }
+    if lines.next().is_some() {
+        return Err("unexpected trailing data".into());
+    }
+    println!("{}", export(root, mesh, pitch, dest)?);
+    Ok(())
+}

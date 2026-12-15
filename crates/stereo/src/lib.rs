@@ -12,6 +12,7 @@ pub mod native;
 mod phase_test;
 mod relief;
 pub mod stripe;
+mod surface;
 mod tabletop;
 pub mod tracking;
 mod visibility;

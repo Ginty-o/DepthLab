@@ -1467,6 +1467,29 @@ impl Live {
  ui.small("Pick two corners for crop.");
             });
         }
+        if !active
+            && final_mesh
+            && let Some(project) = self.project()
+            && ui
+                .button("Export smooth copy")
+                .on_hover_text(
+                    "Reduce fine ripple without filling holes. Use the original for measurements.",
+                )
+                .clicked()
+            && let Some(scene) = &self.scene
+        {
+            let mesh = depthlab_stereo::tracking::Mesh {
+                vertices: scene.points.iter().map(|p| p.xyz.into()).collect(),
+                faces: scene.faces.clone(),
+            };
+            self.isolation = super::fair::export(
+                root,
+                mesh,
+                project.voxel,
+                &self.dest.with_extension("smooth.ply"),
+            )
+            .unwrap_or_else(|e| e.to_string());
+        }
         if !self.isolation.is_empty() {
             ui.small(&self.isolation);
         }
