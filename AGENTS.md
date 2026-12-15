@@ -66,3 +66,7 @@ Read docs/wireless-sensors.md before using Test-Wireless.ps1. White and infrared
 ## E81 • Unified sessions
 
 Read docs/sessions.md before record-sensors. Follow the USB or direct AP guard and idle checks. Use sensor-replay or sensor-export offline for DLFR0002. Keep recordings and CSVs private.
+
+## E82 • Camera geometry
+
+Read docs/board.md for C1/C2. The Rust board command runs offline on stationary raw USB images. Preserve marker ID conventions, native coordinates and profile generations. Use existing fixtures before asking for a board. No writes to vendor files or calibration.

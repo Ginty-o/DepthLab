@@ -102,6 +102,7 @@ pub mod initialization;
 pub mod keys;
 #[cfg(windows)]
 pub mod live;
+pub mod metadata;
 #[cfg(windows)]
 pub mod motion;
 #[cfg(windows)]

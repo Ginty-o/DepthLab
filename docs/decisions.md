@@ -107,3 +107,7 @@ Start IMU before cameras and stop it after camera acknowledgement. Require numer
 ## E81 • Native reads and scanner clocks
 
 Keep USB and wireless codecs separate inside a common checksummed envelope. Preserve partial USB input and expose its length. Fail closed on queue overflow. Match by device ticks because control calls can buffer seconds of IMU reads. Validate physical timing separately during calibration.
+
+## E82 • Use geometric anchor selection
+
+A strict count of four large contours rejected a complete texture pattern in E82 C. Enumerate plausible anchor subsets with bounded candidate counts and require one full layout. Only use complete stationary views. Treat recovered pitch as provisional until independently measured. Use binary CCF as one generation and keep host and device metadata separate.

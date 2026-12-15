@@ -434,3 +434,7 @@ See [comparison, cues, illumination and mixed captures](wireless-sensors.md). Bo
 ## E81 • 2026-12-14 • Combined recording
 
 See [four sessions and LED repeat](sessions.md). 319 complete groups, 24,470 motion samples, 79 cooling reads. No internal loss detected. Both LED paths observed. Ended on idle USB with no traffic.
+
+## E82 • 2026-12-14 • C1 and C2
+
+See [camera geometry and 40-site board](board.md). Metadata reference e82ref matched e80usb. E70 A/B plus E82 C complete, D/E clipped and excluded per operator. Three supervised ambient motion-chart USB runs with board stationary, stock cooling and no vendor software. Each returned 99 pairs, texture counts 99/98/98, black first texture frame then 500-tick first interval. Successful stops, idle channel 0 and zero completions on both inputs after each. No illumination or calibration writes. Prior README EXStar audit known incompatible. 69 tests, format, strict Clippy, release, synthetic import and board and white-reference checks passed.

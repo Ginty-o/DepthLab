@@ -1,6 +1,10 @@
 # Handoff · 2026-12-14
 
-## Current handoff • E81
+## Current handoff • E82
+
+Read [C1 and C2](board.md) for raw camera axes, board field comparison and the Rust 40-site detector. CLI only. Use complete static poses to prepare C3/C4. No vendor calibration writes. Do not infer measurement accuracy from repeatability. Keep motion work for future visual calibration. 69 tests passed.
+
+## Previous handoff • E81
 
 Read [unified recordings](sessions.md). Both transport paths passed three- and five-second ambient runs with complete motion coverage. Both LED tests produced visible changes. USB restored idle and quiet, scanner AP disconnected. 64 tests passed. Next use the time index for calibration and moving-board validation. Keep firmware calibration intact and respect skipped tests.
 

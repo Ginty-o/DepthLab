@@ -4,32 +4,7 @@ use crate::{Result, control::send, status::read_white_balance};
 use hidapi::HidDevice;
 
 pub(super) fn decode(data: &[u8]) -> Result<[f32; 4]> {
-    // Exactly 16 bytes in canonical padded Base64.
-    let Some(encoded) = data.strip_suffix(b"==").filter(|v| v.len() == 22) else {
-        return Err("Bad white balance record length".into());
-    };
-    let mut bytes = [0u8; 16];
-    let (mut bits, mut n, mut out) = (0u16, 0, 0);
-    for &ch in encoded {
-        let value = match ch {
-            b'A'..=b'Z' => ch - b'A',
-            b'a'..=b'z' => ch - b'a' + 26,
-            b'0'..=b'9' => ch - b'0' + 52,
-            b'+' => 62,
-            b'/' => 63,
-            _ => return Err("Invalid encoded gain".into()),
-        };
-        bits = (bits << 6) | u16::from(value);
-        n += 6;
-        if n >= 8 {
-            n -= 8;
-            bytes[out] = (bits >> n) as u8;
-            out += 1;
-        }
-    }
-    if bits & 15 != 0 {
-        return Err("Bad padding bits".into());
-    }
+    let bytes = crate::metadata::decode::<16>(data)?;
     let gains =
         std::array::from_fn(|i| f32::from_le_bytes(bytes[i * 4..i * 4 + 4].try_into().unwrap()));
     if gains.iter().any(|x| !x.is_finite() || *x <= 0.) {

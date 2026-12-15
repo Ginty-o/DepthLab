@@ -1,3 +1,4 @@
+mod board;
 mod inspect;
 #[cfg(windows)]
 mod monitor;
@@ -11,6 +12,7 @@ type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 fn main() -> Result<()> {
     let a: Vec<_> = env::args_os().collect();
     match (a.get(1).and_then(|x| x.to_str()), a.len()) {
+        (Some("board"), 4) => board::run(Path::new(&a[2]), Path::new(&a[3]))?,
         (Some("record-sensors"), 6) if a[4] == "--monitor-fan" => {
             use depthlab_usb::session::{Link, record};
             let link = match a[2].to_str() {
@@ -83,9 +85,17 @@ fn main() -> Result<()> {
             let report = depthlab_usb::sdk::record(&mut Usb, seconds, Path::new(&a[5]))?;
             println!("idle=true quiet=true {report:?}");
         }
+        (Some("board-info"), 4) => {
+            let values = depthlab_usb::metadata::board(
+                &std::fs::read(&a[2])?,
+                &std::fs::read_to_string(&a[3])?,
+            )?;
+            println!("board_matches=true native_fields={values:?}");
+        }
         (Some("ccf"), 3) => {
             let path = Path::new(&a[2]);
             let mut centers = vec![];
+            let mut reference = None;
             for name in ["Left", "Right", "Tex", "TexCCFSample"] {
                 let file = if name == "TexCCFSample" {
                     "TexCCFSample_bin.txt".to_owned()
@@ -96,6 +106,11 @@ fn main() -> Result<()> {
                     depthlab_exstar::calibration::Camera::parse(&std::fs::read(path.join(file))?)?;
                 println!("{name} focal={:?} residual_field={}", c.focal, c.error);
                 centers.push(c.center());
+                let (origin, rotation) = c.relative_to(reference.get_or_insert(c.clone()));
+                println!(
+                    "principal={:?} alpha={} distortion={:?} origin_in_left={origin:.6?} left_to_camera_rotation={rotation:.8?}",
+                    c.principal, c.skew, c.distortion
+                );
             }
             let d = (0..3)
                 .map(|i| (centers[0][i] - centers[1][i]).powi(2))
@@ -376,7 +391,7 @@ fn main() -> Result<()> {
         }
         _ => {
             return Err(
-                "Usage: depthlab record-sensors usb|wifi SECONDS --monitor-fan NEW.dlfr | sensor-replay SESSION.dlfr [NEW.csv] | sensor-export SESSION.dlfr NEW_DIR | wireless-replay WIFI.bin | import-raw EP83 NEW.dlfr | play FILE.dlfr [NEW.bin] | usb [--record-ambient SECONDS --monitor-fan NEW.dlfr | --chart PLAN --monitor-fan NEW_DIR | --camera-steps PLAN --monitor-fan | --white-pulse-chart [1000|2000|3000] --monitor-fan NEW_DIR | --optics-test texture|ir --monitor-fan | --camera-test PROFILE --monitor-fan | --audible-cue calibration|failure | --calibration-info NEW_DIR | --saved-white-balance | --white-balance | --fan | --fan-pulse | --select-usb | --init-check | --early-stop | --check-claim | --listen SECONDS | --check-button | --status | --health | --monitor | --ranges | --modes | --indicator-test | --keys | --watch-keys | --camera-limits | --ambient NEW_DIR | --ir-test NEW_DIR | --texture-light-test NEW_DIR | --imu-test NEW.bin | --imu-motion NEW.bin] | ccf PROFILE_DIR | stack EP83.bin NEW.png | texture EP83.bin NEW.png | verify-burst EP83.bin | color-frame EP83.bin INDEX NEW.png [R,G,B] | inspect EP83.bin [NEW_DIR] | verify-imu CAPTURE.bin | imu-csv CAPTURE.bin | trace LOG | audit PROJECT | frame PROJECT INDEX NEW.png"
+                "Usage: depthlab board-info BOARD_FIELD BOARD.txt | board EP83_OR_USB_SESSION NEW.csv | record-sensors usb|wifi SECONDS --monitor-fan NEW.dlfr | sensor-replay SESSION.dlfr [NEW.csv] | sensor-export SESSION.dlfr NEW_DIR | wireless-replay WIFI.bin | import-raw EP83 NEW.dlfr | play FILE.dlfr [NEW.bin] | usb [--record-ambient SECONDS --monitor-fan NEW.dlfr | --chart PLAN --monitor-fan NEW_DIR | --camera-steps PLAN --monitor-fan | --white-pulse-chart [1000|2000|3000] --monitor-fan NEW_DIR | --optics-test texture|ir --monitor-fan | --camera-test PROFILE --monitor-fan | --audible-cue calibration|failure | --calibration-info NEW_DIR | --saved-white-balance | --white-balance | --fan | --fan-pulse | --select-usb | --init-check | --early-stop | --check-claim | --listen SECONDS | --check-button | --status | --health | --monitor | --ranges | --modes | --indicator-test | --keys | --watch-keys | --camera-limits | --ambient NEW_DIR | --ir-test NEW_DIR | --texture-light-test NEW_DIR | --imu-test NEW.bin | --imu-motion NEW.bin] | ccf PROFILE_DIR | stack EP83.bin NEW.png | texture EP83.bin NEW.png | verify-burst EP83.bin | color-frame EP83.bin INDEX NEW.png [R,G,B] | inspect EP83.bin [NEW_DIR] | verify-imu CAPTURE.bin | imu-csv CAPTURE.bin | trace LOG | audit PROJECT | frame PROJECT INDEX NEW.png"
                     .into(),
             );
         }

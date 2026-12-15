@@ -19,7 +19,7 @@ The E49 cache includes readable LeftCCF, RightCCF and TexCCF text with fc, cc, a
 
 ## E49 observations
 
-The 184-byte LeftCCF_bin.txt, RightCCF_bin.txt and TexCCF_bin.txt files contain 23 little-endian doubles. Observed zero-based slots 0–1 focal lengths, 2–3 principal point, 4 alpha, 5–9 distortion, 10–12 translation, 13–21 row-major rotation and 22 an apparent fit statistic. Do not apply this layout to 256-byte ROI files. The normal text CCF copies did not track the updated geometry. The updated BaseLine.txt scalar matches the pre-run binary pair, not the post-run pair. Keep both snapshots, do not mix generations. No claim about which file firmware uses.
+The 184-byte LeftCCF_bin.txt, RightCCF_bin.txt and TexCCF_bin.txt files contain 23 little-endian doubles. Observed zero-based slots 0–1 focal lengths, 2–3 principal point, 4 alpha, 5–9 distortion, 10–12 translation, 13–21 row-major rotation and 22 an apparent fit statistic. Do not apply this layout to 256-byte ROI files. The normal text CCF copies did not track the updated geometry. E82 correction — the updated BaseLine.txt Origin scalar matches the pre-run pair and the No All scalar matches the post-run binary pair. See [board validation](board.md). Keep both snapshots, do not mix generations. No claim about which file firmware uses.
 
 Observed white balance exchange in hex, with transport padding omitted. These are offline log observations. DepthLab did not send these operations.
 

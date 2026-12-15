@@ -1,4 +1,5 @@
 //! Source-independent depth images. Units are native until calibration is verified.
+pub mod board;
 pub struct DepthFrame {
     width: u32,
     height: u32,

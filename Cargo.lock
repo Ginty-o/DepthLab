@@ -65,6 +65,7 @@ dependencies = [
 name = "depthlab"
 version = "0.1.0"
 dependencies = [
+ "depthlab-core",
  "depthlab-exstar",
  "depthlab-render",
  "depthlab-usb",

@@ -54,3 +54,7 @@ The wifi module under depthlab-usb contains separate wire, capture, images and l
 ## E81 • Sensor sessions
 
 session owns the DLFR0002 disk queue, native stream demultiplexing, replay and per-view motion index. live and wifi::capture own device lifecycle. apps/cli/src/sensors.rs exports verified numeric tables. See [format](sessions.md).
+
+## E82 • Factory board
+
+core::board operates on grayscale planes. exstar::calibration owns cached camera transforms. usb::metadata validates fixed device fields. CLI board averages stationary planes and exports IDs. scripts/check-board.py provides an independent contour and projection check.

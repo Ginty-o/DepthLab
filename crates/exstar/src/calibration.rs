@@ -1,7 +1,7 @@
 //! E49 184-byte camera record. No implicit mode or distance-unit conversion.
 use crate::Result;
 
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct Camera {
     pub focal: [f64; 2],
     pub principal: [f64; 2],
@@ -56,6 +56,21 @@ impl Camera {
             error: a[22],
         })
     }
+    /// Camera origin in the reference camera axes, then its orientation relative to reference.
+    pub fn relative_to(&self, reference: &Self) -> ([f64; 3], [[f64; 3]; 3]) {
+        let c = self.center();
+        let origin = std::array::from_fn(|i| {
+            reference.translation[i] + (0..3).map(|j| reference.rotation[i][j] * c[j]).sum::<f64>()
+        });
+        let rotation = std::array::from_fn(|i| {
+            std::array::from_fn(|j| {
+                (0..3)
+                    .map(|k| self.rotation[i][k] * reference.rotation[j][k])
+                    .sum()
+            })
+        });
+        (origin, rotation)
+    }
     pub fn center(&self) -> [f64; 3] {
         std::array::from_fn(|i| {
             -(0..3)
@@ -80,4 +95,22 @@ fn camera_validation() {
         bad[i * 8..i * 8 + 8].copy_from_slice(&v.to_le_bytes());
         assert!(Camera::parse(&bad).is_err())
     }
+}
+
+#[test]
+fn relative_axes_and_center() {
+    let mut c = Camera {
+        focal: [1.; 2],
+        principal: [0.; 2],
+        skew: 0.,
+        distortion: [0.; 5],
+        translation: [1., 2., 3.],
+        rotation: [[0., -1., 0.], [1., 0., 0.], [0., 0., 1.]],
+        error: 0.,
+    };
+    let reference = c.clone();
+    c.translation[0] -= 2.;
+    let (origin, r) = c.relative_to(&reference);
+    assert_eq!(origin, [2., 0., 0.]);
+    assert_eq!(r, [[1., 0., 0.], [0., 1., 0.], [0., 0., 1.]]);
 }
