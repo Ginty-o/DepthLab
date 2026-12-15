@@ -86,3 +86,59 @@ pub fn run(root: &Path, take: &Path, poses: &Path, out: &Path) -> Result<()> {
     println!("{count} synchronized exposures out of {}", times.len());
     Ok(())
 }
+
+pub fn landmarks(dir: &Path, out: &Path) -> Result<()> {
+    use depthlab_stereo::tracking::landmarks::View;
+    let mut archive = vec![];
+    let mut file = BufWriter::new(File::create_new(out)?);
+    writeln!(file, "i,j,ti,tj,px,py,pz,qx,qy,qz,rms")?;
+    let mut n = 0;
+    let mut long = 0;
+    for row in std::fs::read_to_string(dir.join("frames.csv"))?
+        .lines()
+        .skip(1)
+    {
+        let mut cols = row.split(',');
+        let id = cols.next().ok_or("id")?.parse::<u32>()?;
+        let tick = cols.next().ok_or("tick")?.parse::<u32>()?;
+        let color = cols.next().ok_or("color")?.parse::<u32>()?;
+        let img = std::fs::read(dir.join(format!("{color}.nv12")))?;
+        let xyz = std::fs::read(dir.join(format!("{color}.xyz")))?;
+        if !xyz.len().is_multiple_of(24) {
+            return Err("invalid ray buffer".into());
+        }
+        let rays = xyz.chunks_exact(24).map(|r| {
+            std::array::from_fn(|i| f32::from_le_bytes(r[i * 4..i * 4 + 4].try_into().unwrap()))
+        });
+        let v = View::extract(img.get(..1920 * 1200).ok_or("missing luma")?, rays)
+            .ok_or("bad frame")?;
+        if v.coverage < 3 || v.len() < 15 {
+            continue;
+        }
+        for &(i, ti, ref old) in &archive {
+            if let Some(link) = v.register(old) {
+                n += 1;
+                if id > i + 120 {
+                    long += 1;
+                }
+                for (p, q) in link.pairs {
+                    writeln!(
+                        file,
+                        "{i},{id},{ti},{tick},{},{},{},{},{},{},{}",
+                        p.x, p.y, p.z, q.x, q.y, q.z, link.rms
+                    )?;
+                }
+            }
+        }
+        if archive.len() >= 48 {
+            archive.remove(1);
+        }
+        archive.push((id, tick, v));
+    }
+    file.flush()?;
+    println!(
+        "{} retained views, {n} links, {long} revisits",
+        archive.len()
+    );
+    Ok(())
+}

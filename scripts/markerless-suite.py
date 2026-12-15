@@ -44,6 +44,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--run', type=Path, help='Studio executable, requires --output')
     parser.add_argument('--output', type=Path, help='new directory')
+    parser.add_argument('--detail', action='store_true', help='retry weak pairs with detailed stereo')
     parser.add_argument('--recovery', action='store_true', help='experimental sparse recovery, audit drift separately')
     parser.add_argument('--complete', action='store_true', help='process all recorded pairs without a clock deadline')
     parser.add_argument('pairs', nargs='+')
@@ -57,6 +58,10 @@ def main():
         if not args.run:
             parser.error('--recovery needs --run')
         mode = '--score-recovery' if args.complete else '--score-recovery-paced'
+    if args.detail:
+        if not args.run or not args.recovery:
+            parser.error('--detail needs --run and --recovery')
+        mode = '--score-detail-recovery' if args.complete else '--score-detail-paced'
     if args.output:
         print("Replay mode", mode, flush=True)
         args.output.mkdir()

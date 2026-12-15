@@ -193,3 +193,7 @@ Stereo evidence reprojects native mesh vertices into separated depth maps. Patch
 ## E127 - D20 tracking and dimensions
 
 Live and Finish share the conservative tracker. Studio replay adds optional blocking complete playback and a separate experimental sparse solver. The preview worker samples the existing TSDF before updates. Offline observations exports synchronized texture and depth for RGB links and visual graph verification. Adaptive fusion receives real left sensor data. See [D20](d20.md).
+
+## E128 - D21 revisit and dimensional checks
+
+Rust stereo landmarks support offline links and a bounded Studio background revisit worker. Metrology measures selected parallel patches. The offline robust loop optimizer and transfer checks are Python. See [D21](d21.md).

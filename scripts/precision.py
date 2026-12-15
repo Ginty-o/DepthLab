@@ -52,7 +52,48 @@ def prepare(v,plane):
     return a,x,y
 
 
-def integrate(file,prior):
+def refine_view(cloud,prior,q):
+    # Local tangent registration on measured relief. Keep a checkerboard of independent test patches.
+    h,w=prior.shape
+    xyz=q.copy()
+    total=np.zeros(3)
+    for _ in range(4):
+        u,v=np.rint(xyz[:,:2]*20+[650,750]).astype(int).T
+        valid=(u>=4)&(u<w-4)&(v>=4)&(v<h-4)&(cloud[:,3]>.55)
+        u=np.clip(u,4,w-5)
+        v=np.clip(v,4,h-5)
+        x,y,z=xyz.T
+        obs=prior[v,u]
+        gx=(prior[v,u+4]-prior[v,u-4])/.4
+        gy=(prior[v+4,u]-prior[v-4,u])/.4
+        err=z-obs
+        ok=valid&(abs(err)<.55)&(gx**2+gy**2<2.)
+        test=ok&((np.floor(cloud[:,0]/4)+np.floor(cloud[:,1]/4))%2!=0)
+        train=ok&~test
+        if train.sum()<500 or test.sum()<150:
+            return q
+        design=np.column_stack([gx,gy,(x*gy-y*gx)/25.])
+        a=design[train]
+        weight=cloud[train,3]**2/(1+(err[train]/.18)**2)
+        delta=np.linalg.solve((a.T*weight)@a+np.eye(3)*10,(a.T*weight)@err[train])
+        total+=delta
+        if np.linalg.norm(total)>.6:
+            return q
+        xyz[:,:2]=q[:,:2]@cv2.Rodrigues(np.array([0.,0.,total[2]/25]))[0][:2,:2].T+total[:2]
+    idx=np.flatnonzero(test)
+    def residual(p):
+        i,j=np.rint(p[idx,:2]*20+[650,750]).astype(int).T
+        return abs(p[idx,2]-prior[np.clip(j,0,h-1),np.clip(i,0,w-1)])
+    before,after=residual(q),residual(xyz)
+    shared=np.isfinite(before)&np.isfinite(after)
+    if shared.sum()<.95*len(idx):
+        return q
+    if np.all(np.percentile(after[shared],[50,90])<np.percentile(before[shared],[50,90])):
+        return xyz
+    return q
+
+
+def integrate(file,prior,validated=False):
     stats=[]
     # 0.05 mm lattice. Keep separate interleaved folds for precision checks.
     H,W=prior.shape
@@ -70,6 +111,10 @@ def integrate(file,prior):
         if b is None:
             continue
         q=correct(v,b)
+        if validated:
+            if np.median(abs(q[test,2]-ref[test]))>np.median(abs(z[test]-ref[test]))+.01:
+                continue
+            q=refine_view(v,prior,q)
         stats.append([i,depth,sigma,*b,np.median(abs(z[test]-ref[test])),np.median(abs(q[test,2]-ref[test]))])
         for j,xyz in [(0,v[:,:3]),(1+i%2,q)]:
             xx,yy,zz=xyz.T
@@ -79,6 +124,8 @@ def integrate(file,prior):
             # Use original crossing only to reject incompatible layers.
             dz=zz-prior[w,u]
             weight=np.nan_to_num(c[valid]**2/(1+(dz/.45)**4))
+            if validated:
+                weight*=np.clip((.09/max(.03,sigma))**2,.35,2.)
             for layer,val in zip(layers[j],(weight,weight*zz,weight*zz*zz)):
                 np.add.at(layer,(w,u),val)
     return layers,np.array(stats)
@@ -97,12 +144,13 @@ def main():
     p.add_argument('original',type=Path)
     p.add_argument('dest')
     p.add_argument('plane',type=float,nargs=6)
+    p.add_argument('--validated',action='store_true')
     a=p.parse_args()
     header,v,f=tiles['read'](a.original)
     prior,x,y=prepare(v,a.plane)
     if Path(a.dest+'.npz').exists() or Path(a.dest+'.photo.ply').exists():
         raise FileExistsError('use a new output stem')
-    layers,stats=integrate(a.file,prior)
+    layers,stats=integrate(a.file,prior,a.validated)
     if len(stats)<10:
         raise ValueError('insufficient registered views')
     raw,even,odd,aligned=[estimate(b) for b in (*layers,layers[1]+layers[2])]
@@ -110,7 +158,11 @@ def main():
     print(np.percentile(stats[:,1:],[5,50,95],axis=0).round(5))
     np.savez_compressed(a.dest+'.npz',raw=raw,even=even,odd=odd,aligned=aligned,prior=prior,stats=stats)
     # Restrict to the measured mesh. Keep original vertices on disagreement.
-    z=np.where(np.isfinite(aligned),aligned,prior)
+    reliable=np.isfinite(aligned)
+    if a.validated:
+        reliable &= abs(even-odd)<.10
+        print("two-fold supported",reliable.sum())
+    z=np.where(reliable,aligned,prior)
     finish=runpy.run_path(str(Path(__file__).with_name('relief-finish.py')))['finish']
     pred=finish(np.where(np.isfinite(prior),z,np.nan))
     dz=np.clip(pred[y,x]-prior[y,x],-.2,.2)

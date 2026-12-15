@@ -47,24 +47,7 @@ def run(take, csvin, links, out, mode=None):
     if mode not in (None,"--revisit"):
         raise ValueError("unknown graph mode")
     revisit = mode=="--revisit"
-    rows = audit["read"](csvin)
-    if "active" in rows[0]:
-        converted = []
-        for r in rows:
-            status = "control" if r["active"]!="true" else ("ok" if r["tx"] else "lost")
-            if r["tx"] and (status!="ok" or int(r["points"])<4000):
-                raise ValueError("invalid trace")
-            if converted and int(r["id"])!=int(converted[-1]["id"])+1:
-                raise ValueError("complete trace required")
-            new = dict(id=r["id"],tick=r["tick"],points=r["points"],status=status,support="",rms="")
-            new.update({k:r[k] for k in "tx ty tz qx qy qz qw".split()})
-            new.update(imu_before="",imu_after="",take="1")
-            converted.append(new)
-        rows = converted
-    ticks = {int(r['id']):int(r['tick']) for r in rows}
-    poses = {int(r['id']):audit["pose"](r) for r in rows if r['status']=='ok'}
-    if len(ticks)!=len(rows) or len({r['take'] for r in rows})!=1:
-        raise ValueError("single-take pose table required")
+    rows, ticks, poses = trajectory(csvin)
     train, check, pairs, validation = [], [], [], {}
     for e in json.loads(Path(links).read_text()):
         i,j = e['i'],e['j']
@@ -142,6 +125,33 @@ def run(take, csvin, links, out, mode=None):
     if not safe:
         print("withheld")
         return
+    export(rows,poses,corrections,out)
+
+
+def trajectory(csvin):
+    rows = audit["read"](csvin)
+    if "active" in rows[0]:
+        converted = []
+        for r in rows:
+            status = "control" if r["active"]!="true" else ("ok" if r["tx"] else "lost")
+            if r["tx"] and (status!="ok" or int(r["points"])<4000):
+                raise ValueError("invalid trace")
+            if converted and int(r["id"])!=int(converted[-1]["id"])+1:
+                raise ValueError("complete trace required")
+            new = dict(id=r["id"],tick=r["tick"],points=r["points"],status=status,support="",rms="")
+            new.update({k:r[k] for k in "tx ty tz qx qy qz qw".split()})
+            new.update(imu_before="",imu_after="",take="1")
+            converted.append(new)
+        rows = converted
+    ticks = {int(r['id']):int(r['tick']) for r in rows}
+    poses = {int(r['id']):audit["pose"](r) for r in rows if r['status']=='ok'}
+    if len(ticks)!=len(rows) or len({r['take'] for r in rows})!=1:
+        raise ValueError("single-take pose table required")
+    return rows,ticks,poses
+
+
+def export(rows,poses,corrections,out):
+    poses = dict(poses)
     # Constant end corrections per continuous segment. Never blend across loss.
     for chunk in np.split(sorted(poses),np.where(np.diff(sorted(poses))!=1)[0]+1):
         knots = [k for k in chunk if k in corrections]

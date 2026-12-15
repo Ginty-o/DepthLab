@@ -101,6 +101,8 @@ impl Pairer {
 }
 #[derive(Default)]
 struct Stats {
+    monitor: super::revisit::Monitor,
+    detail_retry: bool,
     complete_replay: bool,
     recovery_experiment: bool,
     blackout: Option<std::ops::Range<usize>>,
@@ -182,6 +184,13 @@ fn process(
     let prep = Instant::now();
     let m = Arc::new(super::depth::model(root)?);
     let mut gpu = Preview::with_slopes(slopes)?;
+    let mut detail = stats
+        .lock()
+        .unwrap()
+        .detail_retry
+        .then(Preview::detailed)
+        .transpose()?;
+    let mut rescued = 0;
     stats.lock().unwrap().name = gpu.name.clone();
     let blank = vec![0; 1536 * 1263];
     gpu.compute(&m, &blank, &blank)?;
@@ -235,6 +244,7 @@ fn process(
     trajectory.push(None);
     let far = stats.lock().unwrap().far;
     let rapid = stats.lock().unwrap().rapid;
+    let monitor = stats.lock().unwrap().monitor.clone();
     let timed = stats.lock().unwrap().timed_seconds;
     let mut origin = None;
     let feed = stats.lock().unwrap().fusion.clone();
@@ -262,11 +272,35 @@ fn process(
             zero.observe(ordinal, tick, &control.recent_motion());
         }
         let mut estimate = depthlab_stereo::hybrid::Estimate::default();
-        let pts = if blackout.as_ref().is_some_and(|r| r.contains(&ordinal)) {
+        let mut pts = if blackout.as_ref().is_some_and(|r| r.contains(&ordinal)) {
             Vec::new()
         } else {
             gpu.borrowed(&m, &planes)?
         };
+        if (2500..4000).contains(&pts.len())
+            && let Some(second) = detail.as_mut()
+        {
+            let more = second.borrowed(&m, &planes)?;
+            if more.len() >= 4000 {
+                let mut grid = vec![0f32; depthlab_stereo::W * depthlab_stereo::H];
+                for p in &more {
+                    if let Some(i) = m.ray_index(p) {
+                        grid[i] = p.xyz[2];
+                    }
+                }
+                let agree = pts
+                    .iter()
+                    .filter(|p| {
+                        m.ray_index(p)
+                            .is_some_and(|i| (grid[i] - p.xyz[2]).abs() < 1.0)
+                    })
+                    .count();
+                if agree * 4 >= pts.len() * 3 {
+                    rescued += 1;
+                    pts = more;
+                }
+            }
+        }
         control.processed();
         // The first packet can precede exposure settling. Never use it for view fit.
         let median = if first.is_some() && pts.len() >= 200 {
@@ -341,6 +375,7 @@ fn process(
                     stable += 1;
                     accepted += 1;
                     pose = Some(f.pose);
+                    monitor.depth(tick, f.pose, &pts, tracker.constraint().0);
                     if (stable == 1 || accepted.is_multiple_of(if backlogged { 12 } else { 4 }))
                         && let Some(w) = worker.as_mut()
                     {
@@ -563,6 +598,7 @@ fn process(
             }
         }
     }
+    println!("weak pairs replaced by checked detailed stereo {rescued}");
     println!(
         "natural keys/features/flow/recoveries {:?}",
         tracker.visual_stats()
@@ -634,6 +670,13 @@ fn run(
     let (tx, rx) = mpsc::sync_channel(if complete { 2 } else { 16 });
     let (ready, wait) = mpsc::channel();
     let control = c.clone();
+    let (monitor, job) = if stats.lock().unwrap().rapid {
+        let (watch, job) = super::revisit::Monitor::start(Arc::new(super::depth::model(&root)?));
+        stats.lock().unwrap().monitor = watch.clone();
+        (watch, Some(job))
+    } else {
+        (Default::default(), None)
+    };
     let worker_stats = stats.clone();
     let base = root.clone();
     let worker = thread::spawn(move || {
@@ -649,6 +692,9 @@ fn run(
     let mut start = None;
     let paced = matches!(source, Source::Replay(_));
     let mut submit = |f: Frame<'_>| -> Result<()> {
+        if f.channel == 2 {
+            monitor.color(f.ticks, f.packet);
+        }
         if let Some(mut pair) = p.accept(f)? {
             if let Some(trigger) = c.scan_start.get() {
                 c.first_pair_ms
@@ -730,6 +776,11 @@ fn run(
     })();
     drop(tx);
     let processed = worker.join();
+    drop(monitor);
+    stats.lock().unwrap().monitor = Default::default();
+    if let Some(job) = job {
+        job.join().map_err(|_| "revisit worker panic")?;
+    }
     acquired?;
     processed.map_err(|_| "GPU worker panic")??;
     let s = stats.lock().unwrap();
@@ -947,7 +998,15 @@ pub fn stress(root: &Path, path: &Path, dense: bool) -> Result<()> {
     Ok(())
 }
 pub fn audit(root: &Path, path: &Path, hybrid: bool, output: Option<&Path>) -> Result<()> {
-    audit_range(root, path, hybrid, output, None, false, (false, false))
+    audit_range(
+        root,
+        path,
+        hybrid,
+        output,
+        None,
+        false,
+        (false, false, false),
+    )
 }
 pub fn audit_range(
     root: &Path,
@@ -956,13 +1015,14 @@ pub fn audit_range(
     output: Option<&Path>,
     gap: Option<std::ops::Range<usize>>,
     auto: bool,
-    (complete, recovery): (bool, bool),
+    (complete, recovery, detail): (bool, bool, bool),
 ) -> Result<()> {
     if gap.as_ref().is_some_and(|r| r.is_empty()) {
         return Err("empty blackout".into());
     }
     let stats = Shared::default();
     stats.lock().unwrap().complete_replay = complete;
+    stats.lock().unwrap().detail_retry = detail;
     stats.lock().unwrap().recovery_experiment = recovery;
     stats.lock().unwrap().blackout = gap;
     stats.lock().unwrap().auto = auto;
@@ -1446,6 +1506,25 @@ impl Live {
                     } else {
                         "Tracking interrupted"
                     });
+                    let revisit = self
+                        .stats
+                        .lock()
+                        .unwrap()
+                        .monitor
+                        .status
+                        .lock()
+                        .unwrap()
+                        .clone();
+                    if !revisit.is_empty() && track.valid {
+                        ui.colored_label(
+                            if revisit.starts_with("Drift") {
+                                Color32::LIGHT_RED
+                            } else {
+                                Color32::LIGHT_BLUE
+                            },
+                            revisit,
+                        );
+                    }
                     let summary = self.stats.lock().unwrap().quality.clone();
                     if summary.is_empty() {
                         ui.small("Gold arrow = camera · inset = live depth");

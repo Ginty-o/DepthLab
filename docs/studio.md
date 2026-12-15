@@ -141,3 +141,7 @@ Offline --evidence TAKE POSES SOURCE.ply NEW.ply produces a per-source-vertex CS
 ## E127 - D20 tracking and dimensions
 
 See [D20](d20.md) for the map agreement bar, --score-complete, --score-recovery, --score-recovery-paced, --rgbd and --adaptive-mesh. Recovery is offline only. Unpaced output is throughput, not sensor FPS. A gray agreement bar means insufficient overlap. The preview gate cannot establish global accuracy.
+
+## E128 - D21 revisit and dimensional checks
+
+See [D21](d21.md). Watch for advisory drift warnings on Rapid revisits. Select two broad parallel patches for the step and optional signed error. --landmarks, --score-detail-paced and --score-detail-recovery are offline. Studio still uses the conservative tracker for live mapping.

@@ -18,6 +18,8 @@ pub struct Scene {
     camera: Option<depthlab_stereo::View>,
     follow: bool,
     perspective: bool,
+    nominal: f64,
+    step: Option<depthlab_stereo::metrology::Step>,
     picks: Vec<usize>,
     ids: Vec<usize>,
     image: Option<TextureHandle>,
@@ -50,6 +52,8 @@ impl Scene {
             camera: None,
             follow: true,
             perspective: false,
+            nominal: 0.,
+            step: None,
             picks: vec![],
             ids: vec![],
             image: None,
@@ -333,6 +337,9 @@ impl Scene {
                     self.picks.clear()
                 }
                 self.picks.push(i);
+                self.step = self
+                    .selection()
+                    .and_then(|[a, b]| depthlab_stereo::metrology::step(&self.points, a, b, 5.));
             }
         }
         let mut marks = vec![];
@@ -354,7 +361,15 @@ impl Scene {
                 .iter()
                 .sum::<f32>()
                 .sqrt();
-            ui.colored_label(super::MINT, format!("Distance {d:.2} native units"));
+            ui.horizontal_wrapped(|ui|{
+            ui.colored_label(super::MINT, format!("Point distance {d:.3}"));
+            if let Some(s)=self.step{
+                ui.label(format!("Step {:.3} · RMS {:.3} · {:.2}°",s.height,s.rms,s.angle_deg)).on_hover_text(format!("Two 5 mm radius patches, at least {} points each. Difference between normal projections {:.3} mm. Assumes native millimeters.",s.count,s.spread));
+                ui.label("Reference");
+                ui.add(DragValue::new(&mut self.nominal).speed(0.01).range(0.0..=10000.).suffix(" mm"));
+                if self.nominal>0. {ui.label(format!("Error {:+.3} mm",s.height-self.nominal));}
+            }else{ui.small("For step height, pick two broad parallel flats at least 10 mm apart.");}
+            });
         } else {
             ui.label(format!("View center Z {:.1} native units", self.center[2]));
         }

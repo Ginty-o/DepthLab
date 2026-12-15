@@ -2,6 +2,7 @@
 use super::{F, H, Model, Point, W};
 use nalgebra::{Isometry3, SMatrix, SVector, Vector3};
 pub mod graph;
+pub mod landmarks;
 #[cfg(test)]
 mod markerless_tests;
 mod model;

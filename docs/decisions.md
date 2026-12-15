@@ -267,3 +267,7 @@ Keep review separate from removal. Pose optimization reduced conflicts from 4.28
 ## E127 - D20 tracking and dimensions
 
 Keep weak depth as tentative hints only in experimental replay. Sustained poses hid about 17 mm of visual disagreement at the end of E124. Retain the standard pose path until independent revisits and external measurements agree. Weighting reduced coverage and did not lower conflict rate. Do not apply it automatically. See [D20](d20.md).
+
+## E128 - D21 revisit and dimensional checks
+
+Keep sparse recovery and detailed retry as explicit replay experiments. Weak-depth recovery improved availability but local poses still drift. Refit extrinsics regressed held-out stereo spacing. Keep FAST and do not promote empirical gyro offsets. No automatic correction to live geometry. See [D21](d21.md).

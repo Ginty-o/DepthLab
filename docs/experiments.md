@@ -694,3 +694,7 @@ See [D19](d19.md) for E91 repeatability, E118 per-view registration, E122 and E1
 ## E127 - D20 tracking and dimensions
 
 [D20](d20.md) records the six-take paced experiment, E124 recovery ablation, graph checks, two mesh weighting trials and matched step protocol. No physical operation or vendor execution. Workspace 172 passed and six extra release tests passed, including a 1200-frame synthetic sweep with median/p95/max world-point error 0.031/0.054/0.061 mm. Strict Clippy, formatting, release builds, Python synthetic checks and viewer script syntax passed. No physical accuracy claim.
+
+## E128 - D21 revisit and dimensional checks
+
+[D21](d21.md) E128 recorded six paced takes and native-resolution CAD, board, gyro and synthetic checks. 174 workspace tests and six additional release tests passed. Formatting, strict Clippy and release build passed. Synthetic rigid correction p50/p95 0.016/0.029 mm with known correspondences and injected outliers. Node syntax checks passed on both HTML viewers. No physical UI, hardware or vendor test.

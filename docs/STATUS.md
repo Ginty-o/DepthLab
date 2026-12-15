@@ -1,6 +1,10 @@
 # Handoff · 2026-12-15
 
-## Current handoff - E127
+## Current handoff - E128
+
+[D21](d21.md) offline. Studio build target/release/depthlab-studio-d21final.exe. Inspect local/D21-Recovery.html. 6472/6480 scheduled poses in experimental paced replay. Drift remains. Conservative live tracker plus advisory visual check. No device operations. Next measure a physical step, return to a repeatable stop, compare paired vendor data.
+
+## Previous handoff - E127
 
 [D20](d20.md) offline tracking and accuracy experiments. Build target/release/depthlab-studio-d20final.exe. Compare local/D20-Recovery.html and local/D20-Review.html. Recovery is an explicit replay option only. It reached 6449/6480 measured slots but drifted before offline correction. Keep conservative mapping and ordinary quality fusion. No scanner operations. Next collect independent measured step and matched vendor exports with operator supervision.
 

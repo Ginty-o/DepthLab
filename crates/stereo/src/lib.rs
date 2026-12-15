@@ -9,6 +9,7 @@ pub mod hybrid;
 mod marker_windows;
 pub mod markers;
 mod matching;
+pub mod metrology;
 pub mod native;
 pub mod patch;
 #[cfg(test)]
