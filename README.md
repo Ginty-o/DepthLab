@@ -2,6 +2,8 @@
 
 An independent Rust scanner application for the EINSTAR 2. The goal is fresh capture and 3D reconstruction on clean Windows without SHINING 3D host software. Keep stock firmware and factory calibration. The first application is mapping a basement with structural beams, stairs and utilities.
 
+See [live depth and stationary filtering](docs/live-depth.md) for D5 and D6.
+
 See [stereo reconstruction](docs/stereo.md) for single-view USB point clouds and PLY export.
 
 Start with [DepthLab Studio](docs/studio.md) for the Rust desktop app and development roadmap.

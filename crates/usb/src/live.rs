@@ -164,7 +164,31 @@ pub(crate) fn record(seconds: u64, sink: Raw<'_>) -> Result<()> {
     )
     .map(|_| ())
 }
+pub(crate) fn depth(
+    control: &crate::sdk::DepthControl,
+    mode: crate::sdk::DepthMode,
+    sink: Raw<'_>,
+) -> Result<Burst> {
+    use crate::camera::Profile;
+    use crate::sdk::DepthMode::*;
+    let (light, profile, seconds) = match mode {
+        Infrared => (Light::Infrared, Profile::Reference, 3),
+        Ambient => (Light::Ambient, Profile::Reference, 15),
+        AmbientShort => (Light::Ambient, Profile::ShortMono, 15),
+        AmbientLong => (Light::Ambient, Profile::LongMono, 15),
+    };
+    run(
+        None,
+        light,
+        false,
+        profile,
+        Some(seconds),
+        None,
+        Some(Tap::Depth(sink, control)),
+    )
+}
 enum Tap<'a> {
+    Depth(Raw<'a>, &'a crate::sdk::DepthControl),
     Raw(Raw<'a>),
     Sensors(&'a crate::session::Writer),
     Guide(Raw<'a>, &'a crate::sdk::GuideControl),
@@ -277,7 +301,12 @@ fn run(
     };
     let mut cancelled = false;
     let mut requested = false;
-    let mut stream = if tap.is_some() {
+    let depth = match &tap {
+        Some(Tap::Depth(_, c)) => Some(*c),
+        _ => None,
+    };
+    // Keep the optical trial's bounded raw buffer for the onset and return checks.
+    let mut stream = if tap.is_some() && !(depth.is_some() && light == Light::Infrared) {
         Some(crate::stream::Stream::recording())
     } else {
         (seconds >= 15).then(crate::stream::Stream::default)
@@ -345,6 +374,9 @@ fn run(
         Some(Plan::Split | Plan::SplitReset | Plan::BrightGain | Plan::MotionChart)
     );
     let pre = plan == Some(Plan::Pre) || split;
+    if depth.is_some_and(|c| c.stopped()) {
+        return Err("Cancelled before camera start".into());
+    }
     if !pre {
         send(&h, START)?;
     }
@@ -422,6 +454,10 @@ fn run(
         && data[0].len() <= cap - BLOCK
         && data[1].len() <= CAP - BLOCK
     {
+        if depth.is_some_and(|c| c.stopped()) {
+            requested = true;
+            break;
+        }
         if let Some(Tap::Guide(_, flag)) = &tap
             && flag.stop.load(std::sync::atomic::Ordering::Relaxed)
         {
@@ -530,11 +566,14 @@ fn run(
             poll.advance(&h, t.elapsed().as_millis())?;
         }
         if dir.is_none() && !interrupt && monitor.is_some() && t.elapsed() >= next_sample {
-            crate::camera::cooling_to(
+            let (cpu, target) = crate::camera::cooling_to(
                 &h,
                 &format!("active_ms={}", t.elapsed().as_millis()),
                 writer,
             )?;
+            if let Some(c) = depth {
+                c.sample(cpu, target);
+            }
             next_sample += Duration::from_millis(250);
             if steady {
                 let tick = guide
@@ -576,6 +615,14 @@ fn run(
                 c.status?;
                 if sizes[i].len() < 12 {
                     sizes[i].push(c.actual_len)
+                }
+                if let Some(Tap::Depth(sink, _)) = tap.as_mut()
+                    && c.actual_len > 0
+                {
+                    if i != 0 {
+                        return Err("Unexpected secondary depth input".into());
+                    }
+                    sink(&c.buffer[..c.actual_len])?;
                 }
                 if let Some(s) = &mut stream {
                     if let Some(w) = writer

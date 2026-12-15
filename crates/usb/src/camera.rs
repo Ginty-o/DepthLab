@@ -52,13 +52,13 @@ pub(crate) fn report(op: u8, sensor: u8, value: u16) -> [u8; 9] {
     b
 }
 pub(crate) fn cooling(hid: &hidapi::HidDevice, stage: &str) -> Result<()> {
-    cooling_to(hid, stage, None)
+    cooling_to(hid, stage, None).map(|_| ())
 }
 pub(crate) fn cooling_to(
     hid: &hidapi::HidDevice,
     stage: &str,
     w: Option<&crate::session::Writer>,
-) -> Result<()> {
+) -> Result<(i8, u8)> {
     let (target, actual, h) = crate::status::cooling_snapshot(hid)?;
     if let Some(w) = w {
         w.cooling(target, actual, &h)?;
@@ -84,7 +84,7 @@ pub(crate) fn cooling_to(
     {
         return Err("Check cooling or sensor diagnostics".into());
     }
-    Ok(())
+    Ok((h.cpu_temp, target))
 }
 fn load_seconds(name: &str) -> Option<u64> {
     match name {

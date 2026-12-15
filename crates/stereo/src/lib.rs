@@ -1,4 +1,5 @@
 //! Native USB stereo. The rectified camera sits at the left optical center.
+pub mod gpu;
 mod matching;
 use depthlab_calibration::{Result, Rig, rotation, translation};
 use nalgebra::{Matrix3, Vector3};
@@ -7,7 +8,9 @@ pub const W: usize = 768;
 pub const H: usize = 632;
 const F: f64 = 660.;
 type V = Vector3<f64>;
+type WarpMap = std::sync::OnceLock<Vec<(u32, f32, f32)>>;
 pub struct Model {
+    maps: [WarpMap; 2],
     axes: Matrix3<f64>,
     right: Matrix3<f64>,
     lens: [[f64; 9]; 2],
@@ -41,6 +44,7 @@ impl Model {
             .ok_or("invalid stereo axes")?;
         let axes = Matrix3::from_columns(&[x, y, x.cross(&y)]);
         Ok(Self {
+            maps: Default::default(),
             axes,
             right,
             baseline: b.norm(),
@@ -86,6 +90,23 @@ impl Model {
     fn xyz(&self, x: f64, y: f64, d: f64) -> V {
         self.axes * V::new(x - 384., y - 316., F) * (self.baseline / d)
     }
+    fn warp_map(&self, k: usize) -> Vec<(u32, f32, f32)> {
+        let m = self.basis(k);
+        (0..W * H)
+            .map(|i| {
+                let p = m * V::new((i % W) as f64 - 384., (i / W) as f64 - 316., F);
+                let [u, v] = distort(self.lens[k], p.x / p.z, p.y / p.z);
+                if !(2.0..1533.).contains(&u) || !(3.0..1261.).contains(&v) {
+                    return (0, 0., 0.);
+                }
+                (
+                    (v as u32 - 1) * 1536 + u as u32,
+                    u.fract() as f32,
+                    v.fract() as f32,
+                )
+            })
+            .collect()
+    }
     fn warp(&self, k: usize, img: &[u8]) -> Vec<f32> {
         // Suppress aliasing before the 2:1 reduction, especially at half-pixel disparities.
         let mut blurred = vec![0f32; img.len()];
@@ -108,40 +129,59 @@ impl Model {
                 + tmp[i + 3072])
                 / 16.;
         }
-        let m = self.basis(k);
-        (0..W * H)
-            .map(|i| {
-                let p = m * V::new((i % W) as f64 - 384., (i / W) as f64 - 316., F);
-                let [u, v] = distort(self.lens[k], p.x / p.z, p.y / p.z);
-                if !(2.0..1533.).contains(&u) || !(3.0..1261.).contains(&v) {
+        self.maps[k]
+            .get_or_init(|| self.warp_map(k))
+            .iter()
+            .map(|&(j, a, b)| {
+                if j == 0 {
                     return -1.;
                 }
-                let j = (v as usize - 1) * 1536 + u as usize;
-                let (a, b) = (u.fract() as f32, v.fract() as f32);
+                let j = j as usize;
                 let row = |i: usize| blurred[i] * (1. - a) + blurred[i + 1] * a;
                 row(j) * (1. - b) + row(j + 1536) * b
             })
             .collect()
     }
-    pub fn reconstruct(&self, left: &[u8], right: &[u8]) -> Result<Vec<Point>> {
+    fn rectified(&self, left: &[u8], right: &[u8]) -> Result<(Vec<f32>, Vec<f32>)> {
         if left.len() != 1536 * 1263 || right.len() != left.len() {
             return Err("expected two native mono planes".into());
         }
-        let l = self.warp(0, left);
-        let r = self.warp(1, right);
-        let matches = matching::estimate(&l, &r, 65, 396);
-        let mut out = vec![];
-        for (i, &(d, c)) in matches.iter().enumerate() {
-            if d <= 0. {
-                continue;
-            }
-            let p = self.xyz((i % W) as f64, (i / W) as f64, d as f64);
-            out.push(Point {
-                xyz: p.cast::<f32>().into(),
-                confidence: c,
-                intensity: l[i].round() as u8,
-            })
+        std::thread::scope(|s| {
+            let left = s.spawn(|| self.warp(0, left));
+            let r = self.warp(1, right);
+            Ok((left.join().map_err(|_| "warp failed")?, r))
+        })
+    }
+    /// Reproject left-camera coordinates onto the same rays used by the dense solver.
+    pub fn ray_index(&self, point: &Point) -> Option<usize> {
+        let p = self.axes.transpose() * V::from(point.xyz.map(f64::from));
+        if p.z <= 0. {
+            return None;
         }
+        let x = (F * p.x / p.z + 384.).round();
+        let y = (F * p.y / p.z + 316.).round();
+        ((0.0..W as f64).contains(&x) && (0.0..H as f64).contains(&y))
+            .then(|| y as usize * W + x as usize)
+    }
+    pub fn grid(&self, left: &[u8], right: &[u8]) -> Result<Vec<Option<Point>>> {
+        let (l, r) = self.rectified(left, right)?;
+        let matches = matching::estimate(&l, &r, 65, 500);
+        Ok(matches
+            .iter()
+            .enumerate()
+            .map(|(i, &(d, c))| (d > 0.).then(|| self.point(i, d, c, l[i])))
+            .collect())
+    }
+    fn point(&self, i: usize, d: f32, c: f32, value: f32) -> Point {
+        let p = self.xyz((i % W) as f64, (i / W) as f64, d as f64);
+        Point {
+            xyz: p.cast::<f32>().into(),
+            confidence: c,
+            intensity: value.round() as u8,
+        }
+    }
+    pub fn reconstruct(&self, left: &[u8], right: &[u8]) -> Result<Vec<Point>> {
+        let out: Vec<_> = self.grid(left, right)?.into_iter().flatten().collect();
         if out.len() < 200 {
             return Err(
                 "Too few reliable matches. Try a closer textured surface or a different frame."
@@ -169,9 +209,85 @@ pub fn export(path: &Path, points: &[Point]) -> Result<()> {
     file.flush()?;
     Ok(())
 }
+/// Fixed camera and target only. Keep measured points on their original rays.
+pub fn stationary(grids: &[Vec<Option<Point>>]) -> Result<Vec<Point>> {
+    if grids.len() != 7 || grids.iter().any(|v| v.len() != W * H) {
+        return Err("expected seven aligned grids".into());
+    }
+    let mut noise = vec![];
+    let mut out = vec![];
+    for i in 0..W * H {
+        let mut samples: Vec<_> = grids.iter().filter_map(|v| v[i]).collect();
+        if samples.len() < 5 {
+            continue;
+        }
+        samples.sort_unstable_by(|a, b| a.xyz[2].total_cmp(&b.xyz[2]));
+        let p = samples[samples.len() / 2];
+        let z = p.xyz[2];
+        if samples.len() == 7 {
+            let mean = samples.iter().map(|s| s.xyz[2]).sum::<f32>() / 7.;
+            noise.push(
+                (samples
+                    .iter()
+                    .map(|s| (s.xyz[2] - mean).powi(2))
+                    .sum::<f32>()
+                    / 6.)
+                    .sqrt(),
+            );
+        }
+        if samples
+            .iter()
+            .filter(|s| (s.xyz[2] - z).abs() < z * 0.005)
+            .count()
+            >= 5
+        {
+            out.push(p)
+        }
+    }
+    if out.len() < 200 {
+        return Err("Insufficient stationary agreement".into());
+    }
+    noise.sort_unstable_by(f32::total_cmp);
+    if !noise.is_empty() {
+        println!(
+            "all-seven rays {} sample Z std dev median {:.5} p90 {:.5}",
+            noise.len(),
+            noise[noise.len() / 2],
+            noise[noise.len() * 9 / 10]
+        );
+    }
+    println!(
+        "stationary points {} near {}",
+        out.len(),
+        out.iter().filter(|p| p.xyz[2] < 220.).count()
+    );
+    Ok(out)
+}
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn stationary_rejects_sparse_and_inconsistent_rays() {
+        let mut grids = vec![vec![None; W * H]; 7];
+        let point = |z| {
+            Some(Point {
+                xyz: [0., 0., z],
+                intensity: 40,
+                confidence: 0.9,
+            })
+        };
+        for (k, g) in grids.iter_mut().enumerate() {
+            g[..200].fill(point(if k < 5 { 300. } else { 500. }));
+            g[200] = point(if k < 4 { 300. } else { 500. });
+            if k < 4 {
+                g[201] = point(300.)
+            }
+        }
+        let points = stationary(&grids).unwrap();
+        assert_eq!(points.len(), 200);
+        assert!(points.iter().all(|p| p.xyz[2] == 300.));
+        assert!(stationary(&grids[..6]).is_err());
+    }
     #[test]
     fn geometry_round_trip() {
         let rig = depthlab_calibration::synthetic::reference();
@@ -188,5 +304,8 @@ mod tests {
             }
         }
         assert!(m.reconstruct(&[], &[]).is_err());
+        for i in [0, 123456, W * H - 1] {
+            assert_eq!(m.ray_index(&m.point(i, 200., 1., 20.)), Some(i));
+        }
     }
 }

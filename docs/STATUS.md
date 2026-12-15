@@ -1,6 +1,10 @@
 # Handoff · 2026-12-15
 
-## Current handoff - E91
+## Current handoff - E93
+
+[Dense stationary reconstruction and live depth](live-depth.md) passed replay and supervised USB checks. Scan app open at last validation, scanner idle. Live ambient at reference exposure lacked texture in this setup. The IR preview produced seven usable clouds during one pulse. Next validate sustained useful depth before relying on tracking. No continuous IR authorization. Native scale remains unverified.
+
+## Previous handoff - E91
 
 [Stationary USB capture and reconstruction](stereo.md) passed on seven illuminated pairs. Inspect foreground rejection before tracking. Native scale remains unverified.
 

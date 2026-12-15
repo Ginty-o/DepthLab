@@ -474,3 +474,7 @@ Used E86 poses for alignment and two independent saved IR bursts for dense recon
 ## E91 - First supervised Studio IR scan
 
 [Studio USB IR](stereo.md) captured 59 stereo pairs with seven illuminated. Reconstructed each independently. Camera and IR stopped, idle and quiet confirmed.
+
+## E92–93 · [Stationary and live depth](live-depth.md)
+
+E92 repeated the seven-pair export with identical PLY hashes. E93 passed paced replay on three recordings and a live SuperSpeed USB stop test with 165 ambient pairs. One supervised IR pulse gave 7 usable clouds in 59 pairs. Both returned idle and quiet. See the linked results for limitations.

@@ -90,3 +90,7 @@ apps/studio owns the desktop UI, capture guard and bounded review cache. Existin
 ## E90 · [Stationary stereo](stereo.md)
 
 crates/stereo owns rectification, correspondence, left-camera triangulation and PLY. Studio depth.rs reads native frames independently from the review cache. viewport.rs handles viewing and measurement.
+
+## E92–93 · [Stationary and live depth](live-depth.md)
+
+crates/stereo owns cached warp maps, dense matching, stationary agreement and DX12 compute. apps/studio/live.rs owns ID/tick pairing, bounded GPU delivery, stats and UI. crates/usb owns all HID and endpoint activity, health checks and cancellation. Keep processing off the USB thread.

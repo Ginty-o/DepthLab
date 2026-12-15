@@ -1,5 +1,6 @@
 mod capture;
 mod depth;
+mod live;
 mod review;
 mod viewport;
 use eframe::egui::*;
@@ -43,7 +44,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         ..Default::default()
     };
     eframe::run_native(
-        "DepthLab Studio",
+        "DepthLab Studio · Live depth",
         options,
         Box::new(move |cc| {
             cc.egui_ctx.set_visuals(Visuals::dark());
@@ -54,7 +55,15 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 contrast: true,
                 ..Default::default()
             };
-            if let Some(first) = app.files.first() {
+            if let Some(first) = app
+                .files
+                .iter()
+                .find(|p| {
+                    p.file_name()
+                        .is_some_and(|v| v.to_string_lossy().starts_with("IR-"))
+                })
+                .or_else(|| app.files.first())
+            {
                 app.start(Some(first.clone()));
             }
             Ok(Box::new(app))
@@ -78,6 +87,8 @@ fn library(local: &std::path::Path) -> Vec<PathBuf> {
 type Job = thread::JoinHandle<Result<(PathBuf, Take), String>>;
 #[derive(Default)]
 struct Studio {
+    live: Option<live::Live>,
+    mode: depthlab_usb::sdk::DepthMode,
     root: PathBuf,
     files: Vec<PathBuf>,
     path: PathBuf,
@@ -202,7 +213,7 @@ impl Studio {
         ui.add_space(6.);
         let mut chosen = None;
         ScrollArea::vertical()
-            .max_height((ui.available_height() - 300.).max(110.))
+            .max_height((ui.available_height() - 397.).max(55.))
             .show(ui, |ui| {
                 for file in &self.files {
                     let label = file.file_stem().unwrap().to_string_lossy();
@@ -226,9 +237,9 @@ impl Studio {
         if ui.small_button("Refresh library").clicked() {
             self.files = library(&self.root.join("local"));
         }
-        ui.add_space(16.);
+        ui.add_space(6.);
         ui.separator();
-        ui.add_space(12.);
+        ui.add_space(4.);
         ui.label(RichText::new("USB CAPTURE").strong().color(MUTED));
         if ui
             .checkbox(&mut self.ir, "IR snapshot · brief dot pattern")
@@ -251,6 +262,21 @@ impl Studio {
                 "Allow about {} MB. Stops automatically.",
                 self.seconds * 150
             ));
+        }
+        use depthlab_usb::sdk::DepthMode::*;
+        if !self.ir {
+            ui.label("Live only · mono exposure");
+            ui.horizontal(|ui| {
+                for (mode, label) in [
+                    (AmbientShort, "650"),
+                    (Ambient, "2000"),
+                    (AmbientLong, "4000"),
+                ] {
+                    if ui.selectable_value(&mut self.mode, mode, label).changed() {
+                        self.ready = false;
+                    }
+                }
+            });
         }
         ui.checkbox(
             &mut self.ready,
@@ -276,8 +302,35 @@ impl Studio {
         {
             self.start(None);
         }
+        if ui
+            .add_enabled(
+                self.ready,
+                Button::new(if self.ir {
+                    "Live 3D · one IR pulse"
+                } else {
+                    "Live 3D · 15 s ambient"
+                }),
+            )
+            .clicked()
+        {
+            self.play = None;
+            self.ready = false;
+            let mode = if self.ir { Infrared } else { self.mode };
+            self.ir = false;
+            self.live = Some(live::Live::start(
+                self.root.clone(),
+                live::Source::Usb(mode),
+            ));
+        }
+        ui.small("Live preview does not record.");
     }
     fn viewer(&mut self, ui: &mut Ui) {
+        if let Some(live) = &mut self.live {
+            if live.ui(ui) {
+                self.live = None;
+            }
+            return;
+        }
         let Some(t) = &self.take else {
             ui.add_space(40.);
             ui.vertical_centered(|ui| {
@@ -344,7 +397,14 @@ impl Studio {
             if ui.checkbox(&mut self.contrast, "Auto contrast").changed() {
                 self.texture = None;
             }
-            ui.colored_label(MUTED, "Grayscale preview");
+            if t.source == "USB legacy" && ui.button("Replay depth · GPU").clicked() {
+                self.play = None;
+                self.ready = false;
+                self.live = Some(live::Live::start(
+                    self.root.clone(),
+                    live::Source::Replay(self.path.clone()),
+                ));
+            }
         });
         let views = &t.cameras[self.channel];
         let end = views.len() - 1;
@@ -460,7 +520,7 @@ impl eframe::App for Studio {
                     ui.label(RichText::new("DEPTHLAB").size(22.).strong().color(MINT));
                     ui.label(RichText::new("Studio").size(22.));
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        ui.colored_label(MUTED, "EINSTAR 2    /    Stereo    ·    02");
+                        ui.colored_label(MUTED, "EINSTAR 2    /    Live depth    ·    03");
                     });
                 });
                 ui.add_space(8.);
@@ -474,7 +534,9 @@ impl eframe::App for Studio {
                             ui.vertical(|ui| {
                                 ui.set_width(214.);
                                 ui.add_enabled_ui(
-                                    self.job.is_none() && self.building.is_none(),
+                                    self.job.is_none()
+                                        && self.building.is_none()
+                                        && self.live.is_none(),
                                     |ui| self.sidebar(ui),
                                 );
                             });

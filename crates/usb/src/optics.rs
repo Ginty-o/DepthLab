@@ -64,6 +64,13 @@ fn run(light: Light, dir: Option<&std::path::Path>, profile: Profile) -> Result<
     initialization::idle()?;
     println!("idle=true quiet=true");
     let burst = result?;
+    verify(light, dir, burst)
+}
+pub(crate) fn verify(
+    light: Light,
+    dir: Option<&std::path::Path>,
+    burst: live::Burst,
+) -> Result<()> {
     if !burst.data[1].is_empty() {
         return Err("Secondary input active".into());
     }

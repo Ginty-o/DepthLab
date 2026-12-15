@@ -1,0 +1,65 @@
+// Half-height stereo. Both directions search all integer shifts.
+@group(0) @binding(0) var<storage,read> input: array<f32>;
+@group(0) @binding(1) var<storage,read_write> output: array<vec2f>;
+@compute @workgroup_size(64)
+fn main(@builtin(global_invocation_id) id:vec3u){
+ let x=i32(id.x);
+ let y=i32(id.y)*2;
+ let rev=id.z==1u;
+ let i=y*768+x;
+ let n=768*632;
+ let dst=i/1536*768+x+select(0,n/2,rev);
+ output[dst]=vec2f(0.);
+ let limit=min(500,select(x,767-x,rev)-4);
+ if(y<4||y>=628||x<4||x>763||limit<=66){return;}
+ let a=i+select(0,n,rev);
+ let b=i+select(n,0,rev);
+ var refpix:array<f32,25>;
+ var sum=0.;
+ var sq=0.;
+ for(var k=0;k<25;k++){
+  let p=input[a+(k/5-2)*1536+(k%5-2)*2];
+  if(p<0.){return;}
+  refpix[k]=p;
+  sum+=p;
+  sq+=p*p;
+ }
+ let varl=25.*sq-sum*sum;
+ if(varl<2500.){return;}
+ var best=-1.;
+ var second=-1.;
+ var bd=0;
+ var prev=-1.;
+ var left=-1.;
+ var right=-1.;
+ for(var d=65;d<=limit;d++){
+  let c=b+select(-d,d,rev);
+  var sy=0.;
+  var yy=0.;
+  var xy=0.;
+  var low=256.;
+  for(var k=0;k<25;k++){
+   let v=input[c+(k/5-2)*1536+(k%5-2)*2];
+   low=min(low,v);
+   sy+=v;
+   yy+=v*v;
+   xy+=v*refpix[k];
+  }
+  let vary=25.*yy-sy*sy;
+  var score=-1.;
+  if(low>=0. && vary>=2500.){score=(25.*xy-sum*sy)*inverseSqrt(varl*vary);}
+  if(d==bd+1){right=score;}
+  if(score>best){
+    if(d-bd>2){second=max(second,best);}
+    bd=d;best=score;left=prev;right=-1.;
+  }else if(d-bd>2){second=max(second,score);}
+  prev=score;
+ }
+ if(bd>65 && bd<limit && best>=0.78 && best-second>0.06){
+  var delta=0.;
+  if(left> -1. && right> -1. && 2.*best>left+right){
+    delta=clamp(0.5*(right-left)/(2.*best-left-right),-0.5,0.5);
+  }
+  output[dst]=vec2f(f32(bd)+delta,min(1.,best));
+ }
+}

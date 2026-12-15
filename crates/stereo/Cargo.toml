@@ -7,3 +7,7 @@ publish.workspace=true
 [dependencies]
 depthlab-calibration={path="../calibration"}
 nalgebra={version="0.34",default-features=false,features=["std"]}
+
+bytemuck="1"
+wgpu={version="30",default-features=false,features=["std","dx12","wgsl"]}
+pollster="0.4"

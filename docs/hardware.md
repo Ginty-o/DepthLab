@@ -77,3 +77,7 @@ Offsets are zero-based after removing the five reply bytes preceding the data, e
 ## Later SDK evidence
 
 See [E52–60](sdk-verification.md) for stock fan response, calibration identity, texture gain, AE and speaker. Wired PlayAudio mode 2 selected ca.pcm and mode 1 selected fail.pcm. Both accepted twice. Acoustic mapping is owner-supported. Unknown mode 3, volume and other triggers remain open. See [test inventory](sdk-test-plan.md).
+
+## E92-93 - [Stationary and live depth](live-depth.md)
+
+Studio live preview reused reference mono exposure, fixed IR trial, firmware fan and cooling guards on SuperSpeed. Stop verified under ambient. No new device commands. No sustained IR test.

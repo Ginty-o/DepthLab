@@ -147,3 +147,7 @@ Start with single-pair CPU matching to test geometry offline. Use the verified b
 ## E91 - First supervised Studio IR scan
 
 Keep the single view with the most accepted matches for the first export. Scores were similar across all seven. Preserve raw data for later analysis of foreground loss. Avoid interpolating missing surfaces or inferring dimensional accuracy from point count.
+
+## E92–93 · [Stationary and live depth](live-depth.md)
+
+E92 adds a slanted window after widening alone failed on the slope. Keep measured samples and use stationary consensus only for fixed scenes. E93 trades vertical preview resolution for latency. Keep recording and preview distinct. One supervised IR pulse uses the verified optics envelope. A held cloud must be marked to avoid suggesting tracking.

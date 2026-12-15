@@ -188,3 +188,68 @@ pub fn board_preview(
     println!("guide_idle_verified_ms={}", init.elapsed().as_millis());
     result
 }
+
+/// Depth preview runs in the USB owner thread. No unbounded optical mode.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum DepthMode {
+    AmbientShort,
+    #[default]
+    Ambient,
+    AmbientLong,
+    Infrared,
+}
+#[derive(Default)]
+pub struct DepthControl {
+    stop: std::sync::atomic::AtomicBool,
+    cooling: std::sync::atomic::AtomicU16,
+}
+impl DepthControl {
+    pub fn stop(&self) {
+        self.stop.store(true, std::sync::atomic::Ordering::Release)
+    }
+    pub fn stopped(&self) -> bool {
+        self.stop.load(std::sync::atomic::Ordering::Acquire)
+    }
+    pub fn cooling(&self) -> Option<(i8, u8)> {
+        let [t, f] = self
+            .cooling
+            .load(std::sync::atomic::Ordering::Relaxed)
+            .to_le_bytes();
+        (f != 0).then_some((t as i8, f))
+    }
+    #[cfg(windows)]
+    pub(crate) fn sample(&self, cpu: i8, fan: u8) {
+        self.cooling.store(
+            u16::from_le_bytes([cpu as u8, fan]),
+            std::sync::atomic::Ordering::Relaxed,
+        );
+    }
+}
+/// Supervised only. Sink must never wait for rendering or storage.
+#[cfg(windows)]
+pub fn depth_preview(
+    mode: DepthMode,
+    c: &DepthControl,
+    mut sink: impl FnMut(Frame<'_>) -> Result<()>,
+) -> Result<()> {
+    use crate::{button::open_hid, camera::cooling, initialization, live};
+    if c.stopped() {
+        return Ok(());
+    }
+    initialization::idle()?;
+    cooling(&open_hid()?, "before")?;
+    initialization::idle()?;
+    if c.stopped() {
+        return Ok(());
+    }
+    let mut dec = crate::recording::Decoder::default();
+    let result = live::depth(c, mode, &mut |bytes| dec.push(bytes, &mut sink));
+    initialization::shutdown()?;
+    cooling(&open_hid()?, "after")?;
+    initialization::idle()?;
+    let burst = result?;
+    if mode == DepthMode::Infrared && !c.stopped() {
+        crate::optics::verify(live::Light::Infrared, None, burst)?;
+    }
+    Ok(())
+}

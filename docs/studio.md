@@ -26,3 +26,7 @@ Move to app development with the post-E49 FAST seed. For the E86 full-board limi
 2. Add a live bounded preview, responsive stop and per-stream statistics. Integrate the verified IR path with cooling and stop handling. Expose Wi-Fi capture after the ownership and disconnect paths are integrated.
 3. Add frame registration, tracking loss and recovery, then fusion, mesh cleanup and color. Align motion axes and timing against camera motion before using the IMU for pose.
 4. Treat independent laser geometry, routed networking, and removal of vendor calibration file dependencies as separate work. Preserve firmware controls. No repeat button, battery or endurance trials are scheduled.
+
+## E92-93 - [Stationary and live depth](live-depth.md)
+
+See the linked controls and verification results. The app now prefers the first IR-prefixed recording in descending filename order. The supervised live depth controls are separate from the original record buttons.

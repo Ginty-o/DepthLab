@@ -49,6 +49,12 @@ impl Scene {
             message: String::new(),
         }
     }
+    pub fn replace(&mut self, points: Vec<Point>) {
+        self.picks.clear();
+        self.points = points;
+        self.dirty = true;
+        self.message.clear();
+    }
     fn color(&self, p: Point) -> Color32 {
         if self.mode == 2 {
             return Color32::from_gray(p.intensity.saturating_mul(6));

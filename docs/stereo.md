@@ -40,3 +40,7 @@ The optional USB IR snapshot reuses the existing three-second optics trial with 
 One three-second SuperSpeed USB take. IR start at 850 ms, off acknowledged at 1258 ms. Both mono streams returned to baseline. All 12 active cooling checks had target 102, raw actual 255 (RPM unknown), no blockage or MIPI flag, CPU 34-36 C. Idle and quiet verified. 59 complete pairs, 59 texture frames including the initial black frame. Zero timing outliers in Studio. Exclude the incomplete 786432-byte tail.
 
 Rebuild from the saved IR take using --cloud with zero-based indices 18 through 24. Accepted counts in order were 193159, 192978, 193113, 193303, 193532, 193100 and 193029. Median correlation ranged from 0.9336 to 0.9339. Studio pair 23 (CLI 22, sensor ID 55) had the most points and median Z 257.8368 in native units. The central face and portions of the background are visible. Most of the lower foreground seen in the camera is absent in depth. Check stereo overlap and disparity bounds on the saved data before assuming a cause. No registration, fusion, metric reference or surface completion.
+
+## E92-93 - [Stationary and live depth](live-depth.md)
+
+The current search range, fallback patch, seven-frame command and real-time GPU implementation supersede the E90 search parameters above.
