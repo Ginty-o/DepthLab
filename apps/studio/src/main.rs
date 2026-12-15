@@ -10,6 +10,7 @@ mod marker_track;
 mod navigation;
 mod optimize;
 mod project;
+mod recover;
 mod review;
 mod scan;
 mod viewport;

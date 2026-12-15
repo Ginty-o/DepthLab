@@ -219,3 +219,7 @@ Separate geometry from accepted fusion poses so marker corrections cannot hide d
 ## E114 · Keep PCB sweep as a tracking regression
 
 The confirmed recording gaps and pose gaps occurred on separate attempts. Replay the complete second take for dropout and false-depth work. Do not equate geometry acceptance with accuracy or tune scale to the reported board dimensions. Keep shadow optional given unchanged projected coverage here.
+
+## E115 · D13 replay and recovery
+
+Preserve initial marker decisions and make bracketed recovery auditable. Live recovery has a shorter horizon and cannot promote its own measurements to new anchors. Keep multi-view filtering optional because it removes legitimate coverage alongside false sheets. Do not report accuracy from mesh density. Restrict pair recovery to an observable complete gap in RapidFill. See recovery.md.

@@ -87,7 +87,41 @@ pub struct Native {
     volume: Fine,
     pub frames: usize,
 }
+fn basis([x, y, z, i, j, k]: [f32; 6]) -> Result<Pose> {
+    use nalgebra::{Matrix3, UnitQuaternion, Vector3 as V};
+    if ![x, y, z, i, j, k]
+        .iter()
+        .all(|v| v.is_finite() && v.abs() <= 5000.)
+    {
+        return Err("invalid plane".into());
+    }
+    let n = V::new(i, j, k)
+        .try_normalize(1e-6)
+        .ok_or("invalid normal")?;
+    let up = if n.y.abs() < 0.98 { V::y() } else { V::x() };
+    let u = up.cross(&n).normalize();
+    let v = n.cross(&u);
+    let rot = UnitQuaternion::from_matrix(&Matrix3::from_columns(&[u, v, n]));
+    Ok(Pose::from_parts(V::new(x, y, z).into(), rot))
+}
+#[test]
+fn oriented_basis() {
+    let p = basis([2., 3., 4., 0., -1., 1.]).unwrap();
+    assert!(
+        (p * nalgebra::Vector3::z() - nalgebra::Vector3::new(0., -1., 1.).normalize()).norm()
+            < 1e-5
+    );
+    assert!(basis([0.; 6]).is_err());
+}
 impl Native {
+    pub fn orient(&mut self, plane: [f32; 6]) -> Result<()> {
+        if self.frames != 0 {
+            return Err("cannot move an active volume".into());
+        }
+        self.volume.plane = Some(basis(plane)?);
+        Ok(())
+    }
+
     pub fn new(m: &Model, r: Region) -> Result<Self> {
         r.shape()?;
         let gpu = Preview::detailed()?;

@@ -14,6 +14,8 @@ struct Sample {
     last: u32,
     distance2: f32,
     vote: f32,
+    first: u16,
+    baseline: bool,
 }
 fn address(k: Key) -> (Key, usize) {
     let [x, y, z] = k.map(|a| (a & 7) as usize);
@@ -31,6 +33,7 @@ pub struct Volume {
     blocks: HashMap<Key, Box<[Sample; 512]>>,
     size: f32,
     frames: u32,
+    eyes: Option<Vec<V>>,
 }
 impl Volume {
     pub fn new(size: f32) -> Result<Self> {
@@ -41,15 +44,30 @@ impl Volume {
             blocks: HashMap::new(),
             size,
             frames: 0,
+            eyes: None,
         })
+    }
+    /// Reject single-view sheets on offline replay. Require separated camera centers.
+    pub fn require_baseline(&mut self) {
+        assert_eq!(self.frames, 0);
+        self.eyes = Some(vec![]);
     }
     fn get(&self, k: Key) -> Option<f32> {
         let (b, i) = address(k);
         let v = self.blocks.get(&b)?[i];
+        if self.eyes.is_some() && (!v.baseline || v.n < 6) {
+            return None;
+        }
         (v.n >= self.frames.min(2)).then_some(v.d)
     }
     /// One vote per voxel per view, in grid units. Positive faces the observing camera.
     pub fn integrate(&mut self, pose: Pose, points: &[V]) -> Result<()> {
+        if let Some(eyes) = &mut self.eyes {
+            if eyes.len() >= u16::MAX as usize {
+                return Err("camera limit".into());
+            }
+            eyes.push(pose.translation.vector);
+        }
         self.frames += 1;
         let z = pose * V::z();
         let eye = pose.translation.vector / self.size;
@@ -85,6 +103,16 @@ impl Volume {
                     }
                     s.d += (d - s.vote) / s.n as f32;
                 } else {
+                    if let Some(eyes) = &self.eyes {
+                        if s.n == 0 {
+                            s.first = (self.frames - 1) as u16
+                        } else if !s.baseline
+                            && (eyes[s.first as usize] - pose.translation.vector).norm_squared()
+                                >= 144.
+                        {
+                            s.baseline = true
+                        }
+                    }
                     s.last = self.frames;
                     s.n += 1;
                     s.d += (d - s.d) / s.n as f32;
@@ -114,6 +142,7 @@ impl Volume {
             size,
             blocks: HashMap::new(),
             frames: 2,
+            eyes: None,
         }
     }
     pub(crate) fn set_fine(&mut self, k: Key, d: f32) -> Result<()> {
@@ -136,7 +165,10 @@ impl Volume {
         let mut edges = Vec::new();
         for (&key, b) in &self.blocks {
             for (i, s) in b.iter().enumerate() {
-                if s.n < self.frames.min(2) || s.d.abs() > 2. {
+                if s.n < self.frames.min(2)
+                    || s.d.abs() > 2.
+                    || (self.eyes.is_some() && (!s.baseline || s.n < 6))
+                {
                     continue;
                 }
                 let k = std::array::from_fn(|j| 8 * key[j] + ((i >> (3 * j)) & 7) as i32);
@@ -219,6 +251,21 @@ impl Volume {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn baseline_rejects_stationary_sheet() {
+        let mut v = Volume::new(1.).unwrap();
+        v.require_baseline();
+        let cloud: Vec<_> = (-12..=12)
+            .flat_map(|x| (-12..=12).map(move |y| V::new(x as f32, y as f32, 290.4)))
+            .collect();
+        for _ in 0..8 {
+            v.integrate(Pose::identity(), &cloud).unwrap()
+        }
+        assert!(v.extract().faces.is_empty());
+        let moved: Vec<_> = cloud.iter().map(|p| p - V::x() * 18.).collect();
+        v.integrate(Pose::translation(18., 0., 0.), &moved).unwrap();
+        assert!(!v.extract().faces.is_empty());
+    }
     #[test]
     fn curved_sheet_keeps_unobserved_strip_open() {
         // A partial cylinder at known poses, intentionally missing a 12-unit band.

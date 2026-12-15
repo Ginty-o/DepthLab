@@ -7,7 +7,7 @@ use depthlab_usb::{
     session::{self, Event},
 };
 use std::{fs::File, io::Write, path::Path};
-pub fn run(root: &Path, take: &Path, csv: &Path, out: &Path) -> Result<()> {
+pub fn run(root: &Path, take: &Path, csv: &Path, out: &Path, anchored: bool) -> Result<()> {
     let text = std::fs::read_to_string(csv)?;
     let mut lines = text.lines();
     let header = lines.next().ok_or("missing header")?;
@@ -56,7 +56,7 @@ pub fn run(root: &Path, take: &Path, csv: &Path, out: &Path) -> Result<()> {
     if !report.link.is_some_and(session::Link::rapid) || k != rows.len() {
         return Err("expected one complete Rapid trajectory".into());
     }
-    let message = graph::optimize(&keys, &mut poses)?;
+    let message = graph::refine(&keys, &mut poses, anchored)?;
     let mut result: Vec<_> = rows.iter().map(|s| s.to_string()).collect();
     for (i, p) in ids.into_iter().zip(poses) {
         let mut c: Vec<_> = rows[i].split(',').map(str::to_owned).collect();

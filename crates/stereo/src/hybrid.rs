@@ -1,6 +1,8 @@
 //! Static constellation in rectified coordinates. Predictions never authorize fusion.
 #[path = "assist.rs"]
 mod assist;
+#[path = "bridge.rs"]
+pub mod bridge;
 use crate::{markers, tracking::Pose};
 pub use assist::Assist;
 use nalgebra::Vector3;

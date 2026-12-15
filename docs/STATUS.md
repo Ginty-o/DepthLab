@@ -1,6 +1,10 @@
 # Handoff · 2026-12-15
 
-## Current handoff - E114
+## Current handoff - E115
+
+[D13.1–10 replay](recovery.md) and experiments E115. Studio marker assist and gyro enabled. PCB live worker replay 1156 accepted, Finish 1190 of 1200. 21 live recoveries remain. Board outline incomplete. No USB activity. See local/D13-report.html, d13auto.ply, d13final.ply, d13plane.ply and DepthLab-D13.exe. D13.11 needs a supervised physical sweep. The already-open older Studio process is unchanged. Rebuild standard release after exit or use separate executable. No simultaneous scanner owners.
+
+## Previous handoff - E114
 
 D12.10 supervised USB PCB retry completed after one early frame skip. Recording passed. Frequent tracking pauses and incomplete geometry remain. See experiments E114 and private local/D12-10-report.html. Replay preview-1797362763773 before another hardware request. Investigate loss around 13.45 and 18.93 seconds, and inconsistent foreground above the PCB. Preserve full data and confidence checks.
 

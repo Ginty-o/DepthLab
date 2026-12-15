@@ -107,6 +107,10 @@ fn revisit(p: &[Pose], i: usize, j: usize) -> bool {
             .any(|&x| dist(p[i], x) > dist(p[i], p[j]) + 30.)
 }
 pub fn optimize(keys: &[Key], poses: &mut [Pose]) -> Result<String> {
+    refine(keys, poses, false)
+}
+/// Retain the measured map as a trust region, even when the background dominates ICP.
+pub fn refine(keys: &[Key], poses: &mut [Pose], anchored: bool) -> Result<String> {
     if keys.len() < 3
         || keys.len() > 64
         || keys[0].index != 0
@@ -182,12 +186,30 @@ pub fn optimize(keys: &[Key], poses: &mut [Pose]) -> Result<String> {
     let (before, seen) = score(&p);
     let mut best = before;
     let mut result = p.clone();
-    for alpha in [1., 0.5, 0.25] {
+    for alpha in [1., 0.5, 0.25, 0.125, 0.0625] {
+        if !anchored && alpha < 0.25 {
+            continue;
+        }
         let candidate: Vec<_> = p
             .iter()
             .zip(&solution)
             .map(|(a, b)| a.lerp_slerp(b, alpha))
             .collect();
+        if anchored
+            && (loops == 0
+                || candidate.iter().zip(&p).any(|(&a, &b)| {
+                    let d = a * b.inverse();
+                    [
+                        V::new(0., 0., 320.),
+                        V::new(100., 80., 300.),
+                        V::new(-100., -80., 300.),
+                    ]
+                    .iter()
+                    .any(|&v| (d * v + d.translation.vector - v).norm() > 0.45)
+                }))
+        {
+            continue;
+        }
         let (cost, vis) = score(&candidate);
         if vis * 100 < seen * 99 {
             continue;

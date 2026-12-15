@@ -88,3 +88,7 @@ See [Test B](hybrid.md#e112--test-b) for offline marker-only and matched-pose me
 ## E113 · Adaptive tracking and tabletop replay
 
 [D12 adaptive tracking](adaptive.md) supersedes the original marker sampling policy. Enable Marker assist on a new single take. The tabletop button becomes available after Finish.
+
+## E115 · D13 replay and recovery
+
+[Recovery and optional mesh commands](recovery.md) describe the live fallback, single-take automatic Finish and offline alternatives. New hardware validation is pending.

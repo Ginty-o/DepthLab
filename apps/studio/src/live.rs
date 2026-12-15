@@ -172,11 +172,21 @@ fn process(
             let dots = hybrid.then(|| {
                 depthlab_stereo::markers::rapid(&model, &pair.left.data, &pair.right.data)
             });
+            let secondary = dots.as_ref().filter(|d| d.len() < 5).map(|_| {
+                depthlab_stereo::markers::oblique(&model, &pair.left.data, &pair.right.data)
+            });
             let planes = model
                 .prepare(&pair.left.data, &pair.right.data)
                 .map_err(|e| e.to_string())?;
             if tx
-                .send((pair.at, pair.left.id, pair.left.tick, planes, dots))
+                .send((
+                    pair.at,
+                    pair.left.id,
+                    pair.left.tick,
+                    planes,
+                    dots,
+                    secondary,
+                ))
                 .is_err()
             {
                 break;
@@ -215,7 +225,8 @@ fn process(
     let mut assist = depthlab_stereo::hybrid::Assist::default();
     let mut accepted = tracker.accepted;
     let mut lost = tracker.lost;
-    for (at, id, tick, planes, dots) in prepared {
+    let mut recent = depthlab_stereo::hybrid::bridge::Recent::default();
+    for (at, id, tick, planes, mut dots, secondary) in prepared {
         let mut estimate = depthlab_stereo::hybrid::Estimate::default();
         let pts = gpu.prepared(&m, planes)?;
         control.processed();
@@ -259,6 +270,25 @@ fn process(
             previous = Some(tick);
             let mut fix = tracker.guided(&cloud, None, hint);
             if hybrid {
+                if let Some(extra) = &secondary
+                    && assist.locked()
+                    && extra.len() >= 5
+                {
+                    let mut trial = assist.clone();
+                    let candidate = trial.update(
+                        tick,
+                        extra,
+                        fix.as_ref().map(|f| (f.pose, f.rms)),
+                        &gyro,
+                        tracker.constraint().0,
+                    );
+                    if candidate.count >= 5
+                        && candidate.rms < 0.4
+                        && trial.map().len() == assist.map().len()
+                    {
+                        dots = Some(extra.clone());
+                    }
+                }
                 estimate = assist.update(
                     tick,
                     dots.as_deref().unwrap_or_default(),
@@ -266,6 +296,16 @@ fn process(
                     &gyro,
                     tracker.constraint().0,
                 );
+                if assist.locked() {
+                    let sample = depthlab_stereo::hybrid::bridge::Sample {
+                        tick,
+                        geo: fix.as_ref().map(|f| (f.pose, f.rms)),
+                        anchor: None,
+                        dots: dots.clone().unwrap_or_default(),
+                        extra: secondary.unwrap_or_default(),
+                    };
+                    recent.apply(assist.map(), &sample, &gyro, &mut estimate);
+                }
                 fix = estimate.measured.and_then(|pose| {
                     if estimate.count > 0 {
                         Some(depthlab_stereo::tracking::Fix {
@@ -379,6 +419,8 @@ fn process(
             let (strength, axis) = tracker.constraint();
             let quality = if estimate.blocked {
                 "paused · uncertain".to_owned()
+            } else if estimate.measured.is_some() && estimate.obs.is_none() && estimate.count >= 3 {
+                format!("{} mapped · short recovery", estimate.count)
             } else if estimate.conflict {
                 format!("{} matched · pose conflict", estimate.count)
             } else if estimate.count >= 5 {
@@ -1299,7 +1341,7 @@ impl Live {
                 {
                     self.crop = Some(super::fine_panel::Panel::new(
                         take.clone(),
-                        self.dest.with_extension("poses.csv"),
+                        if self.dest.with_extension("recovered.csv").exists(){self.dest.with_extension("recovered.csv")}else{self.dest.with_extension("poses.csv")},
                         picks.unwrap(),
                     ));
                 }

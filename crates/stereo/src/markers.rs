@@ -3,17 +3,30 @@ use crate::{Model, tracking::Pose};
 use nalgebra::{Matrix3, UnitQuaternion, Vector3};
 type V = Vector3<f32>;
 pub fn triangulate(m: &Model, left: &[u8], right: &[u8]) -> Vec<V> {
-    detect_pair(m, left, right, false, false)
+    detect_pair(m, left, right, false, false, false)
 }
 pub fn windowed(m: &Model, left: &[u8], right: &[u8]) -> Vec<V> {
-    detect_pair(m, left, right, true, false)
+    detect_pair(m, left, right, true, false, false)
 }
 pub fn rapid(m: &Model, left: &[u8], right: &[u8]) -> Vec<V> {
-    detect_pair(m, left, right, true, true)
+    detect_pair(m, left, right, true, true, false)
 }
-fn detect_pair(m: &Model, left: &[u8], right: &[u8], fast: bool, rapid: bool) -> Vec<V> {
+/// Secondary candidates for matching against a trusted map only.
+pub fn oblique(m: &Model, left: &[u8], right: &[u8]) -> Vec<V> {
+    detect_pair(m, left, right, true, true, true)
+}
+fn detect_pair(
+    m: &Model,
+    left: &[u8],
+    right: &[u8],
+    fast: bool,
+    rapid: bool,
+    wide: bool,
+) -> Vec<V> {
     let detect = |side, raw: &[u8]| {
-        let rings = if fast {
+        let rings = if wide {
+            crate::ellipse::oblique(raw)
+        } else if fast {
             let bright = crate::ellipse::find(raw);
             if rapid || bright.len() >= 3 {
                 bright
@@ -34,7 +47,10 @@ fn detect_pair(m: &Model, left: &[u8], right: &[u8], fast: bool, rapid: bool) ->
     for (i, &([x, y], a)) in l.iter().enumerate() {
         for (j, &([u, v], b)) in r.iter().enumerate() {
             let z = 660. * m.baseline / (x - u);
-            if !(120.0..=900.).contains(&z) || (y - v).abs() > 0.55 || (a / b - 1.).abs() > 0.3 {
+            if !(120.0..=900.).contains(&z)
+                || (y - v).abs() > if wide { 0.85 } else { 0.55 }
+                || (a / b - 1.).abs() > 0.3
+            {
                 continue;
             }
             let score = (y - v).abs() + 0.2 * (a / b - 1.).abs();

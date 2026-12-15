@@ -41,7 +41,15 @@ pub fn reconstruct(
     if out.extension().is_none_or(|x| x != "ply") {
         return Err("expected new .ply output".into());
     }
-    for suffix in ["ply", "poses.csv", "png", "largest.ply", "largest.png"] {
+    for suffix in [
+        "ply",
+        "poses.csv",
+        "png",
+        "largest.ply",
+        "largest.png",
+        "recovered.csv",
+        "recovered.audit.csv",
+    ] {
         if out.with_extension(suffix).exists() {
             return Err("choose a fresh output stem".into());
         }
@@ -207,10 +215,30 @@ pub fn reconstruct(
     if hybrid {
         let take = &project.takes[0];
         super::hybrid::run(root, take, Some(&raw), &poses, project.gyro, false)?;
-        let text = std::fs::read_to_string(&poses)?;
+        let recovered = out.with_extension("recovered.csv");
+        let anchors = std::fs::read_to_string(&poses)?;
+        let text = if project.gyro
+            && anchors.lines().any(|r| r.split(',').nth(3) == Some("lost"))
+            && std::fs::read_to_string(poses.with_extension("landmarks.csv"))?
+                .lines()
+                .count()
+                >= 6
+        {
+            super::recover::run(root, take, &poses, &recovered)?;
+            std::fs::read_to_string(&recovered)?
+        } else {
+            anchors
+        };
         if text != std::fs::read_to_string(&raw)? {
-            let (rebuilt, accepted) =
-                reintegrate(take, &text, &model, &mut gpu, project.voxel, project.far)?;
+            let (rebuilt, accepted) = reintegrate(
+                take,
+                &text,
+                &model,
+                &mut gpu,
+                project.voxel,
+                project.far,
+                false,
+            )?;
             map = rebuilt;
             if accepted > total {
                 return Err("hybrid pose count mismatch".into());
@@ -337,9 +365,13 @@ fn reintegrate(
     gpu: &mut Preview,
     voxel: f32,
     far: f32,
+    consistent: bool,
 ) -> Result<(Volume, usize)> {
     let mut rows = text.lines().skip(1);
     let mut map = Volume::new(voxel)?;
+    if consistent {
+        map.require_baseline()
+    }
     let mut pairs = super::live::Pairer::default();
     let mut accepted = 0;
     session::replay(File::open(take)?, |_, e| {
@@ -372,6 +404,7 @@ pub fn pose_mesh(
     out: &Path,
     marker_only: bool,
     shadow: bool,
+    consistent: bool,
 ) -> Result<()> {
     if out.with_extension("object.ply").exists()
         || out.with_extension("object.png").exists()
@@ -401,6 +434,7 @@ pub fn pose_mesh(
         &mut gpu,
         1.,
         550.,
+        consistent,
     )?;
     let mesh = map.mesh(&model);
     println!(

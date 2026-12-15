@@ -145,3 +145,7 @@ Studio scan shares single-take integration between Finish, marker-only diagnosti
 ## E113 · Adaptive tracking and tabletop replay
 
 The stereo crate owns ellipse detection, reference constraints, the Assist state machine, shader and tabletop clustering. Studio runs one geometry tracker as an independent baseline and passes only the measured, accepted output to live fusion. The reviewed geometry table feeds the equivalent offline policy. See [D12](adaptive.md).
+
+## E115 · D13 replay and recovery
+
+The stereo bridge owns correspondence, relative gyro and geometry checks and bounded recovery. Studio recover.rs validates paired recording and Finish tables. Volume filters voxel votes and Fine transforms an optional local plane. USB stream and timeline independently check complete-pair omissions. See [recovery](recovery.md).

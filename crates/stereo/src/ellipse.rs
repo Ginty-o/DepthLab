@@ -2,6 +2,12 @@
 const W: usize = 1536;
 type Hit = ([f64; 2], f64, usize);
 pub fn find(raw: &[u8]) -> Vec<Hit> {
+    search(raw, false)
+}
+pub fn oblique(raw: &[u8]) -> Vec<Hit> {
+    search(raw, true)
+}
+fn search(raw: &[u8], wide: bool) -> Vec<Hit> {
     if raw.len() != W * 1263 {
         return vec![];
     }
@@ -34,8 +40,15 @@ pub fn find(raw: &[u8]) -> Vec<Hit> {
             if center < 16 * 37 {
                 continue;
             }
-            let rim = avg(4, 4).min(avg(4, 3)).min(avg(5, 4));
-            if center > rim * 2 && rim < 16 * 55 {
+            let mut rim = avg(4, 4).min(avg(4, 3)).min(avg(5, 4));
+            if wide {
+                rim = rim
+                    .min(avg(3, 4))
+                    .min(avg(3, 3))
+                    .min(avg(5, 3))
+                    .min(avg(3, 5));
+            }
+            if center > rim * 2 && rim < 16 * if wide { 96 } else { 55 } {
                 peaks.push((center * 100 / (rim + 100), x * 4 + 2, y * 4 + 2));
             }
         }
@@ -54,13 +67,13 @@ pub fn find(raw: &[u8]) -> Vec<Hit> {
             break;
         }
         used.push((x, y));
-        if let Some(hit) = ellipse(raw, x, y) {
+        if let Some(hit) = ellipse(raw, x, y, wide) {
             out.push(hit)
         }
     }
     out
 }
-fn ellipse(raw: &[u8], x: usize, y: usize) -> Option<Hit> {
+fn ellipse(raw: &[u8], x: usize, y: usize, wide: bool) -> Option<Hit> {
     const D: usize = 61;
     let mut sums = [0i32; D * D];
     for j in 1..D {
@@ -89,12 +102,24 @@ fn ellipse(raw: &[u8], x: usize, y: usize) -> Option<Hit> {
         xx = 0.;
         yy = 0.;
         xy = 0.;
-        let threshold = (core * 0.41).clamp(30., 80.);
+        let threshold = if wide && core > 165. {
+            core * 0.68
+        } else {
+            (core * 0.41).clamp(30., 80.)
+        };
         for j in 6..55 {
             for i in 6..55 {
                 let dx = i as f64 - cx;
                 let dy = j as f64 - cy;
-                if dx * dx + dy * dy > if pass == 0 { 225. } else { 196. } {
+                if dx * dx + dy * dy
+                    > if wide && core > 165. {
+                        289.
+                    } else if pass == 0 {
+                        225.
+                    } else {
+                        196.
+                    }
+                {
                     continue;
                 }
                 let v = avg(i, j, 2);
@@ -107,7 +132,7 @@ fn ellipse(raw: &[u8], x: usize, y: usize) -> Option<Hit> {
                 xy += w * dx * dy;
             }
         }
-        if !(105.0..=600.).contains(&n) {
+        if n < if wide { 78. } else { 105. } || n > if wide && core > 165. { 850. } else { 600. } {
             return None;
         }
         cx += sx / n;
@@ -119,7 +144,10 @@ fn ellipse(raw: &[u8], x: usize, y: usize) -> Option<Hit> {
     let delta = ((xx - yy).powi(2) + 4. * xy * xy).sqrt();
     let a = ((xx + yy + delta) * 0.5).sqrt();
     let b = ((xx + yy - delta) * 0.5).sqrt();
-    if !(7.5..=15.).contains(&a) || b < a * 0.43 || !b.is_finite() {
+    if !(7.5..=if wide { 17.5 } else { 15. }).contains(&a)
+        || b < a * if wide { 0.32 } else { 0.43 }
+        || !b.is_finite()
+    {
         return None;
     }
     let (sn, cs) = (0.5 * (2. * xy).atan2(xx - yy)).sin_cos();
@@ -142,7 +170,7 @@ fn ellipse(raw: &[u8], x: usize, y: usize) -> Option<Hit> {
             ok += 1
         }
     }
-    if ok < 15 || dark / 24. > core * 0.52 {
+    if ok < if wide { 12 } else { 15 } || dark / 24. > core * if wide { 0.64 } else { 0.52 } {
         return None;
     }
     Some((
@@ -152,6 +180,26 @@ fn ellipse(raw: &[u8], x: usize, y: usize) -> Option<Hit> {
     ))
 }
 
+#[test]
+fn saturated_large_ring() {
+    let mut raw = vec![100u8; 1263 * W];
+    for y in 550..650i32 {
+        for x in 750..850i32 {
+            let r = (x - 800).pow(2) + (y - 600).pow(2);
+            raw[y as usize * W + x as usize] = if r <= 196 {
+                255
+            } else if r <= 400 {
+                25
+            } else {
+                100
+            };
+        }
+    }
+    let hits = oblique(&raw);
+    assert_eq!(hits.len(), 1);
+    assert!((hits[0].0[0] - 800.).abs() < 0.5);
+    assert!(oblique(&vec![255u8; 1263 * W]).is_empty());
+}
 #[test]
 fn rotated_foreshortened_target_and_blank() {
     let mut raw = vec![35u8; 1263 * W];

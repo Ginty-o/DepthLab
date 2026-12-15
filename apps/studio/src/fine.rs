@@ -38,6 +38,15 @@ pub(super) fn row(line: &str, id: u32, tick: u32) -> Result<Option<Pose>> {
     Ok(Some(p))
 }
 pub fn run(root: &Path, args: &[String], adaptive: bool) -> Result<()> {
+    let (args, plane) = if args.len() == 18 {
+        let mut values = [0.; 6];
+        for (a, b) in values.iter_mut().zip(&args[12..]) {
+            *a = b.parse::<f32>()?
+        }
+        (&args[..12], Some(values))
+    } else {
+        (args, None)
+    };
     let [
         take,
         poses,
@@ -54,7 +63,7 @@ pub fn run(root: &Path, args: &[String], adaptive: bool) -> Result<()> {
     ] = args
     else {
         return Err(
-            "--fine TAKE.dlfr TAKE.poses.csv NEW.ply PITCH MIB STRIDE X0 X1 Y0 Y1 Z0 Z1".into(),
+            "--fine TAKE.dlfr TAKE.poses.csv NEW.ply PITCH MIB STRIDE X0 X1 Y0 Y1 Z0 Z1 [CX CY CZ NX NY NZ]".into(),
         );
     };
     let region = Region {
@@ -75,7 +84,7 @@ pub fn run(root: &Path, args: &[String], adaptive: bool) -> Result<()> {
         Path::new(poses),
         Path::new(out),
         region,
-        stride,
+        (stride, plane),
         &Default::default(),
     )
     .map(drop)
@@ -86,9 +95,10 @@ pub fn build(
     poses: &Path,
     out: &Path,
     region: Region,
-    stride: usize,
+    settings: (usize, Option<[f32; 6]>),
     progress: &std::sync::atomic::AtomicUsize,
 ) -> Result<super::viewport::Scene> {
+    let (stride, plane) = settings;
     let dims = region.shape()?;
     if out.extension().is_none_or(|x| x != "ply")
         || ["ply", "png", "fine.txt"]
@@ -109,9 +119,12 @@ pub fn build(
     }
     let model = super::depth::model(root)?;
     let mut native = Native::new(&model, region)?;
+    if let Some(a) = plane {
+        native.orient(a)?
+    }
     let mut pairs = super::live::Pairer::default();
     let mut accepted = 0usize;
-    let mut info = format!("crop {region:?} shape {dims:?} stride {stride}\n");
+    let mut info = format!("crop {region:?} shape {dims:?} stride {stride} plane {plane:?}\n");
     println!("{info}");
     let start = std::time::Instant::now();
     let report = session::replay(File::open(take)?, |_, e| {
@@ -159,7 +172,18 @@ pub fn build(
     );
     mesh.save(out)?;
     let mut scene = super::scan::render(mesh);
-    scene.frame_region(region.min, region.max);
+    if let Some([x, y, z, ..]) = plane {
+        let r = region
+            .min
+            .into_iter()
+            .chain(region.max)
+            .map(f32::abs)
+            .fold(0., f32::max)
+            * 1.42;
+        scene.frame_region([x - r, y - r, z - r], [x + r, y + r, z + r]);
+    } else {
+        scene.frame_region(region.min, region.max);
+    }
     super::depth::save_image(&mut scene, &out.with_extension("png"))?;
     File::create_new(out.with_extension("fine.txt"))?.write_all(info.as_bytes())?;
     println!("{info}");

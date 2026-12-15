@@ -16,6 +16,9 @@ pub struct Assist {
     locked: bool,
 }
 impl Assist {
+    pub fn locked(&self) -> bool {
+        self.locked
+    }
     pub fn map(&self) -> &[V] {
         self.marker.map()
     }

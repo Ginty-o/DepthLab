@@ -157,13 +157,19 @@ impl Panel {
                     self.job = Some(thread::spawn(move || {
                         let poses = if optimize {
                             let dst = out.with_extension("poses.csv");
-                            super::optimize::run(&root, &take, &poses, &dst)
-                                .map_err(|e| e.to_string())?;
+                            super::optimize::run(
+                                &root,
+                                &take,
+                                &poses,
+                                &dst,
+                                poses.to_string_lossy().ends_with(".recovered.csv"),
+                            )
+                            .map_err(|e| e.to_string())?;
                             dst
                         } else {
                             poses
                         };
-                        super::fine::build(&root, &take, &poses, &out, region, 1, &progress)
+                        super::fine::build(&root, &take, &poses, &out, region, (1, None), &progress)
                             .map_err(|e| e.to_string())
                     }));
                     ui.ctx().request_repaint();

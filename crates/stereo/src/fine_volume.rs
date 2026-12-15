@@ -55,6 +55,7 @@ struct Slab {
 }
 pub(crate) struct Fine {
     region: Region,
+    pub(crate) plane: Option<Pose>,
     dims: [u32; 3],
     slabs: Vec<Slab>,
     pipe: ComputePipeline,
@@ -94,6 +95,7 @@ impl Fine {
         }
         Ok(Self {
             region,
+            plane: None,
             dims,
             slabs,
             pipe,
@@ -101,7 +103,11 @@ impl Fine {
         })
     }
     pub fn integrate(&self, q: &Queue, enc: &mut CommandEncoder, m: &Model, pose: Pose) {
-        let view = m.view(pose);
+        let mut view = m.view(pose);
+        if let Some(p) = self.plane {
+            view.offset += view.axes * p.translation.vector;
+            view.axes *= p.rotation.to_rotation_matrix().into_inner();
+        }
         let [w, h, _] = self.dims;
         let mut pass = enc.begin_compute_pass(&Default::default());
         pass.set_pipeline(&self.pipe);
@@ -179,6 +185,9 @@ impl Fine {
         let mut mesh = map.extract();
         for v in &mut mesh.vertices {
             *v += nalgebra::Vector3::from(self.region.min);
+            if let Some(p) = self.plane {
+                *v = p * *v + p.translation.vector;
+            }
         }
         if mesh.faces.is_empty() {
             return Err("no supported surface within crop".into());
