@@ -738,6 +738,9 @@ impl Mesh {
     }
     /// Largest surface by triangle count. Keep the full scan separately.
     pub fn largest(&self) -> Self {
+        self.components(None)
+    }
+    pub fn components(&self, minimum: Option<usize>) -> Self {
         fn root(p: &mut [usize], mut i: usize) -> usize {
             while p[i] != i {
                 p[i] = p[p[i]];
@@ -766,7 +769,10 @@ impl Mesh {
             .faces
             .iter()
             .copied()
-            .filter(|t| Some(root(&mut parents, t[0])) == keep)
+            .filter(|t| {
+                let i = root(&mut parents, t[0]);
+                minimum.map_or(Some(i) == keep, |n| counts[i] >= n)
+            })
             .collect();
         Self {
             vertices: self.vertices.clone(),

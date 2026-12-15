@@ -129,3 +129,7 @@ Markerless remains the default. Choose Auto to detect stickers opportunistically
 ## E124 - D17.16 A and optional smooth mesh
 
 After a completed mesh use Export smooth copy for a separate .smooth.ply and PNG. The viewport and picks retain the original. CLI --smooth-mesh INPUT.ply NEW.ply PITCH accepts native DepthLab XYZ ASCII triangle meshes. Specify the actual voxel pitch in mm. Check with python scripts/surface-check.py INPUT.ply NEW.ply PITCH. Use the original when measuring.
+
+## E125 - D18 mesh quality and CAD verification
+
+Check Detailed live mesh before starting a fresh session for 1.5 mm preview with slower mesh refresh. It resets on project load. Offline --quality-mesh TAKE POSES NEW.ply and --stress-detail TAKE are separate from Finish. See [D18](d18.md) for limitations and commands.

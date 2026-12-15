@@ -305,6 +305,13 @@ impl Studio {
         } else {
             ui.checkbox(&mut self.key_start, "Prepare before Scan tap");
         }
+        ui.add_enabled(
+            self.project.preview.is_none(),
+            eframe::egui::Checkbox::new(
+                &mut self.project.dense_preview,
+                "Detailed live mesh · 1.5 mm",
+            ),
+        );
         ui.checkbox(&mut self.sounds, "Tracking sound alerts");
         let guided = !self.lead && self.limit as u64 == 30;
         if guided {

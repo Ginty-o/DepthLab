@@ -114,6 +114,7 @@ struct Stats {
     conflicts: usize,
     camera: Option<eframe::egui::ColorImage>,
     preview: Option<Arc<super::project::PreviewState>>,
+    dense_preview: bool,
     keep_preview: bool,
     timed_seconds: Option<u32>,
     replay_start: usize,
@@ -239,6 +240,7 @@ fn process(
             m.clone(),
             feed.clone(),
             if old_far == far { map } else { None },
+            stats.lock().unwrap().dense_preview,
         )
     });
     ready.send(())?;
@@ -846,7 +848,7 @@ pub fn rate_test(root: &Path, path: &Path, start: usize) -> Result<()> {
 }
 /// Exercise the same paced worker as live capture, without hardware or storage writes.
 /// Bounce over lit frames, blank three consecutive frames at 5, 15 and 25 seconds.
-pub fn stress(root: &Path, path: &Path) -> Result<()> {
+pub fn stress(root: &Path, path: &Path, dense: bool) -> Result<()> {
     use depthlab_usb::session::{self, Event};
     let mut pairs = Pairer {
         rapid: true,
@@ -871,6 +873,7 @@ pub fn stress(root: &Path, path: &Path) -> Result<()> {
     }
     let stats = Shared::default();
     stats.lock().unwrap().far = 550.;
+    stats.lock().unwrap().dense_preview = dense;
     let (tx, rx) = mpsc::sync_channel(3);
     let (ready, wait) = mpsc::channel();
     let s = stats.clone();
@@ -1088,6 +1091,7 @@ impl Live {
             let mut s = stats.lock().unwrap();
             s.hybrid = project.hybrid;
             s.auto = project.auto;
+            s.dense_preview = project.dense_preview;
             if rapid || matches!(source, Source::Replay(_)) {
                 s.far = project.far;
             }

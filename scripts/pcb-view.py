@@ -19,14 +19,15 @@ if __name__=='__main__':
     encode = runpy.run_path(str(here/'relief-view.py'))['encode']
     tools = runpy.run_path(str(here/'relief-tiles.py'))
     step,stats,ply,out = map(Path,sys.argv[1:5])
-    plane = np.array(sys.argv[5:],float)
+    plane = np.array(sys.argv[5:11],float)
+    finished = sys.argv[11:]==["--finished"]
     d = np.load(stats)
     _,v,f = tools['read'](ply)
     q = (v[:,:3]-plane[:3])@tools['basis'](plane)
     xy = (-q[:,:2]-d['center'])@d['r'].T
     h = -q[:,2]-xy@d['beta'][:2]-d['beta'][2]
     scan = package(np.column_stack([xy[:,0],-xy[:,1],h]),v[:,3:],f,
-                   "1,199 views · 0.05 mm grid · blended color anchored to frame 1482")
+                   "1,199 views · 0.05 mm grid · blended color anchored to frame 1482" + (" · filtered relief" if finished else ""))
     src = np.load(step)
     tri = src['tri'].reshape(-1,3)
     xyz = np.stack([-tri[:,1]-110.45,tri[:,0]-131.675,tri[:,2]-1.4254],axis=1)
@@ -37,8 +38,8 @@ if __name__=='__main__':
     cad = package(xyz,colors,np.arange(len(xyz)),
                   "STEP assembly · 98 solids · orange rings are clearance envelopes")
     template = (here/'relief-view.html').read_text(encoding='utf8')
-    template = template.replace('D15','D16').replace('PCB surface inspection','PCB inspection · scan and CAD')
-    template = template.replace('>Board<','>Measured scan<').replace('>Component<','>STEP model<')
+    template = template.replace('D15','D18' if finished else 'D16').replace('PCB surface inspection','PCB inspection · scan and CAD')
+    template = template.replace('>Board<','>Filtered scan<' if finished else '>Measured scan<').replace('>Component<','>STEP model<')
     template = template.replace('Photo overlay','Color').replace("reset()}","draw()}")
     a = template.index("$('info').textContent=d.n")
     b = template.index("draw()}",a)

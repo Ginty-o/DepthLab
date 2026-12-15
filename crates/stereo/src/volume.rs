@@ -14,6 +14,8 @@ struct Sample {
     last: u32,
     distance2: f32,
     vote: f32,
+    weight: f32,
+    last_weight: f32,
     first: u16,
     baseline: bool,
 }
@@ -46,6 +48,7 @@ pub struct Volume {
     size: f32,
     frames: u32,
     min_votes: u32,
+    quality: bool,
     views: crate::visibility::Views,
     eyes: Option<Vec<V>>,
 }
@@ -59,6 +62,7 @@ impl Volume {
             size,
             frames: 0,
             min_votes: 2,
+            quality: false,
             views: Default::default(),
             eyes: None,
         })
@@ -82,6 +86,9 @@ impl Volume {
     fn get(&self, k: Key) -> Option<f32> {
         let (b, i) = address(k);
         let v = self.blocks.get(&b)?[i];
+        if self.quality && v.weight < 0.32 {
+            return None;
+        }
         if self.eyes.is_some() && (!v.baseline || v.n < 6) {
             return None;
         }
@@ -89,6 +96,27 @@ impl Volume {
     }
     /// One vote per voxel per view, in grid units. Positive faces the observing camera.
     pub fn integrate(&mut self, pose: Pose, points: &[V]) -> Result<()> {
+        self.accumulate(pose, points, None)
+    }
+    pub fn integrate_quality(
+        &mut self,
+        pose: Pose,
+        m: &Model,
+        points: &[crate::Point],
+        far: f32,
+    ) -> Result<()> {
+        if self.frames > 0 && !self.quality {
+            return Err("mixed fusion modes".into());
+        }
+        self.quality = true;
+        self.min_votes = 3;
+        let (p, w) = crate::quality::filter(m, points, far);
+        self.accumulate(pose, &p, Some(&w))
+    }
+    fn accumulate(&mut self, pose: Pose, points: &[V], weights: Option<&[f32]>) -> Result<()> {
+        if self.quality != weights.is_some() {
+            return Err("mixed fusion modes".into());
+        }
         if let Some(eyes) = &mut self.eyes {
             if eyes.len() >= u16::MAX as usize {
                 return Err("camera limit".into());
@@ -99,7 +127,7 @@ impl Volume {
         self.frames += 1;
         let z = pose * V::z();
         let eye = pose.translation.vector / self.size;
-        for &p in points {
+        for (idx, &p) in points.iter().enumerate() {
             if p.z <= 0. || !p.iter().all(|a| a.is_finite()) {
                 continue;
             }
@@ -129,7 +157,17 @@ impl Volume {
                     if distance2 > s.distance2 || (distance2 == s.distance2 && d >= s.vote) {
                         continue;
                     }
-                    s.d += (d - s.vote) / s.n as f32;
+                    if weights.is_none() {
+                        s.d += (d - s.vote) / s.n as f32;
+                    } else {
+                        let prior = (s.weight - s.last_weight).max(0.);
+                        s.d = if prior > 0.001 {
+                            (s.d * s.weight - s.vote * s.last_weight) / prior
+                        } else {
+                            0.
+                        };
+                        s.weight = prior;
+                    }
                 } else {
                     if let Some(eyes) = &self.eyes {
                         if s.n == 0 {
@@ -143,7 +181,19 @@ impl Volume {
                     }
                     s.last = self.frames;
                     s.n += 1;
-                    s.d += (d - s.d) / s.n as f32;
+                    if weights.is_none() {
+                        s.d += (d - s.d) / s.n as f32;
+                    }
+                }
+                if let Some(weights) = weights {
+                    let robust = if s.weight >= 2. {
+                        1. / (1. + ((d - s.d) / 1.5).powi(2))
+                    } else {
+                        1.
+                    };
+                    s.last_weight = weights[idx] * robust;
+                    s.weight += s.last_weight;
+                    s.d += (d - s.d) * s.last_weight / s.weight;
                 }
                 s.distance2 = distance2;
                 s.vote = d;
@@ -170,6 +220,7 @@ impl Volume {
             size,
             blocks: HashMap::new(),
             frames: 2,
+            quality: false,
             min_votes: 2,
             views: Default::default(),
             eyes: None,
@@ -191,11 +242,12 @@ impl Volume {
         };
         Ok(())
     }
-    pub(crate) fn extract(&self) -> Mesh {
+    fn edges(&self) -> Vec<(Key, usize, bool)> {
         let mut edges = Vec::new();
         for (&key, b) in &self.blocks {
             for (i, s) in b.iter().enumerate() {
                 if s.n < self.frames.min(self.min_votes)
+                    || (self.quality && s.weight < 0.32)
                     || s.d.abs() > 2.
                     || (self.eyes.is_some() && (!s.baseline || s.n < 6))
                 {
@@ -213,6 +265,48 @@ impl Volume {
             }
         }
         edges.sort_unstable();
+        edges
+    }
+    pub(crate) fn extract(&self) -> Mesh {
+        self.triangulate(self.edges(), |k| self.get(k))
+    }
+    /// Consume fusion accumulators before allocating the output mesh.
+    pub fn frozen_mesh(mut self, model: &Model) -> Result<(Mesh, [usize; 3])> {
+        if !self.quality || self.eyes.is_some() {
+            return Err("expected quality volume".into());
+        }
+        let edges = self.edges();
+        let n = self.frames.min(self.min_votes);
+        let mut stats = [0; 3];
+        let frozen: HashMap<_, _> = self
+            .blocks
+            .drain()
+            .map(|(k, b)| {
+                let block = crate::frozen::Frozen::pack(
+                    |i| {
+                        let s = b[i];
+                        (s.n >= n && s.weight >= 0.32).then_some(s.d)
+                    },
+                    &mut stats,
+                );
+                (k, block)
+            })
+            .collect();
+        let mut mesh = self.triangulate(edges, |k| {
+            let (key, i) = address(k);
+            frozen.get(&key)?.get(i)
+        });
+        let r = model.axes.cast::<f32>();
+        for v in &mut mesh.vertices {
+            *v = r * *v
+        }
+        Ok((mesh, stats))
+    }
+    fn triangulate(
+        &self,
+        edges: Vec<(Key, usize, bool)>,
+        get: impl Fn(Key) -> Option<f32>,
+    ) -> Mesh {
         let mut ids = HashMap::new();
         let mut vertices = vec![];
         let mut faces = vec![];
@@ -229,8 +323,7 @@ impl Volume {
                 *ids.entry(c).or_insert_with(|| {
                     let mut ds = [0.; 8];
                     for (i, d) in ds.iter_mut().enumerate() {
-                        let Some(val) =
-                            self.get(std::array::from_fn(|j| c[j] + ((i >> j) & 1) as i32))
+                        let Some(val) = get(std::array::from_fn(|j| c[j] + ((i >> j) & 1) as i32))
                         else {
                             return usize::MAX;
                         };
@@ -265,7 +358,14 @@ impl Volume {
                 quad.reverse()
             }
             let [i, j, k, l] = quad;
-            faces.extend([[i, j, k], [i, k, l]]);
+            if self.quality
+                && (vertices[i] - vertices[k]).norm_squared()
+                    > (vertices[j] - vertices[l]).norm_squared()
+            {
+                faces.extend([[i, j, l], [j, k, l]]);
+            } else {
+                faces.extend([[i, j, k], [i, k, l]]);
+            }
         }
         Mesh { vertices, faces }.compact()
     }
@@ -284,6 +384,41 @@ impl Volume {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn quality_vote_replacement_and_temporal_outlier() {
+        let mut map = Volume::new(1.).unwrap();
+        map.quality = true;
+        map.min_votes = 3;
+        let p = V::new(0., 0., 300.);
+        for _ in 0..4 {
+            map.accumulate(
+                Pose::identity(),
+                &[V::new(0.15, 0., 301.), p],
+                Some(&[0.5, 1.]),
+            )
+            .unwrap();
+        }
+        let (k, i) = address([0, 0, 300]);
+        let s = map.blocks[&k][i];
+        assert_eq!(s.n, 4);
+        assert_eq!(s.weight, 4.);
+        assert!(s.d.abs() < 1e-6);
+        map.accumulate(Pose::identity(), &[V::new(0., 0., 302.)], Some(&[1.]))
+            .unwrap();
+        let d = map.get([0, 0, 300]).unwrap();
+        assert!(d > 0. && d < 0.2);
+        assert!(map.integrate(Pose::identity(), &[p]).is_err());
+    }
+    #[test]
+    fn reject_small_islands_without_dropping_other_objects() {
+        let m = Mesh {
+            vertices: vec![V::zeros(); 11],
+            faces: vec![[0, 1, 2], [2, 1, 3], [4, 5, 6], [7, 8, 9], [8, 9, 10]],
+        };
+        let c = m.components(Some(2));
+        assert_eq!(c.faces.len(), 4);
+        assert_eq!(c.vertices.len(), 8);
+    }
     #[test]
     fn baseline_rejects_stationary_sheet() {
         let mut v = Volume::new(1.).unwrap();

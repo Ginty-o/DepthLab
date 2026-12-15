@@ -74,7 +74,7 @@ pub fn cli(root: &Path, args: &[String]) -> Result<()> {
  [arg,take,stride,out] if arg=="--marker-track"||arg=="--marker-windows"=>crate::marker_track::run(root,Path::new(take),stride.parse()?,Path::new(out),arg=="--marker-windows")?,
  [arg,dir] if arg=="--board-motion"=>depthlab_stereo::markers::board_motion(&model(root)?,Path::new(dir))?,
  [arg,take,src,out] if arg=="--hybrid"=>crate::hybrid::run(root,Path::new(take),(src!="-").then(||Path::new(src)),Path::new(out),true,false)?,
- [arg,take,src,out] if arg=="--marker-mesh"||arg=="--mesh-poses"||arg=="--shadow-mesh"||arg=="--consistent-mesh"=>crate::scan::pose_mesh(root,Path::new(take),Path::new(src),Path::new(out),arg=="--marker-mesh",arg=="--shadow-mesh",arg=="--consistent-mesh")?,
+ [arg,take,src,out] if arg=="--marker-mesh"||arg=="--mesh-poses"||arg=="--shadow-mesh"||arg=="--consistent-mesh"||arg=="--quality-mesh"=>crate::scan::pose_mesh(root,Path::new(take),Path::new(src),Path::new(out),arg=="--marker-mesh",arg=="--shadow-mesh",arg)?,
  [arg,tail @ ..] if arg=="--photo-stack"=>crate::photo_stack::run(root,tail)?,
  [arg] if arg=="--detail-bench"=>depthlab_stereo::detail_bench::run()?,
  [arg,tail @ ..] if matches!(arg.as_str(),"--fine"|"--refine"|"--relief")=>crate::fine::run(root,tail,arg!="--fine",arg=="--relief")?,
@@ -95,7 +95,7 @@ pub fn cli(root: &Path, args: &[String]) -> Result<()> {
  [arg,path,out,pitch] if arg=="--smooth-mesh"=>crate::fair::run(root,Path::new(path),Path::new(out),pitch.parse()?)?,
 [arg,path,out] if arg=="--mesh"=>{let (msg,_)=crate::scan::build(root,Path::new(path),Path::new(out))?;println!("{msg}");}
         [arg,path,start] if arg=="--rate-test"=> crate::live::rate_test(root,Path::new(path),start.parse()?)?,
-        [arg,path] if arg=="--stress-scan"=>crate::live::stress(root, Path::new(path))?,
+        [arg,path] if arg=="--stress-scan"||arg=="--stress-detail"=>crate::live::stress(root, Path::new(path),arg=="--stress-detail")?,
         [arg, path] if arg == "--replay-depth" => crate::live::audit(root, Path::new(path),false,None)?,
 [arg,path] if arg=="--replay-hybrid"=>crate::live::audit(root,Path::new(path),true,None)?,
 [arg,path,out,start,end] if arg=="--score-gap"=>crate::live::audit_range(root,Path::new(path),false,Some(Path::new(out)),Some(start.parse()?..end.parse()?),false)?,
@@ -166,7 +166,7 @@ pub fn cli(root: &Path, args: &[String]) -> Result<()> {
             );
             depthlab_stereo::export(Path::new(dest), &p)?;
         }
-        _ => return Err("Use --smooth-mesh INPUT.ply NEW.ply PITCH, --score-auto TAKE NEW.csv, --score-gap TAKE NEW.csv FIRST END, --optimize-model TAKE POSES NEW.csv, --photo-stack TAKE POSES NEW_DIR CX CY CZ NX NY NZ, --score-markerless TAKE NEW.csv, --score TAKE NEW.csv, --recover TAKE BASE.poses.csv NEW.csv, --optimize-anchored TAKE POSES NEW.csv, --consistent-mesh TAKE POSES NEW.ply, --shadow-mesh TAKE POSES NEW.ply, --mesh-poses TAKE POSES NEW.ply, --marker-mesh TAKE GEOMETRY NEW.ply, --hybrid TAKE POSES_OR_DASH NEW.csv, --replay-hybrid TAKE, --optimize TAKE POSES NEW.csv, --marker-track TAKE STRIDE NEW.csv, --marker-windows TAKE STRIDE NEW.csv, --board-motion DIR, --relief or --refine TAKE POSES NEW.ply PITCH MIB STRIDE X0 X1 Y0 Y1 Z0 Z1, --stress-scan FILE, --mesh FILE NEW.ply, --rate-test FILE FIRST, --cloud FILE INDEX NEW.ply, --stationary FILE FIRST NEW.ply, --preview FILE INDEX NEW.png, --benchmark FILE INDEX, --replay-depth FILE or --board-check CSV...".into()),
+        _ => return Err("Use --smooth-mesh INPUT.ply NEW.ply PITCH, --score-auto TAKE NEW.csv, --score-gap TAKE NEW.csv FIRST END, --optimize-model TAKE POSES NEW.csv, --photo-stack TAKE POSES NEW_DIR CX CY CZ NX NY NZ, --score-markerless TAKE NEW.csv, --score TAKE NEW.csv, --recover TAKE BASE.poses.csv NEW.csv, --optimize-anchored TAKE POSES NEW.csv, --quality-mesh TAKE POSES NEW.ply, --consistent-mesh TAKE POSES NEW.ply, --shadow-mesh TAKE POSES NEW.ply, --mesh-poses TAKE POSES NEW.ply, --marker-mesh TAKE GEOMETRY NEW.ply, --hybrid TAKE POSES_OR_DASH NEW.csv, --replay-hybrid TAKE, --optimize TAKE POSES NEW.csv, --marker-track TAKE STRIDE NEW.csv, --marker-windows TAKE STRIDE NEW.csv, --board-motion DIR, --relief or --refine TAKE POSES NEW.ply PITCH MIB STRIDE X0 X1 Y0 Y1 Z0 Z1, --stress-detail FILE, --stress-scan FILE, --mesh FILE NEW.ply, --rate-test FILE FIRST, --cloud FILE INDEX NEW.ply, --stationary FILE FIRST NEW.ply, --preview FILE INDEX NEW.png, --benchmark FILE INDEX, --replay-depth FILE or --board-check CSV...".into()),
     }
     Ok(())
 }

@@ -19,7 +19,7 @@ def holes(image,s=10):
  return np.array(out)
 
 
-def compare(file, reference, plane, dest):
+def compare(file, reference, plane, dest, fixed=None):
     with open(file) as f:
         for line in f:
             if line.startswith('element vertex'):
@@ -43,6 +43,10 @@ def compare(file, reference, plane, dest):
         raise ValueError("unreliable mounting hole alignment")
     print("center",center,"rotation deg",np.degrees(np.arctan2(r[0,1],r[0,0])),
           "anchor residuals",np.linalg.norm(ref@r+center-det[:,:2],axis=1).round(3))
+    if fixed is not None:
+        fit = np.load(fixed)
+        center, r = fit["center"], fit["r"]
+        print("using frozen XY and vertical datum",fixed)
     local = (np.column_stack([x,y])-center)@r.T
     i,j = np.rint(local*20+[600,700]).astype(int).T
     inside = (i>=0)&(i<1201)&(j>=0)&(j<1401)
@@ -57,6 +61,9 @@ def compare(file, reference, plane, dest):
         beta = np.linalg.lstsq(design[mask],z[mask],rcond=None)[0]
         diff = z-design@beta
         mask = (zones==97)&(abs(diff)<.25)
+    if fixed is not None:
+        beta=fit["beta"]
+        diff=z-design@beta
     print('datum',beta)
     g = np.full(ids.shape,np.nan)
     g[j,i] = diff
@@ -77,4 +84,4 @@ def compare(file, reference, plane, dest):
 
 
 if __name__=='__main__':
-    compare(sys.argv[1],sys.argv[2],np.array(sys.argv[4:],float),sys.argv[3])
+    compare(sys.argv[1],sys.argv[2],np.array(sys.argv[4:10],float),sys.argv[3],*sys.argv[10:])

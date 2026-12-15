@@ -255,3 +255,7 @@ Retain independent depth validation and all nominal slots even when the active i
 ## E124 - D17.16 A and optional smooth mesh
 
 Keep smoothing opt-in. Recovered alignment cannot explain artifacts present before the first loss. Strict multi-view filtering removes substantial box coverage. Do not silently fill holes. Tighten the first smoothing trial because the full scene upper tail got worse.
+
+## E125 - D18 mesh quality and CAD verification
+
+Keep quality replay and dense preview optional. The stricter reconstruction lost real surfaces. Use fixed original PCB registration, matching support, and protect coherent ridges even though smoothing across them improves flat-region scores. Keep CAD out of reconstruction. See [D18](d18.md).

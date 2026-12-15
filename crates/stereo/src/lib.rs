@@ -2,6 +2,7 @@
 pub mod detail_bench;
 mod ellipse;
 mod fine_volume;
+mod frozen;
 pub mod gpu;
 pub mod hybrid;
 mod marker_windows;
@@ -10,6 +11,7 @@ mod matching;
 pub mod native;
 #[cfg(test)]
 mod phase_test;
+mod quality;
 mod relief;
 pub mod stripe;
 mod surface;

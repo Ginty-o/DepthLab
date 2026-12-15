@@ -14,6 +14,7 @@ pub struct PreviewState {
 }
 #[derive(Clone)]
 pub struct Project {
+    pub dense_preview: bool,
     pub preview: Option<std::sync::Arc<PreviewState>>,
     pub takes: Vec<PathBuf>,
     pub voxel: f32,
@@ -25,6 +26,7 @@ pub struct Project {
 impl Default for Project {
     fn default() -> Self {
         Self {
+            dense_preview: false,
             takes: vec![],
             preview: None,
             voxel: 1.,
@@ -90,6 +92,7 @@ impl Project {
             _ => return Err("unknown project".into()),
         };
         let mut p = Self {
+            dense_preview: false,
             takes: vec![],
             preview: None,
             voxel: size.parse()?,

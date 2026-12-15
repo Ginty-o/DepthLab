@@ -181,3 +181,7 @@ Live and rebuild use Tracker::natural for markerless Rapid. See tracking/natural
 ## E124 - D17.16 A and optional smooth mesh
 
 crates/stereo/src/surface.rs projects bounded vertex changes onto original normals over a two-ring neighborhood. Lock sharp or open edges and non-manifold edges, limit motion to a quarter voxel and local edge limits, revert collapsed or inverted faces. apps/studio/src/fair.rs saves a separate copy and PNG from the original viewpoint.
+
+## E125 - D18 mesh quality and CAD verification
+
+Stereo quality estimates per-ray support, volume accumulates robust weights and frozen stores supported distances for extraction. Studio fusion remains independent of tracking. The offline Python relief finisher consumes only a tiled mesh and plane. CAD enters in separate scoring scripts. See [D18](d18.md).

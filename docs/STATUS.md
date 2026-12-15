@@ -1,6 +1,10 @@
 # Handoff · 2026-12-15
 
-## Current handoff - E124
+## Current handoff - E125
+
+[D18](d18.md) offline quality replay, optional dense live mesh and fixed STEP comparison. Build target/release/depthlab-studio-d18final.exe. Open local/D18.html. Physical 0.05 mm unverified. Keep quality opt-in due to coverage loss. No hardware session. Next measure a known step and compare near-field static versus motion.
+
+## Previous handoff - E124
 
 D17.16 Test A on hardware recovered but missed the tracking target. See E124. Investigate geometry before first tracking loss and progressively fuse known-good views. Current build target/release/depthlab-studio-d1716.exe adds optional smooth export only. Compare local/D1716-A.html. No Test B yet.
 

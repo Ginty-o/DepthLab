@@ -299,7 +299,7 @@ pub fn reconstruct(
                 &mut gpu,
                 project.voxel,
                 project.far,
-                true,
+                "--consistent-mesh",
             )?;
             map = rebuilt;
             if accepted > total {
@@ -437,11 +437,11 @@ fn reintegrate(
     gpu: &mut Preview,
     voxel: f32,
     far: f32,
-    consistent: bool,
+    mode: &str,
 ) -> Result<(Volume, usize)> {
     let mut rows = text.lines().skip(1);
     let mut map = Volume::new(voxel)?;
-    if consistent {
+    if mode == "--consistent-mesh" {
         map.require_baseline()
     }
     let mut pairs = super::live::Pairer::default();
@@ -453,9 +453,13 @@ fn reintegrate(
             let line = rows.next().ok_or("missing hybrid pose")?;
             if let Some(pose) = super::fine::row(line, p.left.id, p.left.tick)? {
                 let points = gpu.compute(model, &p.left.data, &p.right.data)?;
-                let mut cloud = rectified(model, &points);
-                cloud.retain(|v| v.z <= far);
-                map.integrate(pose, &cloud)?;
+                if mode == "--quality-mesh" {
+                    map.integrate_quality(pose, model, &points, far)?;
+                } else {
+                    let mut cloud = rectified(model, &points);
+                    cloud.retain(|v| v.z <= far);
+                    map.integrate(pose, &cloud)?;
+                }
                 accepted += 1;
             }
         }
@@ -476,7 +480,7 @@ pub fn pose_mesh(
     out: &Path,
     marker_only: bool,
     shadow: bool,
-    consistent: bool,
+    mode: &str,
 ) -> Result<()> {
     if out.with_extension("object.ply").exists()
         || out.with_extension("object.png").exists()
@@ -506,9 +510,16 @@ pub fn pose_mesh(
         &mut gpu,
         1.,
         550.,
-        consistent,
+        mode,
     )?;
-    let mesh = map.mesh(&model);
+    let mesh = if mode == "--quality-mesh" {
+        let (mesh, tiles) = map.frozen_mesh(&model)?;
+        println!("empty / planar / full tiles {tiles:?}");
+        println!("before pruning {}", mesh.faces.len());
+        mesh.components(Some(256))
+    } else {
+        map.mesh(&model)
+    };
     println!(
         "pose table · {n} integrated frames, {} triangles",
         mesh.faces.len()
