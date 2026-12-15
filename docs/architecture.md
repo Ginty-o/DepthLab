@@ -117,3 +117,7 @@ ScanLimit selects a bounded active duration. Project stores a RAM-only preview c
 ## E103 · Live fusion and projection
 
 Studio navigation owns path segments and the current depth inset. Stereo View maps native mesh coordinates through the rectification basis and inverse pose into upright scanner pixels. Orbit changes only display. Studio fusion runs a separate 2.5-unit TSDF worker behind a two-job nonblocking channel, sampling every third point on selected locked frames. It publishes after two integrations, then every fifth and at finish. The project can cache a volume for resume. The full rebuild reads verified recordings independently of preview backpressure.
+
+## E104 - Detailed reconstruction
+
+Live depth uses the existing two GPU passes in each direction. Studio scan rebuild requests five with Preview::detailed. Extra matches are evaluated only for unresolved pixels after the original passes, with tighter score and neighborhood thresholds. All passes run on the GPU. A per-voxel distance and current-frame vote allow a better ray from the same frame to replace an earlier vote. Normals are derived for display in Studio only.

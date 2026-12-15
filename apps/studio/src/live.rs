@@ -746,6 +746,22 @@ pub fn audit(root: &Path, path: &Path) -> Result<()> {
         None,
     )?;
     let s = stats.lock().unwrap();
+    if let Some(mut scene) = s.fusion.lock().unwrap().surface.take()
+        && let Some(view) = s.view
+    {
+        scene.scanner_view(view);
+        let mut times = Vec::new();
+        for _ in 0..30 {
+            let start = Instant::now();
+            std::hint::black_box(scene.render(960, 540));
+            times.push(start.elapsed().as_secs_f32() * 1000.);
+        }
+        times.sort_by(f32::total_cmp);
+        println!(
+            "CPU raster 960x540 median {:.2} p95 {:.2} ms",
+            times[15], times[28]
+        );
+    }
     if s.good == 0 {
         return Err("No usable depth".into());
     }
@@ -1098,9 +1114,9 @@ impl Live {
                     .load_texture("instant depth", img, TextureOptions::NEAREST),
             );
         }
-        let (scene, count, err) = {
+        let (scene, count, revisions, err) = {
             let mut f = feed.lock().unwrap();
-            (f.surface.take(), f.frames, f.error.clone())
+            (f.surface.take(), f.frames, f.revisions, f.error.clone())
         };
         if let Some(surface) = scene {
             if let Some(old) = &mut self.fused {
@@ -1123,7 +1139,10 @@ impl Live {
                         "Tracking interrupted"
                     });
                     ui.small("Gold arrow = camera · inset = live depth");
-                    ui.label(format!("{} poses · {} fused views", track.locked, count));
+                    ui.label(format!(
+                        "{} poses · {} fused views · {revisions} updates",
+                        track.locked, count
+                    ));
                     if !final_mesh && self.fused.is_some() {
                         ui.checkbox(&mut self.use_fused, "Live fused mesh");
                     }

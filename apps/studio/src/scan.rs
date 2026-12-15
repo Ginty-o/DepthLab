@@ -47,7 +47,7 @@ pub fn reconstruct(
         }
     }
     let model = super::depth::model(root)?;
-    let mut gpu = Preview::new()?;
+    let mut gpu = Preview::detailed()?;
     let mut tracker = Tracker::default();
     let mut map = Volume::new(project.voxel)?;
     let mut all = vec![];
@@ -209,6 +209,14 @@ pub fn reconstruct(
     Ok((msg, scene))
 }
 pub(super) fn render(mesh: depthlab_stereo::tracking::Mesh) -> super::viewport::Scene {
+    // Area-weighted normals affect only shading, never exported geometry.
+    let mut normals: Vec<_> = mesh.vertices.iter().map(|p| p * 0.).collect();
+    for &[i, j, k] in &mesh.faces {
+        let n = (mesh.vertices[j] - mesh.vertices[i]).cross(&(mesh.vertices[k] - mesh.vertices[i]));
+        for v in [i, j, k] {
+            normals[v] += n;
+        }
+    }
     let mut scene = super::viewport::Scene::new(
         mesh.vertices
             .into_iter()
@@ -219,6 +227,10 @@ pub(super) fn render(mesh: depthlab_stereo::tracking::Mesh) -> super::viewport::
             })
             .collect(),
     );
+    scene.normals = normals
+        .into_iter()
+        .map(|n| n.try_normalize(1e-8).unwrap_or_default().into())
+        .collect();
     scene.faces = mesh.faces;
     scene
 }

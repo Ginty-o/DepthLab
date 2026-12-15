@@ -506,3 +506,9 @@ The 30 s recording verified continuous stereo across a frozen display. Project a
 ## E103 · Preview, relocalization and can test
 
 See [measurements](volume.md). Replayed E102 extended take with --replay-depth at 40 Hz. 1199 accepted, zero dropped or lost, live fusion 300 integrations, 61 revisions, zero skipped, 96390 triangles. --stress-scan on E103 processed 1200 paced pairs, 1190 tracked, 9 injected losses, 3 returns, no drops, p95 23.75 ms. Synthetic pose projection checked upright pixels after rotation and translation. Independent synthetic diameter 46 recovered within 0.00001. Release build, format, strict workspace Clippy and 108 workspace tests passed. Physical button pause and revised live projection still need supervised validation.
+
+## E104 - Synthetic and replay checks
+
+No hardware access. See [volume](volume.md) for the can fixture. Run cargo test -p depthlab-stereo --locked detailed_recovers -- --ignored --nocapture on the GPU test host. Dim stereo produced 37994 of 37994 correct within half a disparity pixel. Blank images produced zero points. Alternating sampling on the compressed synthetic plane defeated the first neighborhood test (2219 of 3002 correct). Comparing same-phase neighbors recovered 19597 of 20380 within a pixel. Remaining outliers mean this is not a per-point accuracy guarantee.
+
+Synthetic TSDF test with known translations and a radius-30 cylinder gave 0.00673 native radial p95 error and preserved a deliberately missing strip. Reverse-order voting and unrelated held-out depths are covered by tests. Clean E102 replay at 40 Hz gave 1199 accepted, 0 dropped, 300 integrated, 150 revisions, 96476 triangles, no skipped jobs. Last mesh CPU raster median 11.53 ms, p95 12.59 ms. Stress with E103 real data plus three simulated interruptions recovered all three, 1190 tracked of 1200, 9 blank frames lost, zero drops, processing p95 24.96 ms. Not an end-to-end display benchmark.

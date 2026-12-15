@@ -1,6 +1,10 @@
 # Handoff · 2026-12-15
 
-## Current handoff - E103
+## Current handoff - E104
+
+D10.1 to D10.4 implemented and checked offline. See [can benchmark](volume.md) and [synthetic tests](experiments.md). Workspace tests 110 passed plus explicit GPU check. Relaunch Studio normally before the next supervised check. Need a new scene to validate generalization and live viewport behavior. An actual diameter and a matte paper wrap comparison would distinguish size bias from coverage. Keep factory cooling and existing optical limits.
+
+## E103
 
 [Can replay, tracking and live fusion](volume.md). One supervised USB take completed and both lights went out. The still-open Studio may be the previous build. Relaunch normally before another supervised scan. Current release adds calibrated scanner view and foreground weighting validated offline. Do not infer dimensional accuracy or surface completeness from acceptance. Next priorities are missing foreground depth, independent scene validation and reliable cross-take registration. See [Studio](studio.md) for preview recording semantics.
 

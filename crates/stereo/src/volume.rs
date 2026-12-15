@@ -12,6 +12,8 @@ struct Sample {
     d: f32,
     n: u32,
     last: u32,
+    distance2: f32,
+    vote: f32,
 }
 fn address(k: Key) -> (Key, usize) {
     let [x, y, z] = k.map(|a| (a & 7) as usize);
@@ -70,16 +72,25 @@ impl Volume {
                     .entry(key)
                     .or_insert_with(|| Box::new([Sample::default(); 512]));
                 let s = &mut b[i];
-                if s.last == self.frames {
-                    continue;
-                }
-                let d = (surface - vec(k)).dot(&z);
+                let offset = surface - vec(k);
+                let d = offset.dot(&z);
                 if d.abs() > 3. {
                     continue;
                 }
-                s.last = self.frames;
-                s.n += 1;
-                s.d += (d - s.d) / s.n as f32;
+                // Prefer the ray nearest the voxel center, independent of raster order.
+                let distance2 = (offset - ray * offset.dot(&ray)).norm_squared();
+                if s.last == self.frames {
+                    if distance2 > s.distance2 || (distance2 == s.distance2 && d >= s.vote) {
+                        continue;
+                    }
+                    s.d += (d - s.vote) / s.n as f32;
+                } else {
+                    s.last = self.frames;
+                    s.n += 1;
+                    s.d += (d - s.d) / s.n as f32;
+                }
+                s.distance2 = distance2;
+                s.vote = d;
             }
         }
         Ok(())
@@ -185,6 +196,54 @@ impl Volume {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn curved_sheet_keeps_unobserved_strip_open() {
+        // A partial cylinder at known poses, intentionally missing a 12-unit band.
+        let mut volume = Volume::new(1.).unwrap();
+        let mut points = Vec::new();
+        for j in -40..=40 {
+            for i in -100..=100 {
+                let x = i as f32 * 0.2;
+                if x.abs() < 6. {
+                    continue;
+                }
+                points.push(V::new(
+                    x,
+                    j as f32 * 0.5,
+                    280. - (30_f32.powi(2) - x * x).sqrt(),
+                ));
+            }
+        }
+        for shift in [-5., 0., 5.] {
+            let pose = Pose::new(V::x() * shift, V::zeros());
+            let cloud: Vec<_> = points.iter().map(|p| p - pose.translation.vector).collect();
+            volume.integrate(pose, &cloud).unwrap();
+        }
+        let mesh = volume.extract();
+        assert!(mesh.faces.len() > 1000);
+        let mut errors: Vec<_> = mesh
+            .vertices
+            .iter()
+            .map(|p| {
+                assert!(p.x.abs() > 4.);
+                (p.x.hypot(p.z - 280.) - 30.).abs()
+            })
+            .collect();
+        errors.sort_by(f32::total_cmp);
+        println!("known cylinder p95 {}", errors[errors.len() * 95 / 100]);
+        assert!(errors[errors.len() * 95 / 100] < 0.25);
+    }
+    #[test]
+    fn nearest_ray_is_order_independent() {
+        let mut v = Volume::new(1.).unwrap();
+        let mut p = [V::new(0.40, 0., 100.4), V::new(0., 0., 100.1)];
+        for _ in 0..3 {
+            v.integrate(Pose::identity(), &p).unwrap();
+            assert!((v.get([0, 0, 100]).unwrap() - 0.1).abs() < 1e-4);
+            p.reverse();
+        }
+        assert_eq!(v.blocks[&[0, 0, 12]][256].n, 3);
+    }
     #[test]
     fn opposite_surfaces_and_unknown_space() {
         let mut v = Volume::new(1.).unwrap();

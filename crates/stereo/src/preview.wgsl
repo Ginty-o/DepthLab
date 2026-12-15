@@ -6,14 +6,18 @@ fn main(@builtin(global_invocation_id) id:vec3u){
  let x=i32(id.x);
  let y=i32(id.y)*2;
  let rev=(id.z%2u)==1u;
- let slope=id.z>=2u;
+ let layer=id.z/2u;
+ let slope=layer==1u;
+ // A 2:1 local compression in the other eye becomes 1:2 on reverse search.
+ let dx=select(2,select(1,4,rev==(layer==2u)),layer==2u||layer==3u);
+ let variance=select(2500.,625.,layer==4u);
  // dy=2 steps and disparity gradient -1.5. Reverse changes the shift sign.
  let stride=1536+select(0,select(3,-3,rev),slope);
  let i=y*768+x;
  let n=768*632;
  let dst=i/1536*768+x+i32(id.z)*(n/2);
  output[dst]=vec2f(0.);
- let limit=min(500,select(x,767-x,rev)-select(4,10,slope));
+ let limit=min(500,select(x,767-x,rev)-select(4,10,slope||dx==4));
  if(y<4||y>=628||x<4||x>763||limit<=66){return;}
  let a=i+select(0,n,rev);
  let b=i+select(n,0,rev);
@@ -28,7 +32,7 @@ fn main(@builtin(global_invocation_id) id:vec3u){
   sq+=p*p;
  }
  let varl=25.*sq-sum*sum;
- if(varl<2500.){return;}
+ if(varl<variance){return;}
  var best=-1.;
  var second=-1.;
  var bd=0;
@@ -42,7 +46,7 @@ fn main(@builtin(global_invocation_id) id:vec3u){
   var xy=0.;
   var low=256.;
   for(var k=0;k<25;k++){
-   let v=input[c+(k/5-2)*stride+(k%5-2)*2];
+   let v=input[c+(k/5-2)*stride+(k%5-2)*dx];
    low=min(low,v);
    sy+=v;
    yy+=v*v;
@@ -50,7 +54,7 @@ fn main(@builtin(global_invocation_id) id:vec3u){
   }
   let vary=25.*yy-sy*sy;
   var score=-1.;
-  if(low>=0. && vary>=2500.){score=(25.*xy-sum*sy)*inverseSqrt(varl*vary);}
+  if(low>=0. && vary>=variance){score=(25.*xy-sum*sy)*inverseSqrt(varl*vary);}
   if(d==bd+1){right=score;}
   if(score>best){
     if(d-bd>2){second=max(second,best);}

@@ -17,7 +17,7 @@ pub struct Preview {
     output: Buffer,
     read: Buffer,
     pub name: String,
-    slopes: bool,
+    passes: u32,
 }
 const BYTES: u64 = (W * H * 8) as u64;
 impl Preview {
@@ -25,6 +25,12 @@ impl Preview {
         Self::with_slopes(true)
     }
     pub fn with_slopes(slopes: bool) -> Result<Self> {
+        Self::create(if slopes { 2 } else { 1 })
+    }
+    pub fn detailed() -> Result<Self> {
+        Self::create(5)
+    }
+    fn create(passes: u32) -> Result<Self> {
         let instance = Instance::default();
         let adapter = pollster::block_on(instance.request_adapter(&RequestAdapterOptions {
             power_preference: PowerPreference::HighPerformance,
@@ -54,7 +60,7 @@ impl Preview {
             })
         };
         let input = buf(BufferUsages::STORAGE | BufferUsages::COPY_DST, BYTES);
-        let size = if slopes { BYTES * 2 } else { BYTES };
+        let size = BYTES * u64::from(passes);
         let output = buf(BufferUsages::STORAGE | BufferUsages::COPY_SRC, size);
         let read = buf(BufferUsages::COPY_DST | BufferUsages::MAP_READ, size);
         let bind = device.create_bind_group(&BindGroupDescriptor {
@@ -80,7 +86,7 @@ impl Preview {
             output,
             read,
             name,
-            slopes,
+            passes,
         })
     }
     pub fn compute(&mut self, m: &Model, left: &[u8], right: &[u8]) -> Result<Vec<Point>> {
@@ -96,7 +102,7 @@ impl Preview {
             let mut p = enc.begin_compute_pass(&Default::default());
             p.set_pipeline(&self.pipeline);
             p.set_bind_group(0, &self.bind, &[]);
-            p.dispatch_workgroups(W as u32 / 64, H as u32 / 2, if self.slopes { 4 } else { 2 });
+            p.dispatch_workgroups(W as u32 / 64, H as u32 / 2, self.passes * 2);
         }
         enc.copy_buffer_to_buffer(&self.output, 0, &self.read, 0, self.read.size());
         self.queue.submit([enc.finish()]);
@@ -116,27 +122,32 @@ impl Preview {
                 if d < 65. || (b[i - d.round() as usize][0] - d).abs() > 1.2 {
                     continue;
                 }
+                // Under 2:1 compression alternate pixels land between right
+                // samples. Check neighbors on the same disparity phase.
+                let stride = if pass == 2 { 2 } else { 1 };
                 let count = [
-                    i - 1,
-                    i + 1,
+                    i - stride,
+                    i + stride,
                     i - W,
                     i + W,
-                    i - W - 1,
-                    i - W + 1,
-                    i + W - 1,
-                    i + W + 1,
+                    i - W - stride,
+                    i - W + stride,
+                    i + W - stride,
+                    i + W + stride,
                 ]
                 .iter()
                 .filter(|&&j| {
-                    let delta = if pass == 0 {
-                        0.
-                    } else {
-                        (j as i32 / W as i32 - i as i32 / W as i32) as f32 * 3.
+                    let x = (j % W) as f32 - (i % W) as f32;
+                    let delta = match pass {
+                        1 => ((j / W) as f32 - (i / W) as f32) * 3.,
+                        2 => -0.5 * x,
+                        3 => x,
+                        _ => 0.,
                     };
                     (a[j][0] - d + delta).abs() < 1.5
                 })
                 .count();
-                if count >= 5 {
+                if count >= 5 && (pass < 2 || (count >= 6 && c >= 0.86)) {
                     let j = i + i / W * W;
                     points.push(m.point(j, d, c, l[j]));
                     break;
@@ -146,5 +157,77 @@ impl Preview {
         drop(data);
         self.read.unmap();
         Ok(points)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    #[ignore = "explicit GPU verification on the development host"]
+    fn detailed_recovers_dim_stereo_without_filling_blanks() {
+        let model = Model::new(&depthlab_calibration::synthetic::reference()).unwrap();
+        let mut gpu = Preview::detailed().unwrap();
+        let plane = |shift: usize| {
+            let mut pixels = vec![20.; W * H];
+            for y in 140..400 {
+                for x in 320..620 {
+                    let k = ((y * W + x) as u32).wrapping_mul(2654435761);
+                    let v = (k ^ (k >> 13)).wrapping_mul(2246822519);
+                    pixels[y * W + x - shift] = 18. + (v % 5) as f32;
+                }
+            }
+            pixels
+        };
+        let field = gpu
+            .prepared(&model, Rectified(plane(0), plane(165)))
+            .unwrap();
+        let cloud = crate::tracking::rectified(&model, &field);
+        let correct = cloud
+            .iter()
+            .filter(|p| (660. * model.baseline / p.z as f64 - 165.).abs() < 0.5)
+            .count();
+        println!(
+            "dim plane {} of {} within half disparity",
+            correct,
+            cloud.len()
+        );
+        assert!(correct > 25000 && correct * 100 >= cloud.len() * 99);
+        // Synthetic horizontal compression. Left source pixels at even x
+        // map to successive right pixels. Odd samples linearly interpolate.
+        let mut left = vec![20.; W * H];
+        let mut right = left.clone();
+        for y in 140..400 {
+            let row = y * W;
+            for x in 0..151 {
+                let k = ((row + x) as u32).wrapping_mul(2654435761);
+                right[row + 160 + x] = ((k ^ (k >> 13)).wrapping_mul(2246822519) % 120) as f32;
+            }
+            for x in 0..150 {
+                left[row + 320 + 2 * x] = right[row + 160 + x];
+                left[row + 321 + 2 * x] = (right[row + 160 + x] + right[row + 161 + x]) * 0.5;
+            }
+        }
+        let field = gpu.prepared(&model, Rectified(left, right)).unwrap();
+        let cloud = crate::tracking::rectified(&model, &field);
+        let correct = cloud
+            .iter()
+            .filter(|p| {
+                let x = 384. + 660. * p.x / p.z;
+                (660. * model.baseline / p.z as f64 - x as f64 * 0.5).abs() < 1.
+            })
+            .count();
+        println!(
+            "compressed plane {} of {} within one disparity",
+            correct,
+            cloud.len()
+        );
+        assert!(correct > 5000 && correct * 100 >= cloud.len() * 95);
+        let blank = vec![20.; W * H];
+        assert!(
+            gpu.prepared(&model, Rectified(blank.clone(), blank))
+                .unwrap()
+                .is_empty()
+        );
     }
 }

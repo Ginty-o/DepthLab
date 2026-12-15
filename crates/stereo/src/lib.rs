@@ -17,6 +17,9 @@ pub struct View {
     offset: Vector3<f32>,
 }
 impl View {
+    pub fn direction(&self, normal: [f32; 3]) -> [f32; 3] {
+        (self.axes * Vector3::from(normal)).into()
+    }
     /// Upright rectified pixels. Sensors are physically installed upside down.
     pub fn project(&self, xyz: [f32; 3]) -> Option<[f32; 3]> {
         let v = self.axes * Vector3::from(xyz) + self.offset;

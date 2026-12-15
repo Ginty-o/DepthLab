@@ -60,3 +60,7 @@ E102 resolves preview saturation by coarsening display samples, shows unregister
 Live preview before mapping is optional. It starts lights and records raw data immediately. Preview and mapping share the same timer. Use Scan, Space or Start mapping when depth appears. A subsequent press requests pause. Default prepared mode skips this extra start. The overhead path shows accepted camera positions, breaks on loss and marks heading in gold. The inset shows current depth. Scanner view follows the pose. Drag to orbit and Reset to restore scanner view. Final rebuild opens from the first registered viewpoint. Controls do not alter saved geometry.
 
 Offline commands accept fresh outputs. Use depthlab-studio --mesh-including-preview FILE.dlfr NEW.ply to explicitly include the lit lead-in. Ordinary --mesh honors the marker. Use --texture-view FILE.dlfr INDEX NEW.png for a zero-based upright, subsampled grayscale texture preview and nearest stereo timing. This is a diagnostic, not a calibrated RGB export.
+
+## E104 - D10.1 through D10.4
+
+Finish and --mesh use extra low-contrast and horizontal scale hypotheses. Live registration keeps the faster two-pass matcher. Both paths use the same pose validation and fusion rule. Preview generates a surface every second integration and reports the cumulative update count. The UI can skip revisions when busy. --replay-depth also times 30 CPU renders of the last preview mesh at 960 x 540, excluding texture uploads and display. Use a fresh Studio process after upgrading.

@@ -179,3 +179,7 @@ Merge preview cells at saturation so new views remain visible. Keep the original
 ## E103 · Check geometry alongside tracking
 
 Use bounded inverse fourth-power range weighting on point-to-plane constraints because depth uncertainty grows with range. Reduce silhouette weight from 0.22 to 0.04 as holes and changing occlusion can appear as motion. Keep full measured keyframes after volume correction. An experimental first-reference correction with raw refresh accepted 478 frames but inflated the fitted foreground diameter to 86.82. Rejected. No known object dimension enters tracking. Preserve unknown surface regions. A fixed inverse depth display ramp and calibrated projection replace automatic angled framing during scanning. Keep nominal budgets and avoid unsupported texture rate changes.
+
+## E104 - Separate live and final stereo workloads
+
+Keep extra disparity hypotheses offline to protect frame deadlines. Verify every ICP solution using a separate set of depth rays spread over at least three image tiles. Require at least 40 agreeing rays, and half of compared rays within two native depth units. This guards against some false alignments but cannot guarantee global consistency. Use a nearest-ray vote instead of first-arrival TSDF integration. This adds eight bytes per allocated sample. Average adjacent triangle normals for shading without moving vertices or filling unseen holes.

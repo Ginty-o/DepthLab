@@ -4,6 +4,7 @@ use eframe::egui::*;
 use std::path::Path;
 pub struct Scene {
     pub points: Vec<Point>,
+    pub normals: Vec<Vec3d>,
     pub faces: Vec<[usize; 3]>,
     center: Vec3d,
     span: f32,
@@ -36,6 +37,7 @@ impl Scene {
         Self {
             points,
             faces: vec![],
+            normals: vec![],
             center: q.map(|x| x[1]),
             span,
             yaw: 0.,
@@ -171,6 +173,20 @@ impl Scene {
                 }
             }
         }
+        let shades: Vec<_> = self
+            .normals
+            .iter()
+            .map(|&n| {
+                let [x, y, z] = if let Some(view) = self.camera.filter(|_| self.follow) {
+                    view.direction(n)
+                } else {
+                    let [x, y, z] = n;
+                    let v = c * z - s * x;
+                    [c * x + s * z, b * y - a * v, a * y + b * v]
+                };
+                0.30 + 0.70 * (0.84 * z - 0.32 * x - 0.42 * y).abs().min(1.)
+            })
+            .collect();
         for &face in &self.faces {
             let [Some((p, z)), Some((q, zq)), Some((r, zr))] = face.map(|i| screen[i]) else {
                 continue;
@@ -182,18 +198,8 @@ impl Scene {
             }
             let lo = p.min(q).min(r);
             let hi = p.max(q).max(r);
-            let dz = vec2(zq - z, zr - z) * scale;
-            let slope = vec2(
-                cross(dz, vec2(q.y - p.y, r.y - p.y)),
-                cross(vec2(q.x - p.x, r.x - p.x), dz),
-            ) / area;
-            let shade = 0.3
-                + 0.7
-                    * ((0.84 + 0.32 * slope.x + 0.42 * slope.y) / (1. + slope.length_sq()).sqrt())
-                        .abs()
-                        .min(1.);
-            let col = self.color(self.points[face[0]]).gamma_multiply(shade);
-            let color = Color32::from_rgb(col.r(), col.g(), col.b());
+            let [s0, s1, s2] = face.map(|i| shades[i]);
+            let base = self.color(self.points[face[0]]);
             for y in lo.y as usize..(hi.y.ceil() as usize).min(h) {
                 for x in lo.x as usize..(hi.x.ceil() as usize).min(w) {
                     let d = pos2(x as f32 + 0.5, y as f32 + 0.5) - p;
@@ -213,7 +219,12 @@ impl Scene {
                         } else {
                             0
                         }];
-                        img.pixels[k] = color;
+                        let shade = s0 + (s1 - s0) * u + (s2 - s0) * v;
+                        img.pixels[k] = Color32::from_rgb(
+                            (base.r() as f32 * shade) as u8,
+                            (base.g() as f32 * shade) as u8,
+                            (base.b() as f32 * shade) as u8,
+                        );
                     }
                 }
             }

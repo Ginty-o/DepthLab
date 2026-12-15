@@ -50,11 +50,11 @@ impl Worker {
                 }
                 count += 1;
                 feed.lock().unwrap().frames = count;
-                if count == 2 || count % 5 == 0 {
+                if count % 2 == 0 {
                     publish(&map);
                 }
             }
-            if count > 2 && count % 5 != 0 {
+            if count > 2 && count % 2 != 0 {
                 publish(&map);
             }
             Some(map)

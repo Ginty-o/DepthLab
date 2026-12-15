@@ -130,6 +130,27 @@ impl Reference {
         }
         (good * 5 >= tested * 3 && occupied.count_ones() >= 4).then_some((self.world * p, n, e))
     }
+    // Validate against rays outside the normal-equation subsample.
+    // Count occlusions separately from missing pixels in the reference.
+    fn agrees(&self, src: &[V], pose: Pose) -> bool {
+        let mut compared = 0;
+        let mut consistent = 0;
+        let mut tiles = 0u16;
+        for &v in src.iter().skip(8).step_by(34) {
+            let q = pose * v + pose.translation.vector;
+            let Some(i) = project(q) else { continue };
+            let depth = self.grid[i].z;
+            if depth <= 0. {
+                continue;
+            }
+            compared += 1;
+            if (depth - q.z).abs() < 2. {
+                consistent += 1;
+                tiles |= 1 << ((i % W) * 4 / W + (i / W) * 4 / (H / 2) * 4);
+            }
+        }
+        consistent >= 40 && consistent * 2 >= compared && tiles.count_ones() >= 3
+    }
     fn align(&self, src: &[V], mut pose: Pose) -> Option<(Pose, usize, f32)> {
         let mut quality = None;
         let seed = pose;
@@ -179,7 +200,7 @@ impl Reference {
             let rms = (error / count as f32).sqrt();
             if iter == 9 {
                 let vals = h.symmetric_eigen().eigenvalues;
-                if rms > 1.1 || vals.min() < vals.max() * 0.00001 {
+                if rms > 1.1 || vals.min() < vals.max() * 0.00001 || !self.agrees(src, pose) {
                     return None;
                 }
                 quality = Some((pose, count, rms));
@@ -671,6 +692,15 @@ mod tests {
                 V::new(x, y, 660.) * (z / 660.)
             })
             .collect();
+        let reference = Reference::new(&points, Pose::identity());
+        assert!(reference.agrees(&points, Pose::identity()));
+        // A locally perfect normal fit can disagree on every held-out ray.
+        let mut impostor = points.clone();
+        for v in impostor.iter_mut().skip(8).step_by(34) {
+            *v *= 1.05;
+        }
+        assert!(!reference.agrees(&impostor, Pose::identity()));
+        assert!(reference.align(&impostor, Pose::identity()).is_none());
         let mut revisit = Tracker::default();
         revisit.update(&points).unwrap();
         let yaw = Pose::new(V::new(5., 0., 3.), V::new(0., 0.16, 0.));
