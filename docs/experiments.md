@@ -414,3 +414,7 @@ See camera.md for fixed plans. Same scanner as E49, USB SuperSpeed, no EXStar du
 ## E52–60 • Autonomous SDK checks
 
 See [measurements and reproduction](sdk-verification.md) and [test inventory](sdk-test-plan.md). E52 five-minute ambient stream, E53 CCF and held-out projection, E54 saved timestamp, E55 independent texture gain response, E56 AE recovery, E57 sound and archived motion/optics, E58 sidecar index, E59 session and fixture regression, E60 clean reference restart. Owner clarified the four-cue sequence seemed consistent, with one sound omitted from the first report. No new optical activation or recalibration.
+
+## E61–75 • Physical verification
+
+See [owner-assisted results](physical-tests.md) for audio, keys, indicators, disconnect, sleep, lighting, timing, board, white reference, Hub preview, motion, power, range, USB recovery and short cancellation. H13 endurance deferred. H15 unavailable.

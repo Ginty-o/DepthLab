@@ -68,3 +68,5 @@ These are tests designed for remaining SDK work. They have no pass credit until 
 | Unknown hardware | Compare passive descriptors, supported capabilities and synchronized vendor logs for internal recording, on-device depth, compression, extra sensors and feedback. Require independent positive evidence. Leave unknowns explicit. |
 
 Reconstruction stays deferred. For subsequent runs record firmware, link speed, target, lighting, requested state, raw response, independent observation, cleanup and discrepancies. Keep private captures out of Git.
+
+See [physical test results and limitations](physical-tests.md) for H01–H15 as of E75.

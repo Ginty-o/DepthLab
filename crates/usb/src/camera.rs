@@ -40,7 +40,7 @@ fn profile(name: &str) -> Result<Profile> {
         "color1000" => Profile::ShortColor,
         _ => {
             return Err(
-                "Expected reference, mono650, mono4000, gain0, gain1200, color1000, load1, load3, load8, stream15, stream30, stream60 or stream300".into(),
+                "Expected reference, mono650, mono4000, gain0, gain1200, color1000, load1, load3, load8, stream15, stream30, stream60, keys60, lighting30, lighting80, stream300, stream900, stream1800 or stream3600".into(),
             );
         }
     })
@@ -87,6 +87,9 @@ fn load_seconds(name: &str) -> Option<u64> {
         "lighting30" => Some(30),
         "lighting80" => Some(80),
         "stream300" => Some(300),
+        "stream900" => Some(900),
+        "stream1800" => Some(1800),
+        "stream3600" => Some(3600),
         _ => None,
     }
 }
@@ -111,6 +114,9 @@ pub fn trial(name: &str) -> Result<()> {
         .map_err(|e| format!("{e}, acquisition={:?}", result.as_ref().err()))?;
     cooling(&open_hid()?, "after")?;
     initialization::idle()?;
+    if result.is_err() {
+        eprintln!("profile={name} idle=true quiet=true");
+    }
     let burst = result?;
     if !burst.data[1].is_empty() {
         return Err("Unexpected secondary input".into());
@@ -170,6 +176,10 @@ pub fn trial(name: &str) -> Result<()> {
 }
 #[test]
 fn known_commands() {
+    for seconds in [900, 1800, 3600] {
+        assert_eq!(load_seconds(&format!("stream{seconds}")), Some(seconds));
+    }
+    assert_eq!(load_seconds("stream999999"), None);
     assert_eq!(report(18, 8, 650), [48, 3, 16, 18, 8, 8, 2, 138, 193]);
     assert_eq!(report(19, 8, 400), [48, 3, 16, 19, 8, 8, 1, 144, 199]);
     assert_eq!(report(18, 16, 3000), [48, 3, 16, 18, 8, 16, 11, 184, 0]);

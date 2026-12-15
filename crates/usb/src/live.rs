@@ -193,6 +193,12 @@ fn run(
     const BLOCK: usize = 256 * 1024;
     const CAP: usize = 384 * BLOCK;
     let seconds = monitor.unwrap_or(0);
+    let stop_file = if seconds >= 15 {
+        std::env::var_os("DEPTHLAB_STOP_FILE").map(std::path::PathBuf::from)
+    } else {
+        None
+    };
+    let mut cancelled = false;
     let mut stream = (seconds >= 15).then(crate::stream::Stream::default);
     let cap = if stream.is_some() {
         BLOCK
@@ -360,6 +366,12 @@ fn run(
         if dir.is_none() && !interrupt && monitor.is_some() && t.elapsed() >= next_sample {
             crate::camera::cooling(&h, &format!("active_ms={}", t.elapsed().as_millis()))?;
             next_sample += Duration::from_millis(250);
+            if let Some(path) = &stop_file
+                && path.try_exists()?
+            {
+                cancelled = true;
+                break;
+            }
             if let Some(s) = &stream
                 && t.elapsed() >= next_progress
             {
@@ -426,6 +438,9 @@ fn run(
     }
     if seconds > 0 {
         crate::camera::cooling(&h, "stopped")?;
+        if cancelled {
+            return Err("Stream cancelled by stop file".into());
+        }
         if restart && restart_step != 8 {
             return Err("Incomplete restart sequence".into());
         }

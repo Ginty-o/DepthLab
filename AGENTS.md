@@ -52,3 +52,5 @@ Treat usb --white-pulse-chart as active illumination. Follow camera.md B1.5 and 
 The wb-trial and wb-restart plans write temporary live RGB gains and attempt restoration. Use only with the E49 setup and explicit authorization, see docs/camera.md B2.7. The saved-white-balance query is read-only. Follow docs/calibration.md for any recalibration.
 
 Read docs/sdk-test-plan.md and docs/sdk-verification.md for E52–60. The --audible-cue command plays a real scanner sound. Coordinate listening tests. Use --calibration-info only on idle USB and store fields under local. The texture-gain and auto-exposure plans activate ambient cameras with fixed reference settings. Retain stock cooling and verify shutdown. Do not treat single-command AE reset as reliable.
+
+Read docs/physical-tests.md for E61–75. Check channel before health after wireless use. Long ambient stages require separate supervised scheduling and are deferred. Test-Endurance.ps1 requires an interactive console. Cancellation is a nonzero exit. Confirm idle and independent quiet inputs.

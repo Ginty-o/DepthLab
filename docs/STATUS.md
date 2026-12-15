@@ -45,3 +45,7 @@ E51 · B2.7 verified saved gains, active read availability, live write and resto
 ## E60 • Current handoff
 
 45 tests, format, lint and release passed. USB idle and quiet, vendor apps closed during acquisition. See [SDK verification](sdk-verification.md) for E52–60 and [remaining tests](sdk-test-plan.md). Next H01 blind sound slots, H02 buttons and H03 LED observations. Reapply manual settings after AE. A single reset left the texture too bright. The README keyboard location changed format and the original audit cannot be reproduced there. Keep reconstruction deferred.
+
+## E75 • Current handoff
+
+See [owner-assisted results](physical-tests.md) for E61–75. 47 tests pass. EXStar closed, Wi-Fi restored to disconnected, USB SuperSpeed channel 0 idle and quiet. Direct Wi-Fi dropped during walk. H13 deferred and H15 unavailable. Next prioritize the first texture interval anomaly, paired button semantics and offline USB recording reliability. No reconstruction, laser control or calibration writes. Keep the gates in the test plan.

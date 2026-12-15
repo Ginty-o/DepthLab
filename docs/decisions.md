@@ -87,3 +87,7 @@ Use a fixed idle read for the E49 field, without a general storage interface. Tr
 ## D21 • Preserve failed controls and distinguish evidence
 
 Keep fixed experimental profiles separate from production capture. E56 only recovered the manual baseline after a delayed second application. E57 sound ACKs and acoustic observations are separate facts. E58 sidecars validate an offline indexing concept before choosing a Rust recording format. No storage writer for calibration. Keep strict replay failures visible.
+
+## D22 • Separate wireless association, application session and wired ownership
+
+Measure each layer independently. E74 lost both service sockets before Windows lost association. E75 retained wireless selection after USB return. Check channel first, wait for idle, select wired only with Hub closed and Wi-Fi disconnected, then check health. Use local USB capture as the basement design baseline. A relay remains a proposal.
