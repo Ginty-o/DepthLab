@@ -1,7 +1,9 @@
 mod capture;
 mod depth;
 mod evidence;
+mod fusion;
 mod live;
+mod navigation;
 mod project;
 mod review;
 mod scan;
@@ -58,6 +60,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 contrast: true,
                 limit: Default::default(),
                 key_start: true,
+                lead: false,
                 sounds: true,
                 short_ir: true,
                 ..Default::default()
@@ -87,6 +90,7 @@ struct Studio {
     project: project::Project,
     limit: depthlab_usb::sdk::ScanLimit,
     key_start: bool,
+    lead: bool,
     sounds: bool,
     tools: bool,
 
@@ -257,7 +261,17 @@ impl Studio {
         });
         ui.add(Slider::new(&mut self.project.far, 150.0..=1000.).text("Far limit"));
         ui.checkbox(&mut self.project.gyro, "Gyro hints on rebuild");
-        ui.checkbox(&mut self.key_start, "Prepare before Scan tap");
+        if ui
+            .checkbox(&mut self.lead, "Live preview before mapping")
+            .changed()
+        {
+            self.ready = false;
+        }
+        if self.lead {
+            ui.small("Starts lights and saves raw data. Tap Scan to map within the timer.");
+        } else {
+            ui.checkbox(&mut self.key_start, "Prepare before Scan tap");
+        }
         ui.checkbox(&mut self.sounds, "Tracking sound alerts");
         ui.small("Experimental dual light. Matte target, clear path. Stay behind scanner.");
         ui.checkbox(
@@ -265,6 +279,7 @@ impl Studio {
             "EXStar closed, vents clear, fan audible. I’m monitoring.",
         );
         let title = match (self.key_start, count) {
+            _ if self.lead => "Start lit preview",
             (true, 0) => "Prepare scanner",
             (true, _) => "Prepare to resume",
             (false, 0) => "Start scan",
@@ -286,8 +301,9 @@ impl Studio {
                 live::Source::Usb(depthlab_usb::sdk::DepthMode::RapidFill(self.limit)),
                 false,
                 self.project.clone(),
-                self.key_start,
+                self.key_start && !self.lead,
                 self.sounds,
+                self.lead,
             ));
         }
         if let Some(last) = self.project.takes.last() {
@@ -299,6 +315,7 @@ impl Studio {
                     live::Source::Replay(last.clone()),
                     false,
                     self.project.clone(),
+                    false,
                     false,
                     false,
                 ));
@@ -515,6 +532,7 @@ impl Studio {
                 self.project.clone(),
                 false,
                 false,
+                false,
             ));
         }
         ui.small("Rapid records stereo + IMU (~1 GB) and builds a mesh.");
@@ -609,6 +627,7 @@ impl Studio {
                     live::Source::Replay(self.path.clone()),
                     false,
                     project,
+                    false,
                     false,
                     false,
                 ));

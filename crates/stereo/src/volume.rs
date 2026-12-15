@@ -24,6 +24,7 @@ fn shift(mut k: Key, axis: usize, by: i32) -> Key {
     k[axis] += by;
     k
 }
+#[derive(Clone)]
 pub struct Volume {
     blocks: HashMap<Key, Box<[Sample; 512]>>,
     size: f32,

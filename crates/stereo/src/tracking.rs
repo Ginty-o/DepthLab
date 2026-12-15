@@ -71,6 +71,48 @@ impl Reference {
         {
             return None;
         }
+        self.validate(points, p, n, e)
+    }
+    // Revisit a viewpoint after the recent local window has moved on.
+    // Rank coarse rotated depth images on a sparse subset before one ICP solve.
+    fn revisit(&self, points: &[V], mean: V) -> Option<(Pose, usize, f32)> {
+        if (self.center - mean).norm() > 100. {
+            return None;
+        }
+        let mut best = (0, Pose::identity());
+        for x in [-0.16, 0., 0.16] {
+            for y in [-0.16, 0., 0.16] {
+                for z in [-0.16, 0., 0.16] {
+                    let mut p = Pose::new(V::zeros(), V::new(x, y, z));
+                    p.translation.vector = self.center - p * mean;
+                    let score = points
+                        .iter()
+                        .step_by(173)
+                        .filter(|&&s| {
+                            let q = p * s + p.translation.vector;
+                            project(q).is_some_and(|i| (self.grid[i].z - q.z).abs() < 3.)
+                        })
+                        .count();
+                    if score > best.0 {
+                        best = (score, p);
+                    }
+                }
+            }
+        }
+        if best.0 * 173 * 3 < points.len() {
+            return None;
+        }
+        let (p, n, e) = self.align(points, best.1)?;
+        if n * 17 * 3 < points.len()
+            || e > 0.65
+            || p.translation.vector.norm() > 130.
+            || p.rotation.angle() > 0.34
+        {
+            return None;
+        }
+        self.validate(points, p, n, e)
+    }
+    fn validate(&self, points: &[V], p: Pose, n: usize, e: f32) -> Option<(Pose, usize, f32)> {
         // Keep every validation ray separate from the 17-stride fit.
         let mut tested = 0;
         let mut good = 0;
@@ -123,7 +165,9 @@ impl Reference {
                 let r = d.dot(&n);
                 let a = p.cross(&n) / 300.;
                 let j = SVector::<f32, 6>::new(a.x, a.y, a.z, n.x, n.y, n.z).cast::<f64>();
-                let w = 1. / (1. + (r as f64 / 0.6).powi(2));
+                // Bound inverse-variance weighting so distant geometry still constrains pose.
+                let w =
+                    (300. / p.z as f64).clamp(0.5, 1.5).powi(4) / (1. + (r as f64 / 0.6).powi(2));
                 h += j * j.transpose() * w;
                 rhs -= j * (r as f64 * w);
                 count += 1;
@@ -165,7 +209,7 @@ impl Reference {
                 let a = p.cross(&n) / 300.;
                 let residual = (p - q).dot(&n) as f64;
                 let j = SVector::<f32, 6>::new(a.x, a.y, a.z, n.x, n.y, n.z).cast::<f64>();
-                let w = 0.22 / (1. + (residual / 1.5).powi(2));
+                let w = 0.04 / (1. + (residual / 1.5).powi(2));
                 h += j * j.transpose() * w;
                 rhs -= j * (w * residual);
             }
@@ -191,6 +235,7 @@ impl Reference {
 #[derive(Default, Clone)]
 pub struct Tracker {
     reference: Option<Reference>,
+    origin: Option<std::sync::Arc<Reference>>,
     last: Pose,
     step: Option<Pose>,
     pub bridged: usize,
@@ -304,6 +349,7 @@ impl Tracker {
         let Some(r) = &self.reference else {
             let r = Reference::new(points, Pose::identity());
             let (_, support, rms) = r.align(points, Pose::identity())?;
+            self.origin = Some(std::sync::Arc::new(r.clone()));
             self.reference = Some(r);
             return Some(Fix {
                 pose: Pose::identity(),
@@ -390,7 +436,18 @@ impl Tracker {
                 let alternate = self.bank.get((self.failures / 3) % self.bank.len().max(1));
                 let fix = r
                     .recover_offset(points, mean)
-                    .or_else(|| alternate?.recover_offset(points, mean))?;
+                    .or_else(|| alternate?.recover_offset(points, mean))
+                    .or_else(|| {
+                        if self.failures < 3 {
+                            return None;
+                        }
+                        let candidate = match (self.failures / 3) % 3 {
+                            1 => self.origin.as_deref()?,
+                            2 => r,
+                            _ => alternate?,
+                        };
+                        candidate.revisit(points, mean)
+                    })?;
                 self.offset_recoveries += 1;
                 fix
             };
@@ -411,7 +468,7 @@ impl Tracker {
                     {
                         pose *= delta;
                         pose.rotation.renormalize();
-                        next = predicted;
+                        next = Reference::new(points, pose);
                         self.model_updates += 1;
                     }
                 }
@@ -614,6 +671,19 @@ mod tests {
                 V::new(x, y, 660.) * (z / 660.)
             })
             .collect();
+        let mut revisit = Tracker::default();
+        revisit.update(&points).unwrap();
+        let yaw = Pose::new(V::new(5., 0., 3.), V::new(0., 0.16, 0.));
+        let rotated: Vec<_> = points
+            .iter()
+            .map(|p| yaw.inverse() * (p - yaw.translation.vector))
+            .collect();
+        for _ in 0..3 {
+            revisit.update(&[]);
+        }
+        let recovered = revisit.update(&rotated).unwrap();
+        let delta = yaw.inverse() * recovered.pose;
+        assert!(delta.rotation.angle() < 0.002 && delta.translation.vector.norm() < 0.4);
         let mut moving = Tracker::default();
         let along = |z: f32| {
             points

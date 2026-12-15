@@ -72,3 +72,7 @@ RapidFill uses discriminator 5. Pause block 4 stores the complete stereo pair co
 ## E101
 
 RapidFill uses 6, 14 or 32 seconds of total budget. The marker and measured post-pause dark tail determine actual duration when paused. Older Rapid profiles still require six seconds. See [scan sessions](volume.md).
+
+## E103 · Preview boundary
+
+RapidFill DLFR0002 event kind 5 carries one little-endian u64 count of complete stereo pairs before mapping. After verified optical response, Scan or the UI sets this boundary without restarting transport. Ordinary rebuild honors [start, pause or nominal end). Older recordings default to start 35. Preview-only files without a start event also use that fallback when opened explicitly. Older readers can reject kind 5. Pose CSV adds texture_id and texture_dt_ticks for a texture timestamp strictly within 125 ticks of stereo. Signed difference is texture minus stereo, with wrap handling. Empty fields indicate no close sample.

@@ -23,12 +23,20 @@ pub fn build(root: &Path, path: &Path, out: &Path) -> Result<(String, super::vie
         p.add(path)?;
         p
     };
-    build_project(root, &project, out)
+    reconstruct(root, &project, out, false)
 }
 pub fn build_project(
     root: &Path,
     project: &super::project::Project,
     out: &Path,
+) -> Result<(String, super::viewport::Scene)> {
+    reconstruct(root, project, out, false)
+}
+pub fn reconstruct(
+    root: &Path,
+    project: &super::project::Project,
+    out: &Path,
+    include_preview: bool,
 ) -> Result<(String, super::viewport::Scene)> {
     if out.extension().is_none_or(|x| x != "ply") {
         return Err("expected new .ply output".into());
@@ -63,7 +71,12 @@ pub fn build_project(
                 })?;
                 audit.verify()?;
                 if audit.link.is_some_and(session::Link::rapid) {
-                    window = 35..audit.mapping_end() as usize;
+                    let first = if include_preview {
+                        35
+                    } else {
+                        audit.mapping_start()
+                    };
+                    window = first as usize..audit.mapping_end() as usize;
                 }
                 if !project.gyro {
                     gyro.clear();
@@ -77,6 +90,7 @@ pub fn build_project(
         file.read_exact(&mut magic)?;
         file.rewind()?;
         let mut rows = vec![];
+        let mut texture = Vec::new();
         let mut times = std::collections::HashMap::new();
         let mut accept = |f: Frame<'_>| -> Result<()> {
             let Some(p) = pairs.accept(f)? else {
@@ -129,6 +143,9 @@ pub fn build_project(
                         _ => Ok(()),
                     },
                     |i| {
+                        if i.channel == 2 {
+                            texture.push((i.id, i.ticks));
+                        }
                         if i.channel == 0 {
                             times.insert((i.id, i.ticks), i.bracket);
                         }
@@ -143,15 +160,15 @@ pub fn build_project(
         if tracker.accepted == before {
             return Err(format!("take {} could not lock to the map", part + 1).into());
         }
-        all.push((rows, times));
+        all.push((rows, times, texture));
     }
     let mut csv = File::create_new(out.with_extension("poses.csv"))?;
     writeln!(
         csv,
-        "id,tick,points,status,support,rms,tx,ty,tz,qx,qy,qz,qw,imu_before,imu_after,take"
+        "id,tick,points,status,support,rms,tx,ty,tz,qx,qy,qz,qw,imu_before,imu_after,take,texture_id,texture_dt_ticks"
     )?;
     let mut total = 0;
-    for (part, (rows, times)) in all.iter().enumerate() {
+    for (part, (rows, times, texture)) in all.iter().enumerate() {
         total += rows.len();
         for (id, tick, n, row) in rows {
             let bracket = times
@@ -159,7 +176,9 @@ pub fn build_project(
                 .copied()
                 .flatten()
                 .map_or(",".into(), |(a, b)| format!("{a},{b}"));
-            writeln!(csv, "{id},{tick},{n},{row},{bracket},{}", part + 1)?;
+            let color =
+                texture_at(texture, *tick).map_or(",".into(), |(id, dt)| format!("{id},{dt}"));
+            writeln!(csv, "{id},{tick},{n},{row},{bracket},{},{color}", part + 1)?;
         }
     }
     println!(
@@ -185,10 +204,11 @@ pub fn build_project(
     largest.save(&out.with_extension("largest.ply"))?;
     super::depth::save_image(&mut render(largest), &out.with_extension("largest.png"))?;
     let mut scene = render(mesh);
+    scene.scanner_view(model.view(depthlab_stereo::tracking::Pose::identity()));
     super::depth::save_image(&mut scene, &out.with_extension("png"))?;
     Ok((msg, scene))
 }
-fn render(mesh: depthlab_stereo::tracking::Mesh) -> super::viewport::Scene {
+pub(super) fn render(mesh: depthlab_stereo::tracking::Mesh) -> super::viewport::Scene {
     let mut scene = super::viewport::Scene::new(
         mesh.vertices
             .into_iter()
@@ -240,4 +260,19 @@ fn gyro_gap_ignored() {
     assert_eq!(gyro_step(&g, 0, 500), [0.; 3]);
     g.remove(4);
     assert_eq!(gyro_step(&g, 0, 250), [0.; 3]);
+}
+
+// Associate only within half a stereo interval. Never carry stale texture forward.
+fn texture_at(frames: &[(u32, u32)], tick: u32) -> Option<(u32, i32)> {
+    frames
+        .iter()
+        .map(|&(id, t)| (id, t.wrapping_sub(tick) as i32))
+        .filter(|(_, dt)| dt.unsigned_abs() < 125)
+        .min_by_key(|(_, dt)| dt.unsigned_abs())
+}
+#[test]
+fn texture_is_local_and_wrap_safe() {
+    assert_eq!(texture_at(&[(1, 10), (2, 50)], u32::MAX), Some((1, 11)));
+    assert_eq!(texture_at(&[(1, 10)], 135), None);
+    assert_eq!(texture_at(&[(1, 10)], 134), Some((1, -124)));
 }

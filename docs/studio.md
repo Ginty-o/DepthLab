@@ -54,3 +54,9 @@ Select 4, 12 or 30 seconds in Scan. A valid pause saves without rebuilding. Back
 ## E102
 
 E102 resolves preview saturation by coarsening display samples, shows unregistered depth on loss and saves timing alongside subsequent recordings. See [extended scan](volume.md).
+
+## E103 · Scanner view
+
+Live preview before mapping is optional. It starts lights and records raw data immediately. Preview and mapping share the same timer. Use Scan, Space or Start mapping when depth appears. A subsequent press requests pause. Default prepared mode skips this extra start. The overhead path shows accepted camera positions, breaks on loss and marks heading in gold. The inset shows current depth. Scanner view follows the pose. Drag to orbit and Reset to restore scanner view. Final rebuild opens from the first registered viewpoint. Controls do not alter saved geometry.
+
+Offline commands accept fresh outputs. Use depthlab-studio --mesh-including-preview FILE.dlfr NEW.ply to explicitly include the lit lead-in. Ordinary --mesh honors the marker. Use --texture-view FILE.dlfr INDEX NEW.png for a zero-based upright, subsampled grayscale texture preview and nearest stereo timing. This is a diagnostic, not a calibrated RGB export.

@@ -219,6 +219,9 @@ impl DepthMode {
 }
 #[derive(Default)]
 pub struct DepthControl {
+    pub preview_only: std::sync::atomic::AtomicBool,
+    pub start_mapping: std::sync::atomic::AtomicBool,
+    pub mapping_at: std::sync::OnceLock<std::time::Instant>,
     pub ready_at: std::sync::OnceLock<std::time::Instant>,
     pub first_pair_ms: std::sync::OnceLock<u128>,
     pub light_start: std::sync::OnceLock<std::time::Instant>,

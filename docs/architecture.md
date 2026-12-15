@@ -113,3 +113,7 @@ Studio owns project recipes and the live map. Stereo owns local registration and
 ## E101
 
 ScanLimit selects a bounded active duration. Project stores a RAM-only preview checkpoint. The verified file and immutable recipe remain authoritative. See [scan sessions](volume.md).
+
+## E103 · Live fusion and projection
+
+Studio navigation owns path segments and the current depth inset. Stereo View maps native mesh coordinates through the rectification basis and inverse pose into upright scanner pixels. Orbit changes only display. Studio fusion runs a separate 2.5-unit TSDF worker behind a two-job nonblocking channel, sampling every third point on selected locked frames. It publishes after two integrations, then every fifth and at finish. The project can cache a volume for resume. The full rebuild reads verified recordings independently of preview backpressure.

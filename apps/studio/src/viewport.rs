@@ -14,6 +14,8 @@ pub struct Scene {
     mode: usize,
     size: usize,
     clip: f32,
+    camera: Option<depthlab_stereo::View>,
+    follow: bool,
     perspective: bool,
     picks: Vec<usize>,
     ids: Vec<usize>,
@@ -36,13 +38,15 @@ impl Scene {
             faces: vec![],
             center: q.map(|x| x[1]),
             span,
-            yaw: 0.18,
-            pitch: -0.12,
+            yaw: 0.,
+            pitch: 0.,
             zoom: 1.,
             pan: Vec2::ZERO,
             mode: 0,
             size: 2,
             clip: 1000.,
+            camera: None,
+            follow: true,
             perspective: false,
             picks: vec![],
             ids: vec![],
@@ -50,6 +54,23 @@ impl Scene {
             dirty: true,
             message: String::new(),
         }
+    }
+    pub fn scanner_view(&mut self, camera: depthlab_stereo::View) {
+        self.dirty |= self.follow && self.camera != Some(camera);
+        self.camera = Some(camera);
+    }
+    pub fn refresh_surface(&mut self, mut scene: Self) {
+        scene.follow = self.follow;
+        scene.camera = self.camera;
+        scene.pan = self.pan;
+        scene.zoom = self.zoom;
+        scene.yaw = self.yaw;
+        scene.pitch = self.pitch;
+        scene.perspective = self.perspective;
+        scene.clip = self.clip;
+        scene.center = self.center;
+        scene.span = self.span;
+        *self = scene;
     }
     pub fn replace(&mut self, points: Vec<Point>) {
         self.picks.clear();
@@ -62,7 +83,12 @@ impl Scene {
             return Color32::from_gray(p.intensity.saturating_mul(6));
         }
         let t = if self.mode == 0 {
-            0.5 + (self.center[2] - p.xyz[2]) / (self.span * 0.45)
+            // Fixed inverse-depth ramp keeps the foreground distinct as the background moves.
+            if self.camera.is_some() {
+                (1. / p.xyz[2].max(1.) - 1. / 750.) / (1. / 180. - 1. / 750.)
+            } else {
+                0.5 + (self.center[2] - p.xyz[2]) / (self.span * 0.45)
+            }
         } else {
             (p.confidence - 0.72) / 0.28
         };
@@ -95,27 +121,41 @@ impl Scene {
             if p.xyz[2] > self.clip {
                 continue;
             }
-            let [x, y, z] = [0, 1, 2].map(|k| p.xyz[k] - self.center[k]);
-            let u = c * x + s * z;
-            let v = c * z - s * x;
-            let depth = a * y + b * v;
-            let f = if self.perspective {
-                scale / (1. + depth / (self.span * 2.)).max(0.25)
+            let (pixel, depth) = if let Some(view) = self.camera.filter(|_| self.follow) {
+                let Some([x, y, z]) = view.project(p.xyz) else {
+                    continue;
+                };
+                let ratio = (w as f32 / 768.).min(h as f32 / 632.) * self.zoom;
+                (
+                    pos2(w as f32 * 0.5, h as f32 * 0.5)
+                        + vec2(x - 383.5, y - 315.5) * ratio
+                        + self.pan,
+                    z,
+                )
             } else {
-                scale
-            };
-            if !screen.is_empty() {
-                screen[i] = Some((
+                let [x, y, z] = [0, 1, 2].map(|k| p.xyz[k] - self.center[k]);
+                let u = c * x + s * z;
+                let v = c * z - s * x;
+                let depth = a * y + b * v;
+                let f = if self.perspective {
+                    scale / (1. + depth / (self.span * 2.)).max(0.25)
+                } else {
+                    scale
+                };
+                (
                     pos2(
                         w as f32 * 0.5 - u * f + self.pan.x,
                         h as f32 * 0.5 - (b * y - a * v) * f + self.pan.y,
                     ),
                     depth,
-                ));
+                )
+            };
+            if !screen.is_empty() {
+                screen[i] = Some((pixel, depth));
                 continue;
             }
-            let px = (w as f32 * 0.5 - u * f + self.pan.x).round() as i32;
-            let py = (h as f32 * 0.5 - (b * y - a * v) * f + self.pan.y).round() as i32;
+            let px = pixel.x.round() as i32;
+            let py = pixel.y.round() as i32;
             if px < 0 || py < 0 || px as usize + self.size > w || py as usize + self.size > h {
                 continue;
             }
@@ -188,8 +228,14 @@ impl Scene {
                 }
                 self.dirty |= ui.selectable_value(&mut self.mode, i, *label).changed();
             }
-            self.dirty |= ui.checkbox(&mut self.perspective, "Perspective").changed();
+            if self.camera.is_some() {
+                self.dirty |= ui.checkbox(&mut self.follow, "Scanner view").changed();
+            }
+            if self.camera.is_none() || !self.follow {
+                self.dirty |= ui.checkbox(&mut self.perspective, "Perspective").changed();
+            }
             if ui.button("Reset").clicked() {
+                self.follow = true;
                 self.yaw = 0.;
                 self.pitch = 0.;
                 self.zoom = 1.;
@@ -227,6 +273,7 @@ impl Scene {
         );
         let delta = response.drag_delta();
         if response.dragged_by(PointerButton::Primary) {
+            self.follow = false;
             self.yaw -= delta.x * 0.008;
             self.pitch = (self.pitch + delta.y * 0.008).clamp(-1.56, 1.56);
             self.dirty = true;

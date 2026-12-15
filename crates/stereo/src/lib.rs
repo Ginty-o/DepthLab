@@ -11,6 +11,24 @@ pub const H: usize = 632;
 const F: f64 = 660.;
 type V = Vector3<f64>;
 type WarpMap = std::sync::OnceLock<Vec<(u32, f32, f32)>>;
+#[derive(Clone, Copy, PartialEq)]
+pub struct View {
+    axes: Matrix3<f32>,
+    offset: Vector3<f32>,
+}
+impl View {
+    /// Upright rectified pixels. Sensors are physically installed upside down.
+    pub fn project(&self, xyz: [f32; 3]) -> Option<[f32; 3]> {
+        let v = self.axes * Vector3::from(xyz) + self.offset;
+        (v.z > 1.).then(|| {
+            [
+                383. - F as f32 * v.x / v.z,
+                315. - F as f32 * v.y / v.z,
+                v.z,
+            ]
+        })
+    }
+}
 pub struct Model {
     maps: [WarpMap; 2],
     axes: Matrix3<f64>,
@@ -153,6 +171,15 @@ impl Model {
             let r = self.warp(1, right);
             Ok((left.join().map_err(|_| "warp failed")?, r))
         })
+    }
+    /// Native left-camera mesh to the current rectified eye, in native units.
+    pub fn view(&self, pose: tracking::Pose) -> View {
+        let inv = pose.inverse();
+        View {
+            axes: inv.rotation.to_rotation_matrix().into_inner()
+                * self.axes.transpose().cast::<f32>(),
+            offset: inv.translation.vector,
+        }
     }
     /// Reproject left-camera coordinates onto the same rays used by the dense solver.
     pub fn ray_index(&self, point: &Point) -> Option<usize> {
@@ -307,7 +334,16 @@ mod tests {
         }
         assert!(m.reconstruct(&[], &[]).is_err());
         for i in [0, 123456, W * H - 1] {
-            assert_eq!(m.ray_index(&m.point(i, 200., 1., 20.)), Some(i));
+            let point = m.point(i, 200., 1., 20.);
+            assert_eq!(m.ray_index(&point), Some(i));
+            let pose =
+                tracking::Pose::new(Vector3::new(4., -8., 15.), Vector3::new(0.13, 0.04, -0.12));
+            let basis = m.axes.cast::<f32>();
+            let world = basis
+                * (pose * (basis.transpose() * Vector3::from(point.xyz)) + pose.translation.vector);
+            let [x, y, _] = m.view(pose).project(world.into()).unwrap();
+            assert!((x - (W - 1 - i % W) as f32).abs() < 0.001);
+            assert!((y - (H - 1 - i / W) as f32).abs() < 0.001);
         }
     }
 }

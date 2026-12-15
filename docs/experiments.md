@@ -502,3 +502,7 @@ Paced GPU replay lost 75 frames before the gap correction and nine intentional b
 ## E102
 
 The 30 s recording verified continuous stereo across a frozen display. Project alignment failed between the initial two takes. See [E102](volume.md) for timing, optical evidence, real-data replay and limits.
+
+## E103 · Preview, relocalization and can test
+
+See [measurements](volume.md). Replayed E102 extended take with --replay-depth at 40 Hz. 1199 accepted, zero dropped or lost, live fusion 300 integrations, 61 revisions, zero skipped, 96390 triangles. --stress-scan on E103 processed 1200 paced pairs, 1190 tracked, 9 injected losses, 3 returns, no drops, p95 23.75 ms. Synthetic pose projection checked upright pixels after rotation and translation. Independent synthetic diameter 46 recovered within 0.00001. Release build, format, strict workspace Clippy and 108 workspace tests passed. Physical button pause and revised live projection still need supervised validation.

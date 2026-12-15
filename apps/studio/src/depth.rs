@@ -69,7 +69,20 @@ pub fn planes(path: &Path, index: usize) -> Result<(Vec<u8>, Vec<u8>)> {
 }
 pub fn cli(root: &Path, args: &[String]) -> Result<()> {
     match args {
+ [arg,path,index,out] if arg=="--texture-view"=>{
+     let take = crate::review::Take::open(Path::new(path))?;
+     let frame=take.cameras[2].get(index.parse::<usize>()?).ok_or("texture index out of range")?;
+     let [w,h]=frame.size;
+     let mut enc=png::Encoder::new(File::create_new(out)?,w as u32,h as u32);
+     enc.set_color(png::ColorType::Grayscale);
+     enc.set_depth(png::BitDepth::Eight);
+     let mut writer=enc.write_header()?;
+     writer.write_image_data(&frame.pixels)?;
+     writer.finish()?;
+     println!("texture tick {} nearest stereo pair {:?}", frame.tick, take.cameras[0].iter().enumerate().min_by_key(|(_,f)| (f.tick.wrapping_sub(frame.tick) as i32).unsigned_abs()).map(|(i,f)|(i,f.tick)));
+ }
  [arg,path,out] if arg=="--illumination"=>crate::evidence::compare(Path::new(path),Path::new(out))?,
+ [arg,path,out] if arg=="--mesh-including-preview"=>{let mut p=crate::project::Project::default();p.add(Path::new(path))?;let (msg,_)=crate::scan::reconstruct(root,&p,Path::new(out),true)?;println!("{msg}");}
  [arg,path,out] if arg=="--mesh"=>{let (msg,_)=crate::scan::build(root,Path::new(path),Path::new(out))?;println!("{msg}");}
         [arg,path,start] if arg=="--rate-test"=> crate::live::rate_test(root,Path::new(path),start.parse()?)?,
         [arg,path] if arg=="--stress-scan"=>crate::live::stress(root, Path::new(path))?,

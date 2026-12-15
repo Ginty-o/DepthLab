@@ -1,6 +1,10 @@
 # Handoff · 2026-12-15
 
-## Current handoff - E102
+## Current handoff - E103
+
+[Can replay, tracking and live fusion](volume.md). One supervised USB take completed and both lights went out. The still-open Studio may be the previous build. Relaunch normally before another supervised scan. Current release adds calibrated scanner view and foreground weighting validated offline. Do not infer dimensional accuracy or surface completeness from acceptance. Next priorities are missing foreground depth, independent scene validation and reliable cross-take registration. See [Studio](studio.md) for preview recording semantics.
+
+## E102
 
 [Extended USB trial](volume.md) verified 30 seconds at 40 Hz and 1199 accepted frames. Operator observed intermittent white light and confirmed shutdown. No second taps. Physical pause remains untested. The first project failed across a changed view. The independent extended recording succeeded. Preview saturation fixed and replayed. Restart Studio normally before future tests to load the preview fix.
 

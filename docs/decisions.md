@@ -175,3 +175,7 @@ Skip mesh building on pause. Keep spatial references but discard velocity across
 ## E102
 
 Merge preview cells at saturation so new views remain visible. Keep the original reconstruction resolution and input untouched. Show unregistered depth while searching. See [E102](volume.md).
+
+## E103 · Check geometry alongside tracking
+
+Use bounded inverse fourth-power range weighting on point-to-plane constraints because depth uncertainty grows with range. Reduce silhouette weight from 0.22 to 0.04 as holes and changing occlusion can appear as motion. Keep full measured keyframes after volume correction. An experimental first-reference correction with raw refresh accepted 478 frames but inflated the fitted foreground diameter to 86.82. Rejected. No known object dimension enters tracking. Preserve unknown surface regions. A fixed inverse depth display ramp and calibrated projection replace automatic angled framing during scanning. Keep nominal budgets and avoid unsupported texture rate changes.

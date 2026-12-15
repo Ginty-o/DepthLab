@@ -22,6 +22,7 @@ pub struct Index {
 }
 #[derive(Debug, Default)]
 pub struct Report {
+    pub start_pair: Option<u64>,
     pub pause_pair: Option<u64>,
     pub link: Option<Link>,
     pub seconds: u64,
@@ -36,6 +37,9 @@ pub struct Report {
     pub unpaired_left: bool,
 }
 impl Report {
+    pub fn mapping_start(&self) -> u64 {
+        self.start_pair.unwrap_or(35)
+    }
     pub fn mapping_end(&self) -> u64 {
         self.pause_pair
             .unwrap_or_else(|| self.seconds.saturating_mul(40).saturating_sub(45))
@@ -56,6 +60,12 @@ impl Report {
                 }
                 _ => count.abs_diff(max) <= 2,
             };
+            if self
+                .start_pair
+                .is_some_and(|i| !fill || i < 35 || i >= self.mapping_end())
+            {
+                return Err("invalid mapping interval".into());
+            }
             if !length_ok
                 || self.cooling < if fill { (count / 12) as usize } else { 3 }
                 || self.samples < if fill { (count * 18) as usize } else { 4500 }
@@ -173,6 +183,19 @@ impl State {
         visit: &mut impl FnMut(u64, Event<'_>) -> Result<()>,
     ) -> Result<()> {
         match kind {
+            5 if link == Link::RapidFill
+                && self.r.start_pair.is_none()
+                && self.r.pause_pair.is_none() =>
+            {
+                let at = u64::from_le_bytes(b.try_into()?);
+                if !matches!(self.r.frames[1].checked_sub(at), Some(0 | 1))
+                    || !(35..=1244).contains(&at)
+                {
+                    return Err("invalid mapping start".into());
+                }
+                self.r.start_pair = Some(at);
+                return Ok(());
+            }
             4 if link.rapid() && self.r.pause_pair.is_none() => {
                 let at = u64::from_le_bytes(b.try_into()?);
                 if !matches!(self.r.frames[1].checked_sub(at), Some(0 | 1))
@@ -294,6 +317,17 @@ pub(super) fn bracket(m: &[u32], t: u32) -> Option<(u32, u32)> {
 #[cfg(test)]
 mod pause_tests {
     use super::*;
+    #[test]
+    fn mapping_order() {
+        let mut s = State::default();
+        s.r.frames[1] = 95;
+        let mut visit = |_: u64, _: Event<'_>| Ok(());
+        let bytes = 94u64.to_le_bytes();
+        assert!(s.feed(Link::Rapid, 5, &bytes, 0, &mut visit).is_err());
+        s.feed(Link::RapidFill, 5, &bytes, 1, &mut visit).unwrap();
+        assert_eq!(s.r.mapping_start(), 94);
+        assert!(s.feed(Link::RapidFill, 5, &bytes, 2, &mut visit).is_err());
+    }
     #[test]
     fn validated_pause() {
         let mut s = State::default();

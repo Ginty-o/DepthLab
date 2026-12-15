@@ -99,8 +99,13 @@ impl Pairer {
 }
 #[derive(Default)]
 struct Stats {
+    fusion: super::fusion::Feed,
+    view: Option<depthlab_stereo::View>,
+    trajectory: super::navigation::Track,
+    camera: Option<eframe::egui::ColorImage>,
     preview: Option<Arc<super::project::PreviewState>>,
     keep_preview: bool,
+    replay_start: usize,
     replay_end: usize,
     tracked: usize,
     lost: usize,
@@ -170,6 +175,8 @@ fn process(
     });
     let cached = stats.lock().unwrap().preview.take();
     let super::project::PreviewState {
+        map,
+        mut trajectory,
         mut tracker,
         mut coverage,
         far: old_far,
@@ -178,9 +185,18 @@ fn process(
     if old_far != stats.lock().unwrap().far {
         coverage = Default::default();
     }
-    ready.send(())?;
+    trajectory.push(None);
     let far = stats.lock().unwrap().far;
     let rapid = stats.lock().unwrap().rapid;
+    let feed = stats.lock().unwrap().fusion.clone();
+    let mut worker = (track && far > 0.).then(|| {
+        super::fusion::Worker::start(
+            m.clone(),
+            feed.clone(),
+            if old_far == far { map } else { None },
+        )
+    });
+    ready.send(())?;
     let mut previous = None;
     let mut first = None;
     let mut stable = 0;
@@ -200,8 +216,18 @@ fn process(
             || control.active_ir.load(std::sync::atomic::Ordering::Acquire)
             || (control.stage.load(std::sync::atomic::Ordering::Acquire) == 0 && {
                 let s = stats.lock().unwrap();
-                (35..s.replay_end).contains(&s.frames)
+                (s.replay_start..s.replay_end).contains(&s.frames)
             });
+        let preview = lit
+            && control
+                .preview_only
+                .load(std::sync::atomic::Ordering::Acquire);
+        if preview && median > 0. {
+            accumulated = Some(pts.clone());
+            status = "Live depth · tap Scan to start mapping".into();
+        }
+        let lit = lit && !preview;
+        let mut pose = None;
         if track && lit && pts.len() >= 4000 && median > 0. {
             let cloud = depthlab_stereo::tracking::rectified(&m, &pts);
             let hint = previous.map_or([0.; 3], |t| {
@@ -211,6 +237,13 @@ fn process(
             status = match tracker.guided(&cloud, None, hint) {
                 Some(f) => {
                     stable += 1;
+                    pose = Some(f.pose);
+                    if (stable == 1 || tracker.accepted.is_multiple_of(4))
+                        && let Some(w) = worker.as_mut()
+                    {
+                        w.offer(f.pose, &pts, far);
+                    }
+
                     if let Some(start) = control.scan_start.get() {
                         control
                             .first_cloud_ms
@@ -270,8 +303,24 @@ fn process(
         if lit && track && far > 0. && median > far && status.starts_with("Tracking ·") {
             status.push_str(" · beyond far limit");
         }
+        let mut camera = None;
+        if lit && track {
+            trajectory.push(pose);
+            if id.is_multiple_of(3) {
+                camera = Some(super::navigation::camera(&m, &pts));
+            }
+        }
         let ms = at.elapsed().as_secs_f32() * 1000.;
         let mut s = stats.lock().unwrap();
+        if lit || preview || !track {
+            s.view = Some(m.view(pose.unwrap_or_else(depthlab_stereo::tracking::Pose::identity)));
+        }
+        if lit && track {
+            s.trajectory = trajectory.clone();
+        }
+        if camera.is_some() {
+            s.camera = camera;
+        }
         if stable == 1 && s.tracking.starts_with("Tracking lost") {
             s.returns += 1;
         }
@@ -325,6 +374,16 @@ fn process(
         }
     }
     cpu.join().map_err(|_| "rectification worker panic")??;
+    let map = worker.and_then(|w| {
+        let skipped = w.skipped;
+        let map = w.finish();
+        let f = feed.lock().unwrap();
+        println!(
+            "live TSDF integrated {} skipped {} revisions {} triangles {} error {:?}",
+            f.frames, skipped, f.revisions, f.triangles, f.error
+        );
+        map
+    });
     let mut s = stats.lock().unwrap();
     println!(
         "preview level {} accepted {} lost {} returns {}",
@@ -335,6 +394,8 @@ fn process(
     );
     if s.keep_preview && tracker.accepted > 0 && !control.stopped() {
         s.preview = Some(Arc::new(super::project::PreviewState {
+            map,
+            trajectory,
             tracker,
             coverage,
             far,
@@ -365,6 +426,7 @@ fn run(
         report.verify()?;
         let mut s = stats.lock().unwrap();
         s.rapid = true;
+        s.replay_start = report.mapping_start() as usize;
         s.replay_end = report.mapping_end() as usize;
     }
     let (tx, rx) = mpsc::sync_channel(3);
@@ -500,6 +562,16 @@ fn run(
         .first_cloud_ms
         .get()
         .map_or(String::new(), |ms| format!(" · trigger to pose {ms} ms"));
+    if let (Some(mapping), Some(trigger), Some(first)) = (
+        c.mapping_at.get(),
+        c.scan_start.get(),
+        c.first_cloud_ms.get(),
+    ) {
+        timing.push_str(&format!(
+            " · map to pose {} ms",
+            first.saturating_sub(mapping.duration_since(*trigger).as_millis())
+        ));
+    }
     let label = format!(
         "{state}{timing} · {hz:.2} Hz · {} pairs · {} color · {} queue drops · {} gaps · {} unmatched · peak {:.1} ms",
         p.count,
@@ -696,6 +768,9 @@ fn write_trace(stats: &Stats, path: &Path) -> Result<()> {
     Ok(())
 }
 pub struct Live {
+    fused: Option<super::viewport::Scene>,
+    inset: Option<eframe::egui::TextureHandle>,
+    use_fused: bool,
     limit: u64,
     sweep: bool,
     control: Arc<DepthControl>,
@@ -717,9 +792,13 @@ impl Live {
         mut project: super::project::Project,
         key: bool,
         feedback: bool,
+        lead: bool,
     ) -> Self {
         let stats = Shared::default();
         let control = Arc::<DepthControl>::default();
+        control
+            .preview_only
+            .store(lead, std::sync::atomic::Ordering::Release);
         let (c, s) = (control.clone(), stats.clone());
         let limit = match &source {
             Source::Usb(m) => m.session_seconds() - 2,
@@ -782,6 +861,9 @@ impl Live {
             if rapid && let Err(e) = write_trace(&s.lock().unwrap(), &log) {
                 result.push_str(&format!(" · CSV failed: {e}"));
             }
+            if lead && c.preview_only.load(std::sync::atomic::Ordering::Acquire) && !c.stopped() {
+                return Ok(format!("{result} · preview saved, no mapping requested"));
+            }
             if (rapid || replay) && !c.stopped() && path.exists() {
                 s.lock().unwrap().building = !c.paused();
                 if !project.takes.contains(&path) {
@@ -807,6 +889,9 @@ impl Live {
             Ok(result)
         });
         Self {
+            use_fused: true,
+            fused: None,
+            inset: None,
             limit,
             sweep,
             control,
@@ -907,7 +992,7 @@ impl Live {
                 let t = start.elapsed().as_secs_f32().min(self.limit as f32);
                 ui.add(
                     eframe::egui::ProgressBar::new(t / self.limit as f32).text(format!(
-                        "{t:.1} / {} s   ·   Scan or Space to pause",
+                        "{t:.1} / {} s   ·   illuminated window",
                         self.limit
                     )),
                 );
@@ -933,7 +1018,22 @@ impl Live {
         } else if settling {
             ui.label("Lights off · checking shutdown and saving…");
         }
+        let preview = self
+            .control
+            .preview_only
+            .load(std::sync::atomic::Ordering::Acquire);
         if active
+            && stage == 4
+            && preview
+            && (ui.button("Start mapping · Scan / Space").clicked()
+                || ui.input(|i| i.key_pressed(Key::Space)))
+        {
+            self.control
+                .start_mapping
+                .store(true, std::sync::atomic::Ordering::Release);
+        }
+        if active
+            && !preview
             && self
                 .control
                 .active_ir
@@ -982,7 +1082,67 @@ impl Live {
         if let Some(surface) = self.stats.lock().unwrap().surface.take() {
             self.scene = Some(surface);
         }
-        if let Some(scene) = &mut self.scene {
+        let (feed, track, camera, building, view) = {
+            let mut s = self.stats.lock().unwrap();
+            (
+                s.fusion.clone(),
+                s.trajectory.clone(),
+                s.camera.take(),
+                s.building,
+                s.view,
+            )
+        };
+        if let Some(img) = camera {
+            self.inset = Some(
+                ui.ctx()
+                    .load_texture("instant depth", img, TextureOptions::NEAREST),
+            );
+        }
+        let (scene, count, err) = {
+            let mut f = feed.lock().unwrap();
+            (f.surface.take(), f.frames, f.error.clone())
+        };
+        if let Some(surface) = scene {
+            if let Some(old) = &mut self.fused {
+                old.refresh_surface(surface)
+            } else {
+                self.fused = Some(surface);
+            }
+        }
+        let final_mesh = self.scene.as_ref().is_some_and(|s| !s.faces.is_empty());
+        if track.locked > 0 || self.inset.is_some() {
+            ui.horizontal(|ui| {
+                track.draw(ui);
+                if let Some(tex) = &self.inset {
+                    ui.image((tex.id(), vec2(138., 114.)));
+                }
+                ui.vertical(|ui| {
+                    ui.strong(if track.valid {
+                        "Last accepted pose"
+                    } else {
+                        "Tracking interrupted"
+                    });
+                    ui.small("Gold arrow = camera · inset = live depth");
+                    ui.label(format!("{} poses · {} fused views", track.locked, count));
+                    if !final_mesh && self.fused.is_some() {
+                        ui.checkbox(&mut self.use_fused, "Live fused mesh");
+                    }
+                    if let Some(e) = err {
+                        ui.colored_label(Color32::YELLOW, e);
+                    }
+                });
+            });
+        }
+        let show_mesh =
+            self.use_fused && self.fused.is_some() && !final_mesh && (track.valid || building);
+        if let Some(scene) = if show_mesh {
+            &mut self.fused
+        } else {
+            &mut self.scene
+        } {
+            if !final_mesh && let Some(v) = view {
+                scene.scanner_view(v);
+            }
             if scene.faces.is_empty() && !settling && !preparing {
                 ui.colored_label(
                     if held { Color32::YELLOW } else { super::MINT },

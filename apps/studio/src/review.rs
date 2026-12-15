@@ -33,8 +33,8 @@ impl Take {
     fn plane(&mut self, k: usize, id: u32, tick: u32, w: usize, data: &[u8]) -> Result<()> {
         let h = data.len() / w;
         let size = [w / 4, h / 4];
-        if self.cameras[k].len() >= 620 {
-            return Err("Review supports up to 620 frames per camera".into());
+        if self.cameras[k].len() >= 1300 {
+            return Err("Review supports up to 1300 frames per camera".into());
         }
         let mut pixels = Vec::with_capacity(size[0] * size[1]);
         for y in (0..size[1]).rev() {

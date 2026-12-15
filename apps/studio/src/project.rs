@@ -6,6 +6,8 @@ use std::{
 };
 #[derive(Clone, Default)]
 pub struct PreviewState {
+    pub map: Option<std::sync::Arc<depthlab_stereo::volume::Volume>>,
+    pub trajectory: super::navigation::Track,
     pub tracker: depthlab_stereo::tracking::Tracker,
     pub coverage: depthlab_stereo::tracking::Coverage,
     pub far: f32,

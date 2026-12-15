@@ -741,10 +741,29 @@ fn run(
         if rapid && !ended && onset.is_some() && t.elapsed() >= next_key {
             let keys = crate::status::read_keys(&h)?;
             if scan_ready && keys == [1, 0, 0] {
-                depth.unwrap().pause();
+                let c = depth.unwrap();
+                if c.preview_only.load(std::sync::atomic::Ordering::Acquire) {
+                    c.start_mapping
+                        .store(true, std::sync::atomic::Ordering::Release);
+                } else {
+                    c.pause();
+                }
             }
             scan_ready = keys == [0; 3];
             next_key = t.elapsed() + Duration::from_millis(50);
+        }
+        if fill && !ended && onset.is_some() {
+            use std::sync::atomic::Ordering::{Acquire, Release};
+            let c = depth.unwrap();
+            if c.preview_only.load(Acquire)
+                && c.start_mapping.load(Acquire)
+                && c.optical_response.load(Acquire)
+            {
+                let pair = stream.as_ref().unwrap().pairs();
+                writer.unwrap().push(5, &pair.to_le_bytes())?;
+                let _ = c.mapping_at.set(Instant::now());
+                c.preview_only.store(false, Release);
+            }
         }
         if let Some(poll) = &mut key_poll {
             poll.advance(&h, t.elapsed().as_millis())?;
