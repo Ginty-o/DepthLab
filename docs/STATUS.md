@@ -1,6 +1,10 @@
 # Handoff · 2026-12-15
 
-## Current handoff - E121
+## Current handoff - E122
+
+D17.6 failed the physical markerless sweep. Use E122 in experiments.md as a mandatory regression for tracking and return-to-view recovery before PCB metrology. No new capture needed yet. USB idle. Preserve the original take and use fresh stems for rebuilds.
+
+## Previous handoff - E121
 
 Prioritize markerless Rapid before further D16 work. Use target/release/depthlab-studio-markerless.exe. See E121 in experiments and studio. No hardware changes. Next validate a genuinely undotted asymmetric scene with a fresh project, stationary startup, modest arc and return. Compare drift, coverage and visible double edges. Preserve marker-assisted recipes. No claim of 99.9% across scenes or metric accuracy.
 
