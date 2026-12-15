@@ -18,6 +18,9 @@ struct App {
     last: Option<feed::Reading>,
     message: String,
     start: Instant,
+    first: Option<Instant>,
+    capture_seconds: f32,
+    tracked: Option<(Instant, Pose)>,
     coverage: Progress,
     paused: bool,
     ending: bool,
@@ -27,6 +30,8 @@ struct App {
 impl App {
     fn begin(&mut self) {
         self.start = Instant::now();
+        self.first = None;
+        self.tracked = None;
         self.message = "Checking USB and cooling…".into();
         self.ending = false;
         self.last = None;
@@ -46,6 +51,7 @@ impl App {
         if let Ok(mut slot) = f.image.try_lock()
             && let Some(bytes) = slot.take()
         {
+            self.first.get_or_insert_with(Instant::now);
             let img = ColorImage::from_gray([960, 600], &bytes);
             if let Some(t) = &mut self.texture {
                 t.set(img, TextureOptions::LINEAR)
@@ -61,7 +67,16 @@ impl App {
                 }
                 Ok(Ok(())) => {
                     if self.index == 15 {
-                        "15 poses saved · USB idle".into()
+                        match finish_session(&self.folder, &self.rig) {
+                            Ok(_) => format!(
+                                "15 poses in {:.1} s · Candidate saved · USB idle",
+                                self.capture_seconds
+                            ),
+                            Err(e) => {
+                                self.failed = true;
+                                format!("USB idle · 15 poses saved · Fit failed: {e}")
+                            }
+                        }
                     } else {
                         "USB idle · Start USB to continue".into()
                     }
@@ -99,6 +114,9 @@ impl App {
         if reading.at.elapsed().as_secs_f32() > 0.8 {
             return;
         }
+        if let Some(p) = reading.display {
+            self.tracked = Some((reading.at, p));
+        }
         let counts = reading.hints.map(|h| h.count);
         if self.last.is_none()
             || self.last.as_ref().is_some_and(|r| {
@@ -107,10 +125,11 @@ impl App {
             })
         {
             println!(
-                "target={} counts={counts:?} xyz_tilt={:.1?} rms={:.2?} latency_ms={}",
+                "target={} counts={counts:?} xyz_tilt={:.1?} rms={:.2?} display={} latency_ms={}",
                 self.index + 1,
                 reading.pose.map(|p| ([p[3], p[4], p[5]], relative_tilt(p))),
                 reading.errors,
+                reading.display.is_some(),
                 reading.at.elapsed().as_millis()
             );
         }
@@ -132,7 +151,7 @@ impl App {
             ))
         };
         if let Some(s) = hint {
-            self.message = format!("{}  ·  {s}", PASSES[self.index / 3]);
+            self.message = s;
         } else {
             let file = self.folder.join(format!("pose-{:02}.csv", self.index + 1));
             match save(&file, &reading.views) {
@@ -141,9 +160,21 @@ impl App {
                         self.coverage.saved.push(p);
                     }
                     self.index += 1;
-                    println!("saved={} rms={:.3?}", self.index, reading.errors);
-                    self.message = "Position saved".into();
+                    println!(
+                        "saved={} rms={:.3?} elapsed_ms={} counts={:?}",
+                        self.index,
+                        reading.errors,
+                        self.first.map_or(0, |t| t.elapsed().as_millis()),
+                        self.coverage.counts()
+                    );
+                    self.message = if self.index == 3 {
+                        "Now tilt in any direction"
+                    } else {
+                        "Saved · keep sweeping"
+                    }
+                    .into();
                     if self.index == 15 {
+                        self.capture_seconds = self.first.map_or(0., |t| t.elapsed().as_secs_f32());
                         self.stop()
                     }
                 }
@@ -211,17 +242,15 @@ impl eframe::App for App {
         ui.add_space(6.);
         ui.horizontal(|ui| {
             for (k, label) in PASSES.iter().enumerate() {
-                let color = if k < self.index / 3 {
+                let n = self.coverage.counts()[k];
+                let color = if n == 3 {
                     Color32::LIGHT_GREEN
-                } else if k == self.index / 3 {
+                } else if k == self.coverage.next() || self.index >= 3 {
                     overlay::ACTIVE
                 } else {
                     Color32::GRAY
                 };
-                ui.colored_label(
-                    color,
-                    RichText::new(format!("{}  {label}   ", k + 1)).size(17.),
-                );
+                ui.colored_label(color, RichText::new(format!("{label}  {n}/3   ")).size(17.));
             }
         });
         ui.add_space(6.);
@@ -238,6 +267,15 @@ impl eframe::App for App {
         ui.add_space(6.);
         overlay::paint(ui, self);
     }
+}
+fn finish_session(folder: &Path, rig: &Rig) -> Result<[f64; 3]> {
+    let views = (1..=15)
+        .map(|i| load(&folder.join(format!("pose-{i:02}.csv"))))
+        .collect::<Result<Vec<_>>>()?;
+    let candidate = fit::solve_with_policy(rig, &views, true)?;
+    save_candidate(&folder.join("candidate.json"), &candidate)?;
+    println!("limited candidate RMS {:?}", candidate.training_rms);
+    Ok(candidate.training_rms)
 }
 fn restore(folder: &Path, rig: &Rig) -> Result<Progress> {
     let mut coverage = Progress::default();
@@ -274,11 +312,20 @@ fn main() -> Result<()> {
         return Err("check FAST EP83... | live FAST NEW_DIRECTORY SECONDS --monitor-fan".into());
     }
     let rig = Rig::from_ccf(Path::new(&a[2]))?;
+    if a[1] == "fit-session" && a.len() == 4 {
+        finish_session(Path::new(&a[3]), &rig)?;
+        return Ok(());
+    }
     if a[1] == "check" {
         for p in &a[3..] {
             let now = Instant::now();
             let r = feed::replay(Path::new(p), &rig, None)?;
-            println!("range={:.1?} framing={}", r.range(&rig), r.framing());
+            println!(
+                "range={:.1?} framing={} display={:.2?}",
+                r.range(&rig),
+                r.framing(),
+                r.display.map(relative_tilt)
+            );
             println!(
                 "channels={:?} pose={:.3?} rms={:.3?} total_ms={}",
                 r.hints.map(|h| h.count),
@@ -294,7 +341,7 @@ fn main() -> Result<()> {
         println!(
             "saved={} next={}",
             progress.saved.len(),
-            PASSES[progress.saved.len() / 3]
+            PASSES[progress.next()]
         );
         return Ok(());
     }
@@ -348,6 +395,9 @@ fn main() -> Result<()> {
                 texture: None,
                 last: None,
                 start: Instant::now(),
+                first: None,
+                capture_seconds: 0.,
+                tracked: None,
                 message: String::new(),
                 coverage,
                 paused: false,
@@ -357,6 +407,7 @@ fn main() -> Result<()> {
             };
             if let Some((reading, pixels)) = example {
                 app.message = "Recorded pose   /   Offline review".into();
+                app.tracked = reading.display.map(|p| (reading.at, p));
                 app.last = Some(reading);
                 app.texture = Some(cc.egui_ctx.load_texture(
                     "review",

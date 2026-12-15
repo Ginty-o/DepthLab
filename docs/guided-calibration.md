@@ -1,4 +1,4 @@
-# E83 · Guided three-camera calibration
+# E84 · Guided three-camera calibration
 
 DepthLab has an ambient USB capture guide and an offline candidate solver. The approximate distances and slopes are our own choices based on the owner's workflow description. EXStar's earlier calibration logs contain optical activity and a separate white-reference phase. The guide keeps the emitters off. It never uploads calibration or changes a vendor file.
 
@@ -7,19 +7,39 @@ DepthLab has an ambient USB capture guide and an offline candidate solver. The a
 From the repository root on Windows, build with `cargo build --workspace --release --locked`. For an authorized run, close EXStar, connect SuperSpeed USB and place the matching factory board dot side toward the scanner. Use steady overhead light, clear vents and check for normal fan sound. Stay present. Choose a fresh label.
 
 ~~~powershell
-./scripts/Start-Calibration.ps1 -Scenario board01 -Seconds 60
+./scripts/Start-Calibration.ps1 -Scenario board01 -UntilDone
 ~~~
 
 - Keep the entire pattern in frame. Slide slowly toward or away from the scanner. The growing yellow ring means you are getting closer. The three teal bands correspond to approximately 325, 375 and 430 mm from the left camera along its optical axis. The range is provisional and differs from a tape measurement to the housing.
-- Any remaining band works. A band disappears after a complete fit is written to disk. The larger outer circle is the near position. The small tilt box at upper left shows the acceptable region and the measured yellow dot. Follow the prompts from behind the scanner.
-- Begin roughly square, then bring the top, bottom, left and right edges closer in successive passes. Each pass gets three distances. No need to match the ring center or hold for a countdown. Briefly steady the board if detection drops out.
-- Pause capture suspends saving while cameras continue. Esc or Stop USB requests shutdown. Watch for USB idle. Start USB in the same window continues with the saved rings after a timeout. Closing ends the session. Preserve private CSVs under local/. Verify idle and quiet reads after closing. Investigate any stop error before reuse.
+- Start roughly square and sweep from about 13 to 17 inches. Each completed ring disappears. Once flat is complete, tilt toward any teal arm. Every quadrant has independent near, middle and far rings. Switch arms anytime. Alternate sweep direction to save travel. A faded yellow marker indicates an estimate or brief tracking gap. Slow down briefly if dots blur.
+- Pause capture suspends saving while cameras continue. Esc or Stop USB requests shutdown. Stay until USB idle. Use -Resume for a compatible incomplete session. The timer measures the current capture segment only. Close the window for the launcher's final status and quiet check. Preserve private CSVs under local/. Investigate any stop error before reuse.
+- After a clean stop with all 15 views, the guide automatically fits a limited profile into candidate.json inside the session directory. It cannot overwrite a file or apply a profile. A failure leaves observations intact. Use a fresh session for this policy. Older sessions may fail resume validation.
 
 ## How acceptance works
 
-Eight consecutive assembled groups are averaged per fit. A partial grid with at least 24 matched sites in one camera can estimate a yellow ring from apparent pitch. Only measured 40-site grids in all three cameras qualify for saving. Dim mono retries preserve two extra fractional bits before thresholding. Never synthesize absent observations. The guide skips old fits over 800 ms and fits above 1.8 px RMS in any camera. The band half-width is 22 native units. A single passing window is sufficient.
+Three parallel detectors average the latest two frames per camera. A rendezvous channel skips stale work. A partial fit with at least 24 observed marker IDs and under 3 px pooled error can drive the overlay. A faded dot may persist for up to 450 ms. Only fresh 40-site grids in all three cameras qualify for saving. Skip results over 800 ms or above 1.8 px RMS in any camera.
 
-The flat group accepts up to 12° on either axis relative to the approximate optical bisector. Its median sets the reference for subsequent directed tilts of 6–16° with up to 8° cross tilt. Repeated positions within 5 depth units and 0.05 radians are rejected. Each accepted window writes a fresh CSV in acquisition order. The guide does not retain raw images.
+Flat accepts up to 14° on either axis relative to the approximate optical bisector. Its ranges are 285–347, 347–408 and 408–500, with at least 12 depth units between accepted views. The median flat orientation sets zero. The largest absolute pitch or yaw component selects a quadrant at 6–28°. In each quadrant accept 285–365, 333–423 and 390–500 with at least 20 depth units between observations. Overlap goes to the nearest eligible unused nominal ring. No countdown. Preserve the final solver coverage checks.
+
+## E84 · Distance rings in every quadrant
+
+A full 15-view sweep took **20.799 seconds** from the first displayed camera frame to the final CSV save. The stream stopped at 20.886 seconds. This is one measured run, excluding initial connection, camera shutdown checks and profile fitting. A separate limited fit on those files took about 74 ms. USB returned to channel 0 idle with zero bytes on both inputs in one second. No light commands or profile writes to the scanner.
+
+| Group completed | Cumulative time | Sites saved |
+|---|---:|---:|
+| Flat | 2.911 s | 360 |
+| Right | 7.377 s | 720 |
+| Bottom | 12.618 s | 1,080 |
+| Top | 18.049 s | 1,440 |
+| Left | 20.799 s | 1,800 |
+
+E84 A took 31.611 seconds with distance rings on flat only. E84 B restored all rings at the owner's request and added partial pose feedback. Order, practice and movement differed. The earlier E83 collection used 60 s plus 299.412 s, including time with the board removed. The new timings do not establish a controlled speedup factor.
+
+The E84 B log sampled 22 fits. Eleven had all three marker sets and ten additional samples supplied a partial pose for display. Mean sampled latency from frame handoff to UI processing was 103 ms. These sparse samples are not a per-frame tracking rate. The 417 stereo pairs and 416 textures streamed with 84 active cooling checks, CPU 38–40 °C, target 102–127, raw fan 255, no blockage or MIPI flags. Raw 255 cannot confirm RPM.
+
+Five-fold image RMS for the limited candidate was 0.835 px against 0.838 for the cached seed. Across the five separate older views it was 0.798 against 0.776. Keep the existing profile active. The small regression warrants new physical tests before deployment. The post-stop automatic fit was added after the timed run. Offline fit-session produced a byte-identical candidate to the CLI and rejected a second write.
+
+Reproduce the comparison with `python scripts/calibration-compare.py local/e84b`. The previous script default still compares E83 D. Standalone limited fit uses `depthlab-guide fit-session FAST SESSION` with the real seed and session directories. It requires 15 CSVs and creates a new candidate.json.
 
 ## Offline verification
 
@@ -58,7 +78,7 @@ C4 jointly fits 39 shared parameters plus six per view by damped least squares. 
 - E70 A/B, E82 C and E83 B passed four disjoint stationary windows each. Maximum change was 0.242 px or less. The dim retry rescued the third E83 B left window. Eight non-board or clipped controls rejected. E82 D/E still supply approximate range without saving.
 - Earlier live trials saved zero and one view respectively. E83 D accepted all three flat bands within about 17 seconds at 332.12, 353.62 and 418.20 units. Per-camera RMS ranged from 0.641 to 1.023 px. The owner removed the board during the transition to the top pass. Offline reload confirmed the next pass. The resumed supervised run completed all 12 remaining views.
 
-## Physical results · 15 of 15
+## Historical E83 physical results · 15 of 15
 
 The supervised -UntilDone run resumed E83 D at Top closer and stopped automatically after 299.412 seconds. It received 5,987 stereo pairs and 5,986 texture frames. The 1,198 active diagnostic samples showed CPU 38–43 °C, girder 31 °C, fan target 102–204, raw feedback 255 and zero blockage or MIPI flags. The target returned to 102. The final status was channel 0 idle and the one-second listen found zero bytes on both inputs. No built-in lighting was used.
 

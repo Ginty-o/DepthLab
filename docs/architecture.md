@@ -62,3 +62,7 @@ core::board operates on grayscale planes. exstar::calibration owns cached camera
 ## E83 • Guided calibration
 
 crates/calibration owns the board model, pose and joint fit, progress policy and offline CLI. apps/guide owns eframe presentation, simulation, bounded frame assembly, fit worker and CSV persistence. crates/core owns pixel detection and dim retries. usb::sdk::board_preview owns monitored ambient USB through the live stream. Keep display and nonlinear fitting off the acquisition thread. See [guide](guided-calibration.md).
+
+## E84 • Free-order sweeps
+
+Guide workers fit the latest two-frame window in parallel. A display-only masked fit uses measured IDs during dropouts. Full observations alone feed the limited candidate writer after idle.

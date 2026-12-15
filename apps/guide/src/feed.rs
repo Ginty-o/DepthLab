@@ -19,6 +19,7 @@ pub struct Reading {
     pub views: Views,
     pub hints: [depthlab_core::board::Hint; 3],
     pub pose: Option<Pose>,
+    pub display: Option<Pose>,
     pub errors: [f64; 3],
 }
 type Stereo = (u32, Arc<Vec<u8>>, Arc<Vec<u8>>);
@@ -39,9 +40,8 @@ impl Drop for Feed {
     }
 }
 pub(super) fn inspect(r: &Rig, q: &Window, at: Instant) -> Reading {
-    let mut hints = Default::default();
-    let hints: &mut [depthlab_core::board::Hint; 3] = &mut hints;
-    let views = std::array::from_fn(|k| {
+    let detect = |k: usize| {
+        let mut hint = depthlab_core::board::Hint::default();
         let mut sum = vec![0u16; q[0][k].len()];
         for triple in q {
             for (s, p) in sum.iter_mut().zip(triple[k].iter()) {
@@ -58,12 +58,12 @@ pub(super) fn inspect(r: &Rig, q: &Window, at: Instant) -> Reading {
         } else {
             (1536, &[4, 5, 6, 7, 8])
         };
-        let mut v = depthlab_core::board::observe(&avg, width, levels, &mut hints[k])
+        let mut v = depthlab_core::board::observe(&avg, width, levels, &mut hint)
             .or_else(|| {
-                if k == 2 {
+                if k == 2 || hint.count < 24 {
                     return None;
                 }
-                depthlab_core::board::dim_retry(&sum, n, width, &mut hints[k])
+                depthlab_core::board::dim_retry(&sum, n, width, &mut hint)
             })
             .unwrap_or_default();
         if k != 2 {
@@ -71,14 +71,23 @@ pub(super) fn inspect(r: &Rig, q: &Window, at: Instant) -> Reading {
                 p[1] += 1.
             }
         }
-        v
+        (v, hint)
+    };
+    let results = thread::scope(|scope| {
+        let left = scope.spawn(|| detect(0));
+        let right = scope.spawn(|| detect(1));
+        let texture = detect(2);
+        [left.join().unwrap(), right.join().unwrap(), texture]
     });
+    let hints = std::array::from_fn(|i| results[i].1);
+    let views = results.map(|x| x.0);
     let pose = fit::locate(r, &views).ok();
     let errors = pose.map_or([f64::INFINITY; 3], |p| fit::rms(r, p, &views));
     Reading {
         views,
-        hints: *hints,
+        hints,
         pose,
+        display: pose.or_else(|| fit::preview_pose(r, &hints)),
         errors,
         at,
     }
@@ -165,6 +174,7 @@ pub fn replay(path: &Path, rig: &Rig, image: Option<&Image>) -> Result<Reading> 
     if state.window.len() != 8 {
         return Err("short recording".into());
     }
+    state.window.drain(..6);
     Ok(inspect(rig, &state.window, Instant::now()))
 }
 #[cfg(windows)]
@@ -175,9 +185,11 @@ pub fn start(rig: Rig, seconds: Option<u64>) -> Feed {
     let sink = image.clone();
     let (tx, rx) = mpsc::sync_channel(2);
     let task = thread::spawn(move || {
-        let (send, receive) = mpsc::sync_channel::<(Instant, Window)>(1);
+        let (send, receive) = mpsc::sync_channel::<(Instant, Window)>(0);
         let fit = thread::spawn(move || {
             for (at, q) in receive {
+                let mut q = q;
+                q.drain(..q.len() - 2);
                 let _ = tx.try_send(inspect(&rig, &q, at));
             }
         });
@@ -201,7 +213,7 @@ pub fn start(rig: Rig, seconds: Option<u64>) -> Feed {
 
 impl Reading {
     pub fn range(&self, rig: &Rig) -> Option<f64> {
-        if let Some(p) = self.pose {
+        if let Some(p) = self.display {
             return Some(p[5]);
         }
         let mut estimates: Vec<_> = self

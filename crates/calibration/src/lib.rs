@@ -185,6 +185,15 @@ pub fn save(path: &Path, v: &Views) -> Result<()> {
     Ok(())
 }
 
+pub fn save_candidate(path: &Path, profile: &fit::Profile) -> Result<()> {
+    let bytes = serde_json::to_vec_pretty(profile)?;
+    let back: fit::Profile = serde_json::from_slice(&bytes)?;
+    back.rig.validate()?;
+    let mut f = File::create_new(path)?;
+    f.write_all(&bytes)?;
+    f.sync_all()?;
+    Ok(())
+}
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -203,6 +212,23 @@ mod tests {
                 assert_eq!(initial[k], final_lens[k]);
             }
         }
+    }
+    #[test]
+    fn partial_display_cannot_be_calibration_input() {
+        let r = synthetic::reference();
+        let p = synthetic::poses()[4];
+        let mut views = r.predict(p);
+        let mut hints = [depthlab_core::board::Hint::default(); 3];
+        for k in 0..3 {
+            views[k].truncate(32);
+            for (i, &[x, y]) in views[k].iter().enumerate() {
+                hints[k].measured[i] = Some([x, y - f64::from(k != 2)]);
+            }
+        }
+        let tracked = fit::preview_pose(&r, &hints).unwrap();
+        assert!((translation(p) - translation(tracked)).norm() < 0.01);
+        assert!(fit::locate(&r, &views).is_err());
+        assert!(fit::preview_pose(&r, &[Default::default(); 3]).is_none());
     }
     #[test]
     fn flat_and_missing_rejected() {
@@ -227,7 +253,7 @@ mod tests {
             g.saved.push(p);
             assert!(g.hint(p).is_some());
         }
-        assert_eq!(g.remaining().count(), 3);
+        assert_eq!(g.remaining(0).count(), 0);
         assert!(g.hint([0., 0., 0., 0., 0., 375.]).is_some());
     }
     #[test]
@@ -241,7 +267,7 @@ mod tests {
                 p[2] = 0.;
                 p[0] *= 0.8;
                 p[1] = p[1] * 0.8 - 5f64.to_radians();
-                p[5] += [19., -21., 21.][j];
+                p[5] += [7., -18., 16.][j];
                 assert_eq!(g.hint(p), None);
                 g.saved.push(p);
                 views.push(r.predict(p));

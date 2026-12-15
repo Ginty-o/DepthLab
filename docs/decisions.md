@@ -115,3 +115,7 @@ A strict count of four large contours rejected a complete texture pattern in E82
 ## E83 • Flexible coverage and deferred application
 
 A strict ordered distance, first-frame tilt reference and extra hold rejected good captures during E83 C. Use disjoint bands in any order within each orientation and the median flat reference. Preserve every measured site requirement and final diversity checks. Retain CSVs for verified continuation. Separate the candidate solver from the device and keep vendor calibration untouched. Only the attended ambient guide supports an explicit open-ended session. No illumination or other experiment inherits it.
+
+## E84 • Free-order sweeps
+
+Allow free tilt order and independent rings with overlapping depth bands per arm. The owner found the first compass-only variant confusing. Preserve the full 120-site gate and final geometry checks.

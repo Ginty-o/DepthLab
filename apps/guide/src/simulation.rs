@@ -36,7 +36,7 @@ pub fn run() -> Result<()> {
         });
         let reading = feed::inspect(
             &r,
-            &std::iter::repeat_n(planes, 8).collect(),
+            &std::iter::repeat_n(planes, 2).collect(),
             Instant::now(),
         );
         let Some(pose) = reading.pose else {

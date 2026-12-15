@@ -10,7 +10,7 @@ fn residual(rig: &Rig, pose: Pose, data: &Views) -> DVector<f64> {
             .flatten()
             .flatten()
             .zip(data.iter().flatten().flatten())
-            .map(|(a, b)| a - b),
+            .map(|(a, b)| if b.is_nan() { 0. } else { a - b }),
     )
 }
 pub fn rms(rig: &Rig, pose: Pose, data: &Views) -> [f64; 3] {
@@ -126,6 +126,38 @@ fn check(v: &Views) -> Result<()> {
         return Err("need 40 finite sites per camera".into());
     }
     Ok(())
+}
+/// Display only. Missing observations carry zero weight. Full fits still require check().
+pub fn preview_pose(r: &Rig, h: &[depthlab_core::board::Hint; 3]) -> Option<Pose> {
+    let mut count = 0;
+    let v: Views = std::array::from_fn(|k| {
+        h[k].measured
+            .iter()
+            .map(|&site| match site {
+                Some([x, y]) => {
+                    count += 1;
+                    [x, y + f64::from(k != 2)]
+                }
+                None => [f64::NAN; 2],
+            })
+            .collect()
+    });
+    if count < 24 {
+        return None;
+    }
+    let start = [0., -5f64.to_radians(), 0., 20., 0., 375.];
+    let (_, poses) = optimize(
+        r.clone(),
+        vec![start],
+        std::slice::from_ref(&v),
+        0,
+        true,
+        false,
+    )
+    .ok()?;
+    let p = poses[0];
+    let err = residual(r, p, &v).norm_squared() / count as f64;
+    (err < 9. && (220.0..650.0).contains(&p[5])).then_some(p)
 }
 pub fn locate(r: &Rig, v: &Views) -> Result<Pose> {
     check(v)?;

@@ -442,3 +442,7 @@ See [camera geometry and 40-site board](board.md). Metadata reference e82ref mat
 ## E83 • Guided calibration and joint fit
 
 See [procedure, evidence and commands](guided-calibration.md). With EXStar closed, SuperSpeed USB attached and stock cooling enabled, A and C each streamed 60 s with 1199 pairs and 1199 textures, yielding zero then one pose. B supplied a five-second stationary recording. D saved three flat views in the first 60 s and 12 after validated resume, then auto-stopped at 299.412 s. The owner removed the board during the first transition. No illumination. Channel 0 idle and both inputs quiet after closing. Changed the reversed tilt prompt after the trial. Retain local/e83d, e83-full.json and e83-limit-full.json privately. The unconstrained lens fit generalized poorly. Holding k2/k3 at the seed restored older-pose performance. No profile applied. Format, strict Clippy, 74 tests, release build, simulations, 16 stationary windows, eight negatives, synthetic import and five-fold comparison passed.
+
+## E84 • Free-order sweeps
+
+Supervised USB ambient with EXStar closed. A took 31.611 s. B took 20.799 s with all rings, 21/22 sampled display poses, 84 cooling checks, no blockage or interface faults. Both returned to quiet idle. See guided-calibration.md for scores and limitations. Format, strict Clippy, 76 tests, locked release, raster simulation, OpenCV comparison and five-fold evaluation passed.

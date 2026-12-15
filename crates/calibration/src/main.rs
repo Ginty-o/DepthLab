@@ -1,5 +1,5 @@
 use depthlab_calibration::{fit::*, *};
-use std::{env, fs::File, io::Write, path::Path};
+use std::{env, fs::File, path::Path};
 fn main() -> Result<()> {
     let a = env::args_os().skip(1).collect::<Vec<_>>();
     match a.first().and_then(|x| x.to_str()) {
@@ -24,10 +24,7 @@ fn main() -> Result<()> {
                     .map(|x| load(Path::new(x)))
                     .collect::<Result<Vec<_>>>()?;
                 let profile = solve_with_policy(&rig, &data, a[0] == "solve-limited")?;
-                let bytes = serde_json::to_vec_pretty(&profile)?;
-                let back: Profile = serde_json::from_slice(&bytes)?;
-                back.rig.validate()?;
-                File::create_new(&a[2])?.write_all(&bytes)?;
+                save_candidate(Path::new(&a[2]), &profile)?;
                 println!("candidate RMS {:?}", profile.training_rms);
             } else {
                 for f in &a[2..] {

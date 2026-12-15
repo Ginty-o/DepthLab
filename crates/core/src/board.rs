@@ -131,12 +131,24 @@ fn project(h: [f64; 8], [x, y]: Point) -> Point {
         (h[3] * x + h[4] * y + h[5]) / z,
     ]
 }
-#[derive(Default, Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug)]
 pub struct Hint {
+    pub measured: [Option<Point>; 40],
     pub count: usize,
     pub pitch: f64,
     pub center: [f64; 2],
     pub limits: [f64; 4],
+}
+impl Default for Hint {
+    fn default() -> Self {
+        Self {
+            measured: [None; 40],
+            count: 0,
+            pitch: 0.,
+            center: [0.; 2],
+            limits: [0.; 4],
+        }
+    }
 }
 #[cfg(test)]
 fn assign(q: Vec<Ring>) -> Option<Vec<Point>> {
@@ -241,6 +253,12 @@ fn match_rings(mut q: Vec<Ring>, hint: &mut Hint) -> Option<Vec<Point>> {
                     if pitch.is_finite() && pitch > 1. {
                         *hint = Hint {
                             count: pairs.len(),
+                            measured: std::array::from_fn(|i| {
+                                pairs
+                                    .iter()
+                                    .find(|(site, _)| *site == sites[i])
+                                    .map(|(_, p)| *p)
+                            }),
                             pitch,
                             center,
                             limits,
