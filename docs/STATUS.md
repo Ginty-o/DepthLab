@@ -1,6 +1,10 @@
-# Handoff · 2026-12-14
+# Handoff · 2026-12-15
 
-## Current handoff • E85
+## Current handoff • E86
+
+[Steady white](steady-white.md) completed all 15 views in 84.111 s. Light off and quiet USB confirmed. Keep FAST. Improve partial-view feedback for the left tilt before retiming.
+
+## Previous handoff • E85
 
 Read [feedback and startup](calibration-feedback.md). E85 A completed 15 positions, five selected replacements and a local candidate in local/e85a. Hardware idle verified. Keep FAST active. Recheck stationary white illumination separately before considering it for sustained use.
 

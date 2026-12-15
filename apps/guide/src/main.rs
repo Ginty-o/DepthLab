@@ -1,3 +1,4 @@
+use depthlab_usb::sdk::GuideLight;
 mod feed;
 mod overlay;
 mod quality;
@@ -14,7 +15,7 @@ struct App {
     folder: PathBuf,
     index: usize,
     seconds: Option<u64>,
-    white_check: bool,
+    light: GuideLight,
     audio: bool,
     completed: usize,
     feed: Option<feed::Feed>,
@@ -43,11 +44,7 @@ impl App {
         self.last = None;
         self.texture = None;
         self.paused = false;
-        self.feed = Some(feed::start(
-            self.rig.clone(),
-            self.seconds,
-            self.white_check,
-        ));
+        self.feed = Some(feed::start(self.rig.clone(), self.seconds, self.light));
     }
     fn stop(&mut self) {
         if let Some(f) = &self.feed {
@@ -58,6 +55,7 @@ impl App {
     }
     fn update_feed(&mut self, ctx: &Context) {
         let Some(f) = &mut self.feed else { return };
+        f.control.ui_tick.fetch_add(1, Ordering::Relaxed);
         if let Ok(mut slot) = f.image.try_lock()
             && let Some(bytes) = slot.take()
         {
@@ -141,7 +139,9 @@ impl App {
             self.tracked = Some((reading.at, p));
         }
         let counts = reading.hints.map(|h| h.count);
-        if self.white_check && self.start.elapsed().as_secs() < 7 {
+        if self.light == GuideLight::SteadyWhite
+            || (self.light == GuideLight::WhiteCheck && self.start.elapsed().as_secs() < 7)
+        {
             println!(
                 "assist_ms={} luma={:.1} counts={counts:?} rms={:.2?}",
                 self.start.elapsed().as_millis(),
@@ -280,6 +280,9 @@ impl eframe::App for App {
                     ui.colored_label(overlay::ACTIVE, "Until complete");
                 }
                 ui.checkbox(&mut self.audio, "Chirps");
+                if self.light == GuideLight::SteadyWhite {
+                    ui.colored_label(Color32::YELLOW, "Steady white");
+                }
                 if ui.button("Stop USB   Esc").clicked() {
                     self.stop()
                 }
@@ -393,12 +396,16 @@ fn main() -> Result<()> {
         );
         return Ok(());
     }
-    let white_check = a.len() == 7 && a[6] == "--white-check";
+    let light = match a.get(6).and_then(|s| s.to_str()) {
+        Some("--steady-white") => GuideLight::SteadyWhite,
+        Some("--white-check") => GuideLight::WhiteCheck,
+        _ => GuideLight::Ambient,
+    };
     let resume = a[1] == "resume";
     let review = a[1] == "review" && a.len() == 4;
     if !review
         && ((!resume && a[1] != "live")
-            || (a.len() != 6 && !white_check)
+            || (a.len() != 6 && !(a.len() == 7 && light != GuideLight::Ambient))
             || a[5] != "--monitor-fan")
     {
         return Err("live FAST NEW_DIRECTORY SECONDS --monitor-fan".into());
@@ -453,7 +460,7 @@ fn main() -> Result<()> {
                 index: coverage.saved.len(),
                 completed: coverage.counts().iter().filter(|&&n| n == 3).count(),
                 audio: true,
-                white_check,
+                light,
                 seconds,
                 feed: None,
                 texture: None,

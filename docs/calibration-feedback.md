@@ -37,3 +37,7 @@ The explicit -WhiteCheck option requests at most one nominal 400 ms white textur
 On A the command acknowledgments occurred at 958 and 1077 ms. The host ended the pulse early on loss of the board. Sampled color-plane mean rose from roughly 56 to 158 and fell back to 52. The bright sample had no detected grid. Motion and lighting effects remain confounded. The final build requires a full pose before the light can start and includes additional timing logs. This gate and the stationary comparison remain unverified on hardware. Retest before adopting illumination by default.
 
 The offline raster exercise recovered 15 poses under both even and simulated uneven illumination. Worst camera RMS was 0.047 and 0.056 px respectively. Real-world physical accuracy and audible cue recognition remain separate tests.
+
+## E86 · [Steady white](steady-white.md)
+
+The operator heard the E85 chirp. E86 tested continuous illumination separately.

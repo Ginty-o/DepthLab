@@ -93,3 +93,7 @@ Run `python scripts/calibration-compare.py` with the private fixtures. Each of f
 | Limited fit, 33 shared | 0.8354 | 0.7747 | 0.942 |
 
 The unrestricted fit moved k3 below −3 on right and texture. Its performance deteriorated on older poses. Use `solve-limited` in place of `solve` to keep the seed k2 and k3 per lens. The limited candidate is competitive on these tests, with a slightly worse maximum on older images. Keep the existing profile active. Neither candidate was applied. The JSON files use the same candidate schema, so preserve their distinct filenames. Keep the 15 completed views for offline work. The next useful comparison is on new center and edge views with independently known lengths.
+
+## E86 · [Steady white](steady-white.md)
+
+For uninterrupted supervised white fill use -SteadyWhite -UntilDone. Pausing capture leaves the light on. Esc stops USB.

@@ -335,7 +335,11 @@ fn run(
     send(&h, &[48, 3, 16, 30, 8, 1, 0, 0, 58])?;
     stage("pretrigger")?;
     use crate::steps::Plan;
-    let settings = plan.map_or(Some(profile.settings()), |p| p.initial());
+    let steady = guide.is_some_and(|g| g.light == crate::sdk::GuideLight::SteadyWhite);
+    let mut settings = plan.map_or(Some(profile.settings()), |p| p.initial());
+    if steady && let Some(values) = settings.as_mut() {
+        values.2 = 1000;
+    }
     let split = matches!(
         plan,
         Some(Plan::Split | Plan::SplitReset | Plan::BrightGain | Plan::MotionChart)
@@ -367,7 +371,27 @@ fn run(
     let mut restart_step = 0;
     let mut wb = crate::white::Trial::new(&h);
     let optical = monitor == Some(3) && light != Light::Ambient;
-    let mut pulse = pulse::Pulse::begin(&h, if optical { Light::Ambient } else { light })?;
+    if steady
+        && guide
+            .unwrap()
+            .stop
+            .load(std::sync::atomic::Ordering::Relaxed)
+    {
+        return Err("Cancelled before white light".into());
+    }
+    let mode = if steady {
+        Light::Texture
+    } else if optical {
+        Light::Ambient
+    } else {
+        light
+    };
+    let mut pulse = pulse::Pulse::begin(&h, mode)?;
+    if steady {
+        println!("steady_white_on_ack exposure=1000");
+    }
+    let mut ui_tick = 0;
+    let mut ui_seen = Instant::now();
     let mut onset: Option<Duration> = None;
     let mut ended = false;
     let mut t = Instant::now();
@@ -413,7 +437,7 @@ fn run(
                     println!("white_off_ms={}", t.elapsed().as_millis());
                     assist_started = None;
                 }
-            } else if g.white_check
+            } else if g.light == crate::sdk::GuideLight::WhiteCheck
                 && !assist_done
                 && t.elapsed() >= Duration::from_millis(850)
                 && t.elapsed() < Duration::from_secs(5)
@@ -512,6 +536,19 @@ fn run(
                 writer,
             )?;
             next_sample += Duration::from_millis(250);
+            if steady {
+                let tick = guide
+                    .unwrap()
+                    .ui_tick
+                    .load(std::sync::atomic::Ordering::Relaxed);
+                if ui_tick != tick {
+                    ui_tick = tick;
+                    ui_seen = Instant::now();
+                }
+                if ui_seen.elapsed() > Duration::from_secs(3) {
+                    return Err("Guide UI stopped responding".into());
+                }
+            }
             if let Some(path) = &stop_file
                 && path.try_exists()?
             {
@@ -587,6 +624,9 @@ fn run(
         poll.report();
     }
     pulse.end()?;
+    if steady {
+        println!("steady_white_off_ack ms={}", t.elapsed().as_millis());
+    }
     stop.finish()?;
     if let Some(g) = guide
         && played < g.cues.load(std::sync::atomic::Ordering::Relaxed).min(5)

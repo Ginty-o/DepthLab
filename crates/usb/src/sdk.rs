@@ -143,13 +143,21 @@ pub fn record(
     recorder.finish(tail)
 }
 
+#[derive(Clone, Copy, Default, Debug, PartialEq, Eq)]
+pub enum GuideLight {
+    #[default]
+    Ambient,
+    WhiteCheck,
+    SteadyWhite,
+}
 /// Shared only between the guide and the USB owner. All HID commands remain serialized.
 #[derive(Default)]
 pub struct GuideControl {
     pub stop: std::sync::atomic::AtomicBool,
     pub cues: std::sync::atomic::AtomicUsize,
     pub board_visible: std::sync::atomic::AtomicBool,
-    pub white_check: bool,
+    pub light: GuideLight,
+    pub ui_tick: std::sync::atomic::AtomicUsize,
 }
 /// The callback must never wait for display or disk.
 #[cfg(windows)]

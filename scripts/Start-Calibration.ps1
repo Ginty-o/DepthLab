@@ -4,10 +4,12 @@ param(
  [switch]$Resume,
  [switch]$UntilDone,
  [switch]$WhiteCheck,
+ [switch]$SteadyWhite,
  [string]$Profile=(Join-Path $PSScriptRoot '../local/e49/after/FAST')
 )
 $ErrorActionPreference='Stop'
 . "$PSScriptRoot/Assert-DepthLabLink.ps1"
+if($SteadyWhite -and $WhiteCheck){throw 'Choose only one lighting mode'}
 Assert-DepthLabLink
 if(Get-Process depthlab,depthlab-guide -ErrorAction SilentlyContinue){throw 'A client is running'}
 $d=Join-Path $PSScriptRoot '../target/release/depthlab.exe'
@@ -25,6 +27,7 @@ if(!((& $d usb --status) -match 'Channel 0, connection state 0')){throw 'USB mus
 $duration=if($UntilDone){'until-done'}else{"$Seconds"}
 $options=@()
 if($WhiteCheck){$options+='--white-check'}
+if($SteadyWhite){$options+='--steady-white'}
 & $g $mode $Profile $out $duration --monitor-fan @options | Tee-Object $log
 if($LASTEXITCODE){throw 'Guide failed. Check scanner status.'}
 & $d usb --status

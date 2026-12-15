@@ -123,3 +123,7 @@ Allow free tilt order and independent rings with overlapping depth bands per arm
 ## E85 • Guide feedback
 
 E22 health traffic can induce a busy interval. Sample only after idle and ownership checks, on the same handle, before imaging. Keep the stopped sample and shutdown verification. Use a separate supervised white check pending evidence of detector improvement.
+
+## E86 · [Steady white](steady-white.md)
+
+Offer steady white explicitly to maintain visible contrast through tracking gaps. Leave ambient as default and keep FAST because older images scored better with it.

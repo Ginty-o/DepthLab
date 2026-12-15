@@ -151,6 +151,7 @@ pub(super) fn inspect(r: &Rig, q: &Window, at: Instant) -> Reading {
 struct Assemble {
     left: Option<(u32, u32, Arc<Vec<u8>>)>,
     pair: Option<Stereo>,
+    steady: bool,
     window: Window,
 }
 impl Assemble {
@@ -188,7 +189,7 @@ impl Assemble {
                                     .iter()
                                     .rev()
                                     .step_by(2)
-                                    .map(|x| x.saturating_mul(2))
+                                    .map(|x| if self.steady { *x } else { x.saturating_mul(2) })
                             })
                             .collect(),
                     );
@@ -233,9 +234,9 @@ pub fn replay(path: &Path, rig: &Rig, image: Option<&Image>) -> Result<Reading> 
     Ok(inspect(rig, &state.window, Instant::now()))
 }
 #[cfg(windows)]
-pub fn start(rig: Rig, seconds: Option<u64>, white_check: bool) -> Feed {
+pub fn start(rig: Rig, seconds: Option<u64>, light: depthlab_usb::sdk::GuideLight) -> Feed {
     let stop = Arc::new(depthlab_usb::sdk::GuideControl {
-        white_check,
+        light,
         ..Default::default()
     });
     let flag = stop.clone();
@@ -251,7 +252,10 @@ pub fn start(rig: Rig, seconds: Option<u64>, white_check: bool) -> Feed {
                 let _ = tx.try_send(inspect(&rig, &q, at));
             }
         });
-        let mut state = Assemble::default();
+        let mut state = Assemble {
+            steady: light == depthlab_usb::sdk::GuideLight::SteadyWhite,
+            ..Default::default()
+        };
         let result = depthlab_usb::sdk::board_preview(seconds, &flag, |f| {
             state.push(f, Some(&sink), Some(&send))
         })

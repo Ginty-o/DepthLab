@@ -450,3 +450,7 @@ Supervised USB ambient with EXStar closed. A took 31.611 s. B took 20.799 s with
 ## E85 • Guide feedback
 
 E85 A ran with vendor processes absent, SuperSpeed USB, monitored cooling, 15 poses, 5 cue ACKs and idle channel 0 followed by quiet inputs. See calibration-feedback.md for timing and quality. Offline normal and uneven lighting simulations passed. No device profile writes.
+
+## E86 · [Steady white](steady-white.md)
+
+E86 A used USB with EXStar closed. 15/15 in 84.111 s, normal white shutdown confirmed, both inputs quiet. See the linked report for commands, temperatures and holdouts.
