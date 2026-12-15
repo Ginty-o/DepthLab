@@ -1,0 +1,26 @@
+# DepthLab Studio · Acquisition and review
+
+## Running the development build
+
+From the DepthLab root on Windows, run the following commands.
+
+~~~powershell
+cargo build --workspace --release --locked --offline
+./target/release/depthlab-studio.exe --audit
+./target/release/depthlab-studio.exe
+~~~
+
+Studio expects the source checkout at its build location. Its library lists private local/*.dlfr files. Startup opens the first recording in descending filename order, without talking to the scanner. Choose another take, switch between the two mono views and texture luma, play at nominal 20 fps or scrub. The display uses quarter-size grayscale images with optional contrast adjustment. Playback by frame number is for inspection. Use native ticks for alignment. The stacked wireless views use provisional top/bottom ordering. Never feed the preview cache into geometry.
+
+Ambient USB recording is available for a supervised 3 or 5 seconds, with the scanner at SuperSpeed and EXStar closed. It uses Windows PowerShell, the existing link guard and the release CLI. Confirm airflow, unobstructed vents and a stable target first. A fresh take is written to local/ with native packets and telemetry. The SDK checks idle, cooling, stop and quiet USB. Remain present until verification ends. The recording opens after completion. No optical commands, automatic reconnection or calibration writes. If shutdown is uncertain check the scanner before another take. The Studio capture button has not been exercised on hardware.
+
+## E89 decision
+
+Move to app development with the post-E49 FAST seed. For the E86 full-board limited candidate the largest relative difference across six focal components is 0.328 percent. Principal point distances are 9.13, 13.14 and 10.83 pixels. Stereo center separation is 96.69663 versus 96.71637 native units. Older-view pooled reprojection error is 0.7943 versus 0.7763 pixels. These compare optical models initialized with FAST. They do not demonstrate independent factory calibration, laser calibration, firmware interchangeability or physical scale accuracy. See steady-white.md, board.md and calibration-ux.md. Further calibration UI testing is parked.
+
+## Roadmap
+
+1. Use full-resolution native USB frames with the FAST intrinsics, distortion and extrinsics. Rectify stereo, establish valid disparities, reject inconsistent matches, triangulate one scene, inspect and export PLY. Start with saved pairs. Distinguish measured geometry from interpolated output.
+2. Add a live bounded preview, responsive stop and per-stream statistics. Integrate the verified IR path with cooling and stop handling. Expose Wi-Fi capture after the ownership and disconnect paths are integrated.
+3. Add frame registration, tracking loss and recovery, then fusion, mesh cleanup and color. Align motion axes and timing against camera motion before using the IMU for pose.
+4. Treat independent laser geometry, routed networking, and removal of vendor calibration file dependencies as separate work. Preserve firmware controls. No repeat button, battery or endurance trials are scheduled.

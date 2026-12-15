@@ -82,3 +82,7 @@ The core detector refines ellipses and recovers IDs. The guide keeps a short pos
 ## E88 · [Full-board calibration](calibration-ux.md)
 
 The guide can track a partial grid for display. Shared calibration validation requires exactly 40 finite measured points per camera. This applies to saving, replacement, resume and fitting.
+
+## E89 · [DepthLab Studio](studio.md)
+
+apps/studio owns the desktop UI, capture guard and bounded review cache. Existing SDK owns USB acquisition, native recording and validation. The guide and CLI remain separate.

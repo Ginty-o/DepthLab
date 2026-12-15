@@ -1,0 +1,389 @@
+mod capture;
+mod review;
+use eframe::egui::*;
+use review::Take;
+use std::{
+    path::PathBuf,
+    thread,
+    time::{Duration, Instant},
+};
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .ancestors()
+        .nth(2)
+        .unwrap()
+        .to_owned();
+    let local = root.join("local");
+    std::fs::create_dir_all(&local)?;
+    if std::env::args().nth(1).as_deref() == Some("--audit") {
+        for path in library(&local) {
+            let t = Take::open(&path)?;
+            println!(
+                "{} {} {:?} IMU {} CPU {:?} timing {} tail {}",
+                path.display(),
+                t.source,
+                t.cameras.each_ref().map(Vec::len),
+                t.imu,
+                t.cpu,
+                t.timing,
+                t.tail
+            )
+        }
+        return Ok(());
+    }
+    let options = eframe::NativeOptions {
+        viewport: ViewportBuilder::default()
+            .with_inner_size([1130., 765.])
+            .with_min_inner_size([870., 620.]),
+        ..Default::default()
+    };
+    eframe::run_native(
+        "DepthLab Studio",
+        options,
+        Box::new(move |cc| {
+            cc.egui_ctx.set_visuals(Visuals::dark());
+            let mut app = Studio {
+                root,
+                files: library(&local),
+                seconds: 3,
+                contrast: true,
+                ..Default::default()
+            };
+            if let Some(first) = app.files.first() {
+                app.start(Some(first.clone()));
+            }
+            Ok(Box::new(app))
+        }),
+    )?;
+    Ok(())
+}
+fn library(local: &std::path::Path) -> Vec<PathBuf> {
+    let mut list: Vec<_> = std::fs::read_dir(local)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| p.extension().is_some_and(|e| e == "dlfr"))
+        .collect();
+    list.sort();
+    list.reverse();
+    list
+}
+
+type Job = thread::JoinHandle<Result<(PathBuf, Take), String>>;
+#[derive(Default)]
+struct Studio {
+    root: PathBuf,
+    files: Vec<PathBuf>,
+    path: PathBuf,
+    take: Option<Take>,
+    job: Option<Job>,
+    message: String,
+    seconds: u64,
+    ready: bool,
+    channel: usize,
+    index: usize,
+    contrast: bool,
+    play: Option<Instant>,
+    texture: Option<TextureHandle>,
+    recording: bool,
+}
+const MINT: Color32 = Color32::from_rgb(97, 225, 191);
+const MUTED: Color32 = Color32::from_rgb(159, 179, 197);
+const PANEL: Color32 = Color32::from_rgb(26, 35, 46);
+impl Studio {
+    fn start(&mut self, path: Option<PathBuf>) {
+        if self.job.is_some() {
+            return;
+        }
+        self.recording = path.is_none();
+        self.message = if self.recording {
+            "Checking USB, recording and verifying shutdown…"
+        } else {
+            "Checking recording and decoding frames…"
+        }
+        .into();
+        self.take = None;
+        self.texture = None;
+        self.play = None;
+        self.index = 0;
+        self.ready = false;
+        let root = self.root.clone();
+        let seconds = self.seconds;
+        self.job = Some(thread::spawn(move || {
+            let file = match path {
+                Some(p) => p,
+                None => capture::usb(&root, seconds).map_err(|e| e.to_string())?,
+            };
+            let take = Take::open(&file).map_err(|e| e.to_string())?;
+            Ok((file, take))
+        }));
+    }
+    fn poll(&mut self, ctx: &Context) {
+        if self.job.is_none() {
+            return;
+        }
+        if self.recording && ctx.input(|i| i.viewport().close_requested()) {
+            ctx.send_viewport_cmd(ViewportCommand::CancelClose);
+        }
+        ctx.request_repaint_after(Duration::from_millis(50));
+        if !self.job.as_ref().unwrap().is_finished() {
+            return;
+        }
+        match self
+            .job
+            .take()
+            .unwrap()
+            .join()
+            .unwrap_or_else(|_| Err("Worker stopped unexpectedly".into()))
+        {
+            Ok((p, t)) => {
+                self.files = library(&self.root.join("local"));
+                self.path = p;
+                self.take = Some(t);
+                self.message.clear();
+            }
+            Err(e) => {
+                self.message = if self.recording {
+                    format!("USB capture failed. Check scanner state before retrying. {e}")
+                } else {
+                    e
+                };
+            }
+        }
+        self.recording = false;
+    }
+    fn sidebar(&mut self, ui: &mut Ui) {
+        ui.set_width(214.);
+        ui.label(RichText::new("RECORDINGS").strong().color(MUTED));
+        ui.add_space(6.);
+        let mut chosen = None;
+        ScrollArea::vertical()
+            .max_height((ui.available_height() - 300.).max(110.))
+            .show(ui, |ui| {
+                for file in &self.files {
+                    let label = file.file_stem().unwrap().to_string_lossy();
+                    if ui
+                        .add_sized(
+                            [205., 31.],
+                            Button::selectable(
+                                self.take.is_some() && self.path == *file,
+                                label.as_ref(),
+                            ),
+                        )
+                        .clicked()
+                    {
+                        chosen = Some(file.clone());
+                    }
+                }
+            });
+        if let Some(file) = chosen {
+            self.start(Some(file))
+        }
+        if ui.small_button("Refresh library").clicked() {
+            self.files = library(&self.root.join("local"));
+        }
+        ui.add_space(16.);
+        ui.separator();
+        ui.add_space(12.);
+        ui.label(RichText::new("USB CAPTURE").strong().color(MUTED));
+        ui.label("Ambient light  /  IMU on");
+        ui.horizontal(|ui| {
+            for s in [3, 5] {
+                ui.selectable_value(&mut self.seconds, s, format!("{s} seconds"));
+            }
+        });
+        ui.add_space(6.);
+        ui.label(format!(
+            "Allow about {} MB. Stops automatically.",
+            self.seconds * 150
+        ));
+        ui.checkbox(
+            &mut self.ready,
+            "EXStar closed, vents clear, fan audible. I’m monitoring.",
+        );
+        ui.add_space(6.);
+        if ui
+            .add_enabled(
+                self.ready,
+                Button::new(
+                    RichText::new("Record USB take")
+                        .strong()
+                        .color(Color32::BLACK),
+                )
+                .fill(MINT)
+                .min_size(vec2(205., 36.)),
+            )
+            .clicked()
+        {
+            self.start(None);
+        }
+    }
+    fn viewer(&mut self, ui: &mut Ui) {
+        let Some(t) = &self.take else {
+            ui.add_space(40.);
+            ui.vertical_centered(|ui| {
+                if self.job.is_some() {
+                    ui.spinner();
+                }
+                ui.label(if self.message.is_empty() {
+                    "Record a USB take or add a DLFR file to local/ and refresh."
+                } else {
+                    &self.message
+                });
+            });
+            return;
+        };
+        ui.horizontal(|ui| {
+            ui.heading(self.path.file_stem().unwrap().to_string_lossy().as_ref());
+            ui.colored_label(MINT, format!("  {}   /   Camera review", t.source));
+        });
+        ui.add_space(8.);
+        ui.horizontal(|ui| {
+            for (i, name) in ["Left", "Right", "Texture"].iter().enumerate() {
+                if ui.selectable_value(&mut self.channel, i, *name).changed() {
+                    self.texture = None;
+                }
+            }
+            ui.separator();
+            if ui.checkbox(&mut self.contrast, "Auto contrast").changed() {
+                self.texture = None;
+            }
+            ui.colored_label(MUTED, "Grayscale preview");
+        });
+        let views = &t.cameras[self.channel];
+        let end = views.len() - 1;
+        self.index = self.index.min(end);
+        if let Some(at) = self.play {
+            ui.ctx().request_repaint_after(Duration::from_millis(15));
+            if at.elapsed() >= Duration::from_millis(50) {
+                self.index = (self.index + 1) % views.len();
+                self.play = Some(Instant::now());
+                self.texture = None;
+            }
+        }
+        let v = &views[self.index];
+        let tex = self.texture.get_or_insert_with(|| {
+            let mut pixels = v.pixels.clone();
+            if self.contrast {
+                let mut hist = [0usize; 256];
+                for &x in &pixels {
+                    hist[x as usize] += 1;
+                }
+                let mut n = 0;
+                let white = hist
+                    .iter()
+                    .position(|x| {
+                        n += x;
+                        n * 100 >= pixels.len() * 99
+                    })
+                    .unwrap_or(255)
+                    .max(5);
+                for x in &mut pixels {
+                    *x = (*x as usize * 235 / white).min(255) as u8;
+                }
+            }
+            ui.ctx().load_texture(
+                "camera",
+                ColorImage::from_gray(v.size, &pixels),
+                TextureOptions::LINEAR,
+            )
+        });
+        ui.add_space(8.);
+        let area = ui.available_size();
+        let (rect, _) =
+            ui.allocate_exact_size(vec2(area.x, (area.y - 138.).max(100.)), Sense::hover());
+        let size = tex.size_vec2();
+        let ratio = (rect.width() / size.x).min(rect.height() / size.y);
+        ui.painter()
+            .rect_filled(rect, 6., Color32::from_rgb(9, 14, 20));
+        ui.painter().image(
+            tex.id(),
+            Rect::from_center_size(rect.center(), size * ratio),
+            Rect::from_min_max(Pos2::ZERO, pos2(1., 1.)),
+            Color32::WHITE,
+        );
+        ui.add_space(6.);
+        ui.horizontal(|ui| {
+            if ui
+                .button(if self.play.is_some() { "Pause" } else { "Play" })
+                .clicked()
+            {
+                self.play = if self.play.is_some() {
+                    None
+                } else {
+                    Some(Instant::now())
+                };
+            }
+            ui.spacing_mut().slider_width = (ui.available_width() - 160.).max(60.);
+            if ui
+                .add(Slider::new(&mut self.index, 0..=end).show_value(false))
+                .changed()
+            {
+                self.play = None;
+                self.texture = None;
+            }
+            ui.monospace(format!("{} / {}", self.index + 1, views.len()));
+        });
+        ui.colored_label(
+            MUTED,
+            format!(
+                "Frame {}    /    tick {}    /    nominal 20 fps    /    {} timing outliers",
+                v.id, v.tick, t.timing
+            ),
+        );
+        ui.separator();
+        ui.horizontal_wrapped(|ui| {
+            ui.label(format!(
+                "Frames   {} L   /   {} R   /   {} T",
+                t.cameras[0].len(),
+                t.cameras[1].len(),
+                t.cameras[2].len()
+            ));
+            if let (Some(cpu), Some(fan)) = (t.cpu, t.fan) {
+                ui.label(format!(
+                    "    {} IMU samples     ·     Final CPU {} °C     ·     Fan target {}",
+                    t.imu, cpu, fan
+                ));
+            }
+        });
+        ui.small(format!("Partial tail {} bytes.", t.tail));
+    }
+}
+impl eframe::App for Studio {
+    fn ui(&mut self, ui: &mut Ui, _: &mut eframe::Frame) {
+        self.poll(ui.ctx());
+        *ui.visuals_mut() = Visuals::dark();
+        ui.visuals_mut().override_text_color = Some(Color32::from_rgb(230, 238, 246));
+        ui.spacing_mut().item_spacing = vec2(9., 8.);
+        ui.visuals_mut().selection.bg_fill = Color32::from_rgb(24, 97, 89);
+        Frame::NONE
+            .fill(Color32::from_rgb(16, 23, 32))
+            .inner_margin(18.)
+            .show(ui, |ui| {
+                ui.horizontal(|ui| {
+                    ui.label(RichText::new("DEPTHLAB").size(22.).strong().color(MINT));
+                    ui.label(RichText::new("Studio").size(22.));
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        ui.colored_label(MUTED, "EINSTAR 2    /    Acquisition    ·    01");
+                    });
+                });
+                ui.add_space(8.);
+                ui.horizontal_top(|ui| {
+                    Frame::NONE
+                        .fill(PANEL)
+                        .inner_margin(14.)
+                        .corner_radius(8.)
+                        .show(ui, |ui| {
+                            ui.set_min_height(ui.available_height() - 4.);
+                            ui.vertical(|ui| {
+                                ui.set_width(214.);
+                                ui.add_enabled_ui(self.job.is_none(), |ui| self.sidebar(ui));
+                            });
+                        });
+                    ui.add_space(5.);
+                    ui.vertical(|ui| self.viewer(ui));
+                });
+            });
+    }
+}

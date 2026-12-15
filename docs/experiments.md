@@ -462,3 +462,7 @@ Offline C5/C6 passed three raster sweeps, four real replays including two clippe
 ## E88 · [Full-board calibration](calibration-ux.md)
 
 Offline workspace tests, Clippy and release build passed. E82 C and E83 B returned full poses. E82 D and E rejected clipped boards while retaining guidance. Two complete raster sweeps passed and all 15 partial views were preview-only. No new hardware run.
+
+## E89 · [DepthLab Studio](studio.md)
+
+Replayed six existing recordings in Studio covering DLFR0001 and USB and direct Wi-Fi DLFR0002. Observed camera switching and playback on E81 W2. No scanner operation or firmware changes. Live Studio recording awaits verification.

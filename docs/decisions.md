@@ -135,3 +135,7 @@ Accept distributed measured subsets to avoid losing a pose over edge clipping. K
 ## E88 · [Full-board calibration](calibration-ux.md)
 
 Owner requires the full board in every camera. Supersede E87 partial acceptance. Keep guidance and defer UX redesign to scan app integration.
+
+## E89 · [DepthLab Studio](studio.md)
+
+Start app development using FAST and skip further calibration trials. Preserve 40 markers per camera. E86 geometry is close enough for development. See the comparison in the linked handoff.

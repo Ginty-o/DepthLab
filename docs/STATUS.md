@@ -1,6 +1,10 @@
 # Handoff · 2026-12-15
 
-## Current handoff • E88
+## Current handoff • E89
+
+[Studio](studio.md) starts the desktop app. Offline session review works. New Studio USB recording awaits live verification. Next build native single-pair stereo geometry.
+
+## Previous handoff • E88
 
 Calibration work is parked until scan app integration. Require 40/40 in each camera. See [UX handoff](calibration-ux.md). No pending calibration sweep. Preserve FAST.
 
