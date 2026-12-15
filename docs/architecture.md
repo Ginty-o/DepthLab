@@ -149,3 +149,7 @@ The stereo crate owns ellipse detection, reference constraints, the Assist state
 ## E115 · D13 replay and recovery
 
 The stereo bridge owns correspondence, relative gyro and geometry checks and bounded recovery. Studio recover.rs validates paired recording and Finish tables. Volume filters voxel votes and Fine transforms an optional local plane. USB stream and timeline independently check complete-pair omissions. See [recovery](recovery.md).
+
+## E116 · D13.11 physical evaluation
+
+Studio buffers per-frame live pose, match count, conflict and short-recovery indicators alongside timing. Extended CSV is written after acquisition. scripts/score-tracking.py uses the no-preview 30-second RapidFill schedule and validates IDs and ticks across stages.

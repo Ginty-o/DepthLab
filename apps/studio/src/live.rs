@@ -132,6 +132,7 @@ struct Stats {
     peak_ms: f32,
     times: Vec<f32>,
     trace: Vec<(u32, u32, usize, f32)>,
+    live_trace: Vec<LiveSample>,
     fps: f32,
     latest: Option<Vec<Point>>,
     id: u32,
@@ -500,6 +501,14 @@ fn process(
         s.frames += 1;
         s.times.push(ms);
         s.trace.push((id, tick, pts.len(), median));
+        s.live_trace.push(LiveSample {
+            active: lit && track,
+            pose,
+            matches: estimate.count,
+            conflict: estimate.conflict,
+            short: estimate.count >= 3 && estimate.obs.is_none() && pose.is_some(),
+            gyro: estimate.used_gyro,
+        });
         s.last_ms = ms;
         s.peak_ms = s.peak_ms.max(ms);
         let t = first.get_or_insert_with(Instant::now);
@@ -926,12 +935,39 @@ pub fn audit(root: &Path, path: &Path, hybrid: bool) -> Result<()> {
     );
     Ok(())
 }
+struct LiveSample {
+    active: bool,
+    pose: Option<depthlab_stereo::tracking::Pose>,
+    matches: usize,
+    conflict: bool,
+    short: bool,
+    gyro: bool,
+}
 fn write_trace(stats: &Stats, path: &Path) -> Result<()> {
     use std::io::Write;
     let mut out = std::io::BufWriter::new(std::fs::File::create_new(path)?);
-    writeln!(out, "id,tick,points,median_z,processing_ms")?;
-    for (&(id, tick, n, z), ms) in stats.trace.iter().zip(&stats.times) {
-        writeln!(out, "{id},{tick},{n},{z:.4},{ms:.3}")?;
+    writeln!(
+        out,
+        "id,tick,points,median_z,processing_ms,active,matches,conflict,short,gyro,tx,ty,tz,qx,qy,qz,qw"
+    )?;
+    for ((&(id, tick, n, z), ms), f) in stats.trace.iter().zip(&stats.times).zip(&stats.live_trace)
+    {
+        write!(
+            out,
+            "{id},{tick},{n},{z:.4},{ms:.3},{},{},{},{},{},",
+            f.active, f.matches, f.conflict, f.short, f.gyro
+        )?;
+        if let Some(p) = f.pose {
+            let t = p.translation.vector;
+            let q = p.rotation.quaternion();
+            writeln!(
+                out,
+                "{},{},{},{},{},{},{}",
+                t.x, t.y, t.z, q.i, q.j, q.k, q.w
+            )?;
+        } else {
+            writeln!(out, ",,,,,,")?;
+        }
     }
     out.flush()?;
     Ok(())

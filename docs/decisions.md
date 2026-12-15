@@ -223,3 +223,7 @@ The confirmed recording gaps and pose gaps occurred on separate attempts. Replay
 ## E115 · D13 replay and recovery
 
 Preserve initial marker decisions and make bracketed recovery auditable. Live recovery has a shorter horizon and cannot promote its own measurements to new anchors. Keep multi-view filtering optional because it removes legitimate coverage alongside false sheets. Do not report accuracy from mesh density. Restrict pair recovery to an observable complete gap in RapidFill. See recovery.md.
+
+## E116 · D13.11 physical evaluation
+
+Owner accepts current startup time and prioritizes 99.9% live tracking. Measure scheduled mapping slots, longest gap and accepted pose quality separately. Keep the physical failure as a regression. Investigate geometry relocalization from verified marker poses, reciprocal marker matching, and temporal rejection of spurious foreground depth before repeating a physical sweep.

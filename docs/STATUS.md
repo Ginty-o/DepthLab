@@ -1,6 +1,10 @@
 # Handoff · 2026-12-15
 
-## Current handoff - E115
+## Current handoff - E116
+
+D13.11 physical failed the owner's 99.9% goal. 759/1200 live, 798/1200 Finish. See E116 in experiments.md, local/D13-11-report.html and scripts/score-tracking.py. Prioritize loss at 7.925 s and geometry collapse at 12.275 s on preview-1797364548804. Keep E114 and Test B as cross-checks. No startup changes requested. USB idle at handoff.
+
+## Previous handoff - E115
 
 [D13.1–10 replay](recovery.md) and experiments E115. Studio marker assist and gyro enabled. PCB live worker replay 1156 accepted, Finish 1190 of 1200. 21 live recoveries remain. Board outline incomplete. No USB activity. See local/D13-report.html, d13auto.ply, d13final.ply, d13plane.ply and DepthLab-D13.exe. D13.11 needs a supervised physical sweep. The already-open older Studio process is unchanged. Rebuild standard release after exit or use separate executable. No simultaneous scanner owners.
 
