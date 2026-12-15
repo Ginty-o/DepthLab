@@ -1,5 +1,6 @@
 //! EINSTAR 2 on the previously observed direct scanner AP only. No discovery.
 mod capture;
+pub(crate) use capture::sensors;
 pub mod images;
 pub mod relay;
 mod wire;
@@ -106,6 +107,9 @@ impl Session {
         })
     }
     fn snapshot(&mut self) -> Result<()> {
+        self.snapshot_to(None)
+    }
+    fn snapshot_to(&mut self, w: Option<&crate::session::Writer>) -> Result<()> {
         let Telemetry {
             mode,
             health: h,
@@ -114,6 +118,9 @@ impl Session {
             feedback_raw: actual,
             elapsed,
         } = self.telemetry()?;
+        if let Some(w) = w {
+            w.cooling(target, actual, &h)?;
+        }
         writeln!(
             std::io::stdout().lock(),
             "mode={mode:?} keys={keys:?} target={target} raw={actual} blocked={} mipi={} cpu={} girder={} mono={:?} power={} read_ms={}",
@@ -140,6 +147,9 @@ impl Session {
 }
 pub use capture::{ambient, combined, infrared, white};
 pub fn run(test: &str) -> Result<()> {
+    if test == "led" {
+        return checks::indicator();
+    }
     if test == "cues" {
         return checks::cues();
     }

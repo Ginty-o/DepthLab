@@ -106,14 +106,20 @@ pub fn motion(path: &Path) -> Result<()> {
 
 /// Two observed stock sounds during an idle green indication. Release by passive timeout.
 pub fn cues() -> Result<()> {
+    signal(true)
+}
+pub fn indicator() -> Result<()> {
+    signal(false)
+}
+fn signal(audio: bool) -> Result<()> {
     let mut s = Session::open(true)?;
     s.snapshot()?;
     for i in 0..7 {
         s.set(48, &[1, 0, 255, 1, 0, 0, 1, 0, 0])?;
-        if i == 1 {
+        if audio && i == 1 {
             s.set(50, b"fail.pcm")?
         }
-        if i == 4 {
+        if audio && i == 4 {
             s.set(50, b"ca.pcm")?
         }
         println!("slot={i} acknowledged");

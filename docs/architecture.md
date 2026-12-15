@@ -50,3 +50,7 @@ E52–60 add CCF parsing to exstar, fixed firmware, calibration and cue operatio
 ## Direct scanner AP
 
 The wifi module under depthlab-usb contains separate wire, capture, images and loopback relay modules. JPEGs have independent IDs and different geometry from USB. Use wifi::images::replay with a Read source and a callback. Keep network transport out of the JPEG parser.
+
+## E81 • Sensor sessions
+
+session owns the DLFR0002 disk queue, native stream demultiplexing, replay and per-view motion index. live and wifi::capture own device lifecycle. apps/cli/src/sensors.rs exports verified numeric tables. See [format](sessions.md).

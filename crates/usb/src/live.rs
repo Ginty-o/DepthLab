@@ -151,8 +151,8 @@ pub(crate) fn steps(plan: crate::steps::Plan) -> Result<Burst> {
         None,
     )
 }
-type Tap<'a> = &'a mut dyn FnMut(&[u8]) -> Result<()>;
-pub(crate) fn record(seconds: u64, sink: Tap<'_>) -> Result<()> {
+type Raw<'a> = &'a mut dyn FnMut(&[u8]) -> Result<()>;
+pub(crate) fn record(seconds: u64, sink: Raw<'_>) -> Result<()> {
     run(
         None,
         Light::Ambient,
@@ -160,7 +160,23 @@ pub(crate) fn record(seconds: u64, sink: Tap<'_>) -> Result<()> {
         Default::default(),
         Some(seconds),
         None,
-        Some(sink),
+        Some(Tap::Raw(sink)),
+    )
+    .map(|_| ())
+}
+enum Tap<'a> {
+    Raw(Raw<'a>),
+    Sensors(&'a crate::session::Writer),
+}
+pub(crate) fn sensors(seconds: u64, w: &crate::session::Writer) -> Result<()> {
+    run(
+        None,
+        Light::Ambient,
+        false,
+        Default::default(),
+        Some(seconds),
+        None,
+        Some(Tap::Sensors(w)),
     )
     .map(|_| ())
 }
@@ -243,7 +259,24 @@ fn run(
         Vec::with_capacity(cap),
         Vec::with_capacity(if stream.is_some() { 0 } else { CAP }),
     ];
-    for ep in &mut eps {
+    let writer = match &tap {
+        Some(Tap::Sensors(w)) => Some(*w),
+        _ => None,
+    };
+    let block = |i: usize| {
+        if i == 1 && writer.is_some() {
+            1024
+        } else {
+            BLOCK
+        }
+    };
+    for (i, ep) in eps.iter_mut().enumerate() {
+        if i == 1 && writer.is_some() {
+            for _ in 0..384 {
+                ep.submit(ep.allocate(1024));
+            }
+            continue;
+        }
         // Provide headroom while the same thread polls HID during longer trials.
         for _ in 0..if stream.is_some() || fast {
             64
@@ -254,6 +287,10 @@ fn run(
         } {
             ep.submit(ep.allocate(BLOCK));
         }
+    }
+    let mut imu = crate::motion::Reset(&h, writer.is_some());
+    if writer.is_some() {
+        send(&h, crate::motion::ON)?;
     }
     let mut stop = Stop(&h, true);
     // E09 full-frame path. Laser preview leaves the firmware in a different packet mode.
@@ -394,7 +431,11 @@ fn run(
             poll.advance(&h, t.elapsed().as_millis())?;
         }
         if dir.is_none() && !interrupt && monitor.is_some() && t.elapsed() >= next_sample {
-            crate::camera::cooling(&h, &format!("active_ms={}", t.elapsed().as_millis()))?;
+            crate::camera::cooling_to(
+                &h,
+                &format!("active_ms={}", t.elapsed().as_millis()),
+                writer,
+            )?;
             next_sample += Duration::from_millis(250);
             if let Some(path) = &stop_file
                 && path.try_exists()?
@@ -425,11 +466,20 @@ fn run(
                     sizes[i].push(c.actual_len)
                 }
                 if let Some(s) = &mut stream {
+                    if let Some(w) = writer
+                        && c.actual_len > 0
+                    {
+                        w.push(1 + i as u8, &c.buffer[..c.actual_len])?;
+                        if i == 1 {
+                            ep.submit(ep.allocate(block(i)));
+                            continue;
+                        }
+                    }
                     if i == 1 && c.actual_len != 0 {
                         return Err("Unexpected secondary input".into());
                     }
                     let bytes = &c.buffer[..c.actual_len];
-                    if let Some(sink) = tap.as_mut() {
+                    if let Some(Tap::Raw(sink)) = tap.as_mut() {
                         sink(bytes)?;
                     }
                     s.push(bytes)?;
@@ -439,7 +489,7 @@ fn run(
                 } else {
                     data[i].extend_from_slice(&c.buffer[..c.actual_len]);
                 }
-                ep.submit(ep.allocate(BLOCK));
+                ep.submit(ep.allocate(block(i)));
             }
         }
     }
@@ -463,6 +513,19 @@ fn run(
     }
     pulse.end()?;
     stop.finish()?;
+    if let Some(w) = writer {
+        send(&h, crate::motion::OFF)?;
+        imu.1 = false;
+        while eps[1].pending() > 0 {
+            let Some(c) = eps[1].wait_next_complete(Duration::from_millis(40)) else {
+                break;
+            };
+            c.status?;
+            if c.actual_len > 0 {
+                w.push(2, &c.buffer[..c.actual_len])?;
+            }
+        }
+    }
     stage("stopped")?;
     pipe.set(false)?;
     let after = drain(&mut eps[0])?;
@@ -471,7 +534,7 @@ fn run(
         send(&h, PERIOD50)?;
     }
     if seconds > 0 {
-        crate::camera::cooling(&h, "stopped")?;
+        crate::camera::cooling_to(&h, "stopped", writer)?;
         if cancelled {
             return Err("Stream cancelled by stop file".into());
         }

@@ -1,6 +1,10 @@
 # Handoff · 2026-12-14
 
-## Current handoff • E80
+## Current handoff • E81
+
+Read [unified recordings](sessions.md). Both transport paths passed three- and five-second ambient runs with complete motion coverage. Both LED tests produced visible changes. USB restored idle and quiet, scanner AP disconnected. 64 tests passed. Next use the time index for calibration and moving-board validation. Keep firmware calibration intact and respect skipped tests.
+
+## Previous handoff • E80
 
 Read [wireless sensor findings](wireless-sensors.md). 58 tests passed. USB restored to SuperSpeed channel 0 idle and quiet. Independent combined wireless capture and light tests passed. Indicator ACK without visible change. Next integrate mixed capture into continuous recording and visual calibration. No new battery, button or endurance trials.
 

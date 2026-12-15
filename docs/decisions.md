@@ -103,3 +103,7 @@ A silent session closed in 5.508 s twice. Poll at one second when idle. Never re
 ## D25 • IMU coverage and asymmetric startup
 
 Start IMU before cameras and stop it after camera acknowledgement. Require numeric clock coverage. Report an unmatched leading texture, preserve it and exclude it from pairs. No interior omissions allowed. See [E80](wireless-sensors.md).
+
+## E81 • Native reads and scanner clocks
+
+Keep USB and wireless codecs separate inside a common checksummed envelope. Preserve partial USB input and expose its length. Fail closed on queue overflow. Match by device ticks because control calls can buffer seconds of IMU reads. Validate physical timing separately during calibration.

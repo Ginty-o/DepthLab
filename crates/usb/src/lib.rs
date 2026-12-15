@@ -110,6 +110,7 @@ pub mod planes;
 pub mod readiness;
 pub mod recording;
 pub mod sdk;
+pub mod session;
 #[cfg(windows)]
 pub mod steps;
 pub mod stream;

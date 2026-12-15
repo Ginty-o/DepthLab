@@ -52,7 +52,17 @@ pub(crate) fn report(op: u8, sensor: u8, value: u16) -> [u8; 9] {
     b
 }
 pub(crate) fn cooling(hid: &hidapi::HidDevice, stage: &str) -> Result<()> {
+    cooling_to(hid, stage, None)
+}
+pub(crate) fn cooling_to(
+    hid: &hidapi::HidDevice,
+    stage: &str,
+    w: Option<&crate::session::Writer>,
+) -> Result<()> {
     let (target, actual, h) = crate::status::cooling_snapshot(hid)?;
+    if let Some(w) = w {
+        w.cooling(target, actual, &h)?;
+    }
     println!(
         "{stage} target={target} actual_raw={actual} blocked={} cpu={} girder={} mono={:?} color={} current_raw={} voltage_raw={} mipi={}",
         h.fan_blocked,

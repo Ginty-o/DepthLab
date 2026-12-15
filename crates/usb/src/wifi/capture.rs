@@ -1,4 +1,4 @@
-//! Fixed, monitored three-second ambient trial on the direct AP.
+//! Monitored direct AP trials and streaming ambient sessions.
 use super::{Session, wire};
 use crate::Result;
 use std::{
@@ -25,12 +25,21 @@ impl Session {
         Ok(())
     }
     pub(super) fn receive(&mut self, b: &mut Vec<u8>, span: Duration, watch: bool) -> Result<()> {
+        self.receive_to(b, span, watch, None)
+    }
+    fn receive_to(
+        &mut self,
+        b: &mut Vec<u8>,
+        span: Duration,
+        watch: bool,
+        w: Option<&crate::session::Writer>,
+    ) -> Result<()> {
         let start = Instant::now();
         let mut next = Duration::from_millis(200);
         let mut buf = vec![0; 131072];
         while start.elapsed() < span {
             if watch && start.elapsed() >= next {
-                self.snapshot()?;
+                self.snapshot_to(w)?;
                 next = start.elapsed() + Duration::from_millis(200)
             }
             match self
@@ -41,6 +50,10 @@ impl Session {
             {
                 Ok(0) => return Err("data socket closed".into()),
                 Ok(n) => {
+                    if let Some(w) = w {
+                        w.push(1, &buf[..n])?;
+                        continue;
+                    }
                     if b.len() + n > 96 * 1024 * 1024 {
                         return Err("capture limit".into());
                     }
@@ -110,10 +123,21 @@ fn pulse(s: &mut Session, b: &mut Vec<u8>, mode: Trial) -> Result<()> {
     s.receive(b, Duration::from_millis(1350), true)
 }
 fn capture(path: &Path, mode: Trial) -> Result<()> {
+    run(Some(File::create_new(path)?), mode, 3, None)
+}
+pub(crate) fn sensors(seconds: u64, w: &crate::session::Writer) -> Result<()> {
+    run(None, Trial::Combined, seconds, Some(w))
+}
+fn run(
+    out: Option<File>,
+    mode: Trial,
+    seconds: u64,
+    w: Option<&crate::session::Writer>,
+) -> Result<()> {
     let imu = mode == Trial::Combined;
-    let mut out = File::create_new(path)?;
+
     let mut s = Session::open(true)?;
-    s.snapshot()?;
+    s.snapshot_to(w)?;
     s.data
         .as_ref()
         .ok_or("no data")?
@@ -126,8 +150,8 @@ fn capture(path: &Path, mode: Trial) -> Result<()> {
     s.set(36, &[0])?;
     s.set(31, &[1])?;
     s.set(30, &[1, 0, 0])?;
-    s.snapshot()?;
-    let mut b = Vec::with_capacity(96 * 1024 * 1024);
+    s.snapshot_to(w)?;
+    let mut b = Vec::new();
     if imu && s.read::<1>(51)? != [0] {
         return Err("IMU busy".into());
     }
@@ -144,6 +168,9 @@ fn capture(path: &Path, mode: Trial) -> Result<()> {
         s.set(19, &[8, 1, 144])?;
         if matches!(mode, Trial::White | Trial::Infrared) {
             return pulse(&mut s, &mut b, mode);
+        }
+        if w.is_some() {
+            return s.receive_to(&mut b, Duration::from_secs(seconds), true, w);
         }
         if imu {
             s.receive(&mut b, Duration::from_millis(750), true)?;
@@ -162,7 +189,9 @@ fn capture(path: &Path, mode: Trial) -> Result<()> {
     let stop = s.set(26, &[0, 0]);
     let stop_ms = started.elapsed().as_millis();
     let reset = if imu { s.set(51, &[0]) } else { Ok(()) };
-    println!("active_bytes={}", b.len());
+    if w.is_none() {
+        println!("active_bytes={}", b.len());
+    }
     if let Err(e) = stop {
         return Err(format!("STOP unconfirmed, power off scanner. {e}, trial={trial:?}").into());
     }
@@ -175,12 +204,25 @@ fn capture(path: &Path, mode: Trial) -> Result<()> {
         println!("imu_off=true");
     }
     let active = b.len();
-    s.receive(&mut b, Duration::from_millis(500), false)?;
+    s.receive_to(
+        &mut b,
+        Duration::from_millis(500),
+        false,
+        w.filter(|_| trial.is_ok()),
+    )?;
     let mut tail = Vec::new();
     s.receive(&mut tail, Duration::from_millis(300), false)?;
-    s.snapshot()?;
+    s.snapshot_to(w)?;
+    if w.is_some() {
+        trial?;
+        if !tail.is_empty() {
+            return Err("late bytes".into());
+        }
+        println!("late_bytes=0");
+        return Ok(());
+    }
     println!("drained={} late_bytes={}", b.len() - active, tail.len());
-    out.write_all(&b)?;
+    out.ok_or("missing output")?.write_all(&b)?;
     trial?;
     let report = super::images::replay(&b[..], |_| Ok(()))?;
     println!("{report:?}");

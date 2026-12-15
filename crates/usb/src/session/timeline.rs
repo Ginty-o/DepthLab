@@ -1,0 +1,238 @@
+use super::Link;
+use crate::{Result, trace::Header};
+#[derive(Debug)]
+pub enum Event<'a> {
+    Usb(crate::recording::Frame<'a>),
+    Jpeg {
+        stereo: bool,
+        id: u32,
+        ticks: u32,
+        jpeg: &'a [u8],
+    },
+    Motion(crate::wifi::images::Motion),
+    Cooling([u8; 10]),
+}
+#[derive(Debug)]
+pub struct Index {
+    pub channel: usize,
+    pub id: u32,
+    pub ticks: u32,
+    pub host_us: u64,
+    pub bracket: Option<(u32, u32)>,
+}
+#[derive(Debug, Default)]
+pub struct Report {
+    pub link: Option<Link>,
+    pub seconds: u64,
+    pub frames: [u64; 3],
+    pub missing: [u64; 3],
+    pub timing_outliers: [u64; 3],
+    pub samples: usize,
+    pub motion_gaps: usize,
+    pub uncovered: usize,
+    pub cooling: usize,
+    pub partial_bytes: usize,
+    pub unpaired_left: bool,
+}
+impl Report {
+    pub fn verify(&self) -> Result<()> {
+        if !(2..=30).contains(&self.seconds)
+            || self.cooling < 3
+            || self.samples < self.seconds as usize * 750
+            || self.uncovered != 0
+            || self.motion_gaps != 0
+            || self.missing != [0; 3]
+            || self.frames[1] + 2 < self.seconds * 20
+            || self.frames[2].abs_diff(self.frames[1]) > 1
+        {
+            return Err(format!("incomplete sensor coverage: {self:?}").into());
+        }
+        Ok(())
+    }
+}
+#[derive(Default)]
+pub(super) struct State {
+    buf: Vec<u8>,
+    motion: Vec<u32>,
+    images: Vec<Index>,
+    prev: [Option<(u32, u32)>; 3],
+    pending_wifi: bool,
+    left: Option<(u32, u32)>,
+    r: Report,
+}
+impl State {
+    fn image(&mut self, k: usize, id: u32, t: u32, us: u64) -> Result<()> {
+        if let Some((last, tick)) = self.prev[k] {
+            let d = id.wrapping_sub(last);
+            if d == 0 || d >= 1 << 31 {
+                return Err("frame order".into());
+            }
+            self.r.missing[k] += u64::from(d - 1);
+            self.r.timing_outliers[k] +=
+                u64::from(d == 1 && t.wrapping_sub(tick).abs_diff(500) > 1);
+        }
+        self.prev[k] = Some((id, t));
+        self.r.frames[k] += 1;
+        if self.images.len() >= 10000 {
+            return Err("image index limit".into());
+        }
+        self.images.push(Index {
+            channel: k,
+            id,
+            ticks: t,
+            host_us: us,
+            bracket: None,
+        });
+        Ok(())
+    }
+    fn imu(
+        &mut self,
+        b: &[u8],
+        wifi: bool,
+        mut emit: impl FnMut(Event<'_>) -> Result<()>,
+    ) -> Result<()> {
+        if b.len() != if wifi { 232 } else { 228 }
+            || b[64..68] != [4, 61, 160, 0]
+            || (wifi && b[228..] != [254, 1, 254, 1])
+        {
+            return Err("invalid motion envelope".into());
+        }
+        let h = Header::parse(&b[..64]).ok_or("motion header")?;
+        if (h.kind, h.sensor, h.declared) != (6, 0, (b.len() - 64) as u32) {
+            return Err("motion length".into());
+        }
+        for s in b[68..228].chunks_exact(16) {
+            let ticks = u32::from_be_bytes([s[1], s[0], s[3], s[2]]);
+            if let Some(&p) = self.motion.last() {
+                let dt = ticks.wrapping_sub(p);
+                if dt == 0 || ticks.wrapping_sub(self.motion[0]) <= p.wrapping_sub(self.motion[0]) {
+                    return Err("motion order".into());
+                }
+                self.r.motion_gaps += usize::from(!matches!(dt, 12 | 13));
+            }
+            if self.motion.len() >= 100000 {
+                return Err("motion index limit".into());
+            }
+            self.motion.push(ticks);
+            emit(Event::Motion(crate::wifi::images::Motion {
+                ticks,
+                axes: std::array::from_fn(|i| i16::from_le_bytes([s[4 + 2 * i], s[5 + 2 * i]])),
+            }))?;
+        }
+        Ok(())
+    }
+    pub(super) fn feed(
+        &mut self,
+        link: Link,
+        kind: u8,
+        b: &[u8],
+        us: u64,
+        visit: &mut impl FnMut(u64, Event<'_>) -> Result<()>,
+    ) -> Result<()> {
+        match kind {
+            3 => {
+                self.r.cooling += 1;
+                return visit(us, Event::Cooling(b.try_into()?));
+            }
+            2 if link == Link::Usb => return self.imu(b, false, |e| visit(us, e)),
+            1 => (),
+            _ => return Err("unknown input".into()),
+        }
+        let mut buf = std::mem::take(&mut self.buf);
+        buf.extend_from_slice(b);
+        while buf.len() >= 64 {
+            let h = Header::parse(&buf[..64]).ok_or("packet header")?;
+            let n = if link == Link::Usb {
+                crate::stream::layout(&buf)?.2
+            } else {
+                64 + h.declared as usize
+            };
+            if !(72..=8388672).contains(&n) {
+                return Err("packet size".into());
+            }
+            if buf.len() < n {
+                break;
+            }
+            let p = &buf[..n];
+            if link == Link::Usb {
+                let f = crate::recording::frame(p)?;
+                let key = Some((f.id, f.ticks));
+                match f.channel {
+                    0 => {
+                        if self.left.is_some() {
+                            return Err("missing right".into());
+                        }
+                        self.left = key;
+                    }
+                    1 if self.left.take() != key => return Err("stereo mismatch".into()),
+                    _ => (),
+                }
+                self.image(f.channel, f.id, f.ticks, us)?;
+                visit(us, Event::Usb(f))?;
+            } else if h.kind == 6 {
+                self.imu(p, true, |e| visit(us, e))?
+            } else {
+                let stereo = match (h.kind, h.sensor) {
+                    (0, 16) => true,
+                    (7, 0) => false,
+                    _ => return Err("wireless sensor".into()),
+                };
+                if p[64..66] != [255, 216] || !p.ends_with(&[255, 217, 254, 1, 254, 1]) {
+                    return Err("JPEG envelope".into());
+                }
+                let ticks = u32::from_be_bytes(p[12..16].try_into()?);
+                if stereo == self.pending_wifi && self.r.frames != [0; 3] {
+                    return Err("wireless image pair order".into());
+                }
+                self.pending_wifi = stereo;
+                if stereo {
+                    self.image(0, h.frame, ticks, us)?;
+                }
+                self.image(if stereo { 1 } else { 2 }, h.frame, ticks, us)?;
+                visit(
+                    us,
+                    Event::Jpeg {
+                        stereo,
+                        id: h.frame,
+                        ticks,
+                        jpeg: &p[64..n - 4],
+                    },
+                )?;
+            }
+            buf.drain(..n);
+        }
+        self.buf = buf;
+        Ok(())
+    }
+    pub(super) fn finish(
+        mut self,
+        link: Link,
+        seconds: u64,
+        mut index: impl FnMut(Index) -> Result<()>,
+    ) -> Result<Report> {
+        if link == Link::Wifi && (!self.buf.is_empty() || self.pending_wifi) {
+            return Err("partial wireless packet".into());
+        }
+        self.r.partial_bytes = self.buf.len();
+        self.r.unpaired_left = self.left.is_some();
+        self.r.link = Some(link);
+        self.r.seconds = seconds;
+        self.r.samples = self.motion.len();
+        for mut image in self.images {
+            image.bracket = bracket(&self.motion, image.ticks);
+            self.r.uncovered += usize::from(image.bracket.is_none());
+            index(image)?;
+        }
+        Ok(self.r)
+    }
+}
+pub(super) fn bracket(m: &[u32], t: u32) -> Option<(u32, u32)> {
+    let start = *m.first()?;
+    let i = m.partition_point(|x| x.wrapping_sub(start) < t.wrapping_sub(start));
+    let hi = *m.get(i)?;
+    if hi == t {
+        return Some((t, t));
+    }
+    let lo = *m.get(i.checked_sub(1)?)?;
+    matches!(hi.wrapping_sub(lo), 12 | 13).then_some((lo, hi))
+}

@@ -32,7 +32,7 @@ pub struct Frame<'a> {
     pub ticks: u32,
     pub packet: &'a [u8],
 }
-fn frame(b: &[u8]) -> Result<Frame<'_>> {
+pub(crate) fn frame(b: &[u8]) -> Result<Frame<'_>> {
     if b.len() < 64 {
         return Err("Short header".into());
     }
@@ -72,7 +72,7 @@ impl Stats {
         self.prev[i] = Some((f.id, f.ticks));
     }
 }
-fn checksum(b: &[u8]) -> u64 {
+pub(crate) fn checksum(b: &[u8]) -> u64 {
     b.iter().fold(0xcbf29ce484222325u64, |v, x| {
         (v ^ u64::from(*x)).wrapping_mul(0x100000001b3)
     })

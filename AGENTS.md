@@ -62,3 +62,7 @@ For Track A see docs/wireless-results.md. Require EXStar and USB absent, saved d
 ## E80 • Wireless sensor operations
 
 Read docs/wireless-sensors.md before using Test-Wireless.ps1. White and infrared are real optical trials requiring explicit supervision and clear target. Combined is a monitored ambient camera and IMU trial. Keep the IMU on through camera stop. Do not repeat button or battery trials.
+
+## E81 • Unified sessions
+
+Read docs/sessions.md before record-sensors. Follow the USB or direct AP guard and idle checks. Use sensor-replay or sensor-export offline for DLFR0002. Keep recordings and CSVs private.

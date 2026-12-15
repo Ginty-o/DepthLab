@@ -430,3 +430,7 @@ See [results](wireless-results.md) for the control protocol, first stop timeout,
 ## E80 • Wireless sensors
 
 See [comparison, cues, illumination and mixed captures](wireless-sensors.md). Both wired handoffs passed. Preserve the failed LED observation and initial mixed boundary failure.
+
+## E81 • 2026-12-14 • Combined recording
+
+See [four sessions and LED repeat](sessions.md). 319 complete groups, 24,470 motion samples, 79 cooling reads. No internal loss detected. Both LED paths observed. Ended on idle USB with no traffic.

@@ -9,9 +9,9 @@ use std::{
     path::Path,
     time::{Duration, Instant},
 };
-const ON: &[u8] = &[48, 3, 16, 51, 6, 1, 77];
-const OFF: &[u8] = &[48, 3, 16, 51, 6, 0, 76];
-struct Reset<'a>(&'a hidapi::HidDevice, bool);
+pub(crate) const ON: &[u8] = &[48, 3, 16, 51, 6, 1, 77];
+pub(crate) const OFF: &[u8] = &[48, 3, 16, 51, 6, 0, 76];
+pub(crate) struct Reset<'a>(pub(crate) &'a hidapi::HidDevice, pub(crate) bool);
 impl Drop for Reset<'_> {
     fn drop(&mut self) {
         if self.1 && send(self.0, OFF).is_err() {
