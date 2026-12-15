@@ -34,3 +34,5 @@ B1.4b adds a portable incremental decoder in stream.rs. The live USB reader queu
 The Windows optics module evaluates a single three-second buffered burst after shutdown. The live loop brackets a guarded pulse with ambient input and samples cooling during transfer. Test-MonitoredOptics.ps1 runs one mode per invocation.
 
 B2 uses steps.rs for fixed settings and aggregate frame statistics, live.rs for transport, readiness.rs for strict timing, and Measure-CameraSteps.ps1 for offline joins by received byte offset. No raw images in step logs.
+
+The offline color-frame CLI selects a texture plane by index. render/color.rs owns provisional UV conversion and optional preview normalization. The monitored white chart reuses camera profiles and the original optics guard.

@@ -10,6 +10,7 @@ pub(crate) enum Profile {
     LowGain,
     HighGain,
     ShortColor,
+    MidColor,
 }
 impl Profile {
     pub(crate) fn settings(self) -> (u16, u16, u16) {
@@ -19,6 +20,7 @@ impl Profile {
             Self::ShortMono => (650, 400, 3000),
             Self::HighGain => (2000, 1200, 3000),
             Self::LowGain => (2000, 0, 3000),
+            Self::MidColor => (2000, 400, 2000),
             Self::ShortColor => (2000, 400, 1000),
         }
     }

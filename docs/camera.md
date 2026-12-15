@@ -131,3 +131,16 @@ if ($LASTEXITCODE) { throw 'Review shutdown and health before proceeding' }
 ~~~
 
 The frame index lists packet byte offset, channel, ID and counter. Determine the illuminated interval from actual brightness for each trial. Do not assume the same frame numbers across sessions.
+
+## B2.4–5 · Exposure comparison and offline color
+
+Under the white chart procedure above, an optional raw texture exposure of 1000, 2000 or 3000 goes immediately after --white-pulse-chart and before --monitor-fan. Default 3000. Only the exposure request changes. Keep the same supervision, one pulse per command and review each shutdown. End with ambient split-reset because settings can persist.
+
+Offline example using E48 trial 16 and the trial 14 white square RGB means rounded to bytes. No USB access. Use fresh paths.
+
+~~~powershell
+./target/release/depthlab.exe color-frame local/chart-16/ep83.bin 21 local/original.png
+./target/release/depthlab.exe color-frame local/chart-16/ep83.bin 21 local/preview.png '212,223,226'
+~~~
+
+Use zero-based texture frame index, excluding mono packets and the unverified final packet. Native orientation. Optional positive RGB reference bytes map each channel of the reference to 210 for display headroom, after provisional UV decoding and clamping. This adjustment can clip and cannot recover lost highlights. Measure original planes. Re-estimate reference when illumination changes.

@@ -33,3 +33,5 @@ E45 · Chart detected on three cameras. Corrected 64-pixel mono wrap, re-decode 
 E46 · Full chart visible. Stationary mono 8000/400 and brief white texture pulse improve corner repeatability under overhead LEDs. See camera.md for active white chart procedure. Reference restored, idle. White balance and texture exposure under the pulse remain open.
 
 E47 · Printed 100 mm bar measured 100 mm. Reported chart distance 326 mm. Use trial 11 after small chart movement. All three views complete. Ambient only, idle.
+
+E48 · At the 326 mm setup texture 2000 gave highest checker contrast twice. See camera.md for offline color-frame preview and supervised white chart syntax. Reference restored, idle. 38 offline tests passed. EXStar hardware white balance write logged historically. Readback, auto control, gamma and matching vendor output remain open.

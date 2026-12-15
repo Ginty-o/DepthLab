@@ -2,7 +2,7 @@
 use crate::{
     Result,
     button::open_hid,
-    camera::cooling,
+    camera::{Profile, cooling},
     initialization,
     live::{self, Light},
     planes::planes,
@@ -14,19 +14,45 @@ pub fn trial(name: &str) -> Result<()> {
         "ir" => Light::Infrared,
         _ => return Err("Expected texture or ir".into()),
     };
-    run(light, None)
+    run(light, None, Profile::Reference)
 }
 
 pub fn white_chart(dir: &std::path::Path) -> Result<()> {
-    std::fs::create_dir(dir)?;
-    run(Light::Texture, Some(dir))
+    white_at(dir, "3000")
 }
 
-fn run(light: Light, dir: Option<&std::path::Path>) -> Result<()> {
+fn white_profile(value: &str) -> Result<Profile> {
+    match value {
+        "1000" => Ok(Profile::ShortColor),
+        "2000" => Ok(Profile::MidColor),
+        "3000" => Ok(Profile::Reference),
+        _ => Err("Expected texture exposure 1000, 2000 or 3000".into()),
+    }
+}
+
+#[test]
+fn only_texture_exposure_changes() {
+    for v in [1000, 2000, 3000] {
+        assert_eq!(
+            white_profile(&v.to_string()).unwrap().settings(),
+            (2000, 400, v)
+        );
+    }
+    assert!(white_profile("4000").is_err());
+}
+
+pub fn white_at(dir: &std::path::Path, value: &str) -> Result<()> {
+    let profile = white_profile(value)?;
+    std::fs::create_dir(dir)?;
+    println!("texture_exposure_request={value}");
+    run(Light::Texture, Some(dir), profile)
+}
+
+fn run(light: Light, dir: Option<&std::path::Path>, profile: Profile) -> Result<()> {
     initialization::idle()?;
     cooling(&open_hid()?, "before")?;
     initialization::idle()?;
-    let result = live::optical_probe(light);
+    let result = live::optical_probe(light, profile);
     initialization::shutdown()?;
     cooling(&open_hid()?, "after")?;
     initialization::idle()?;

@@ -120,8 +120,8 @@ pub(crate) fn camera_probe(p: crate::camera::Profile, load: Option<u64>) -> Resu
         None,
     )
 }
-pub(crate) fn optical_probe(light: Light) -> Result<Burst> {
-    run(None, light, false, Default::default(), Some(3), None)
+pub(crate) fn optical_probe(light: Light, profile: crate::camera::Profile) -> Result<Burst> {
+    run(None, light, false, profile, Some(3), None)
 }
 pub(crate) fn steps(plan: crate::steps::Plan) -> Result<Burst> {
     run(

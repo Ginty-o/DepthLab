@@ -1,4 +1,4 @@
-//! Provisional full-range BT.601 display conversion. No white balance or calibration.
+//! Provisional full-range BT.601 display conversion. Optional preview normalization, no calibration.
 use super::{File, Path, Result};
 fn rgb(y: u8, u: u8, v: u8) -> [u8; 3] {
     let y = i32::from(y) * 256;
@@ -14,6 +14,22 @@ pub fn save_color(
     swap: bool,
     out: &Path,
 ) -> Result<()> {
+    save_preview(y, chroma, width, height, swap, None, out)
+}
+
+/// Optional display adjustment only. Never apply to measurement planes.
+pub fn save_preview(
+    y: &[u8],
+    chroma: &[u8],
+    width: u32,
+    height: u32,
+    swap: bool,
+    white: Option<[u8; 3]>,
+    out: &Path,
+) -> Result<()> {
+    if white.is_some_and(|w| w.contains(&0)) {
+        return Err("White reference channels must be positive".into());
+    }
     if y.is_empty()
         || !width.is_multiple_of(2)
         || !height.is_multiple_of(2)
@@ -27,10 +43,14 @@ pub fn save_color(
     for (index, &luma) in y.iter().enumerate() {
         let p = index / w / 2 * w + ((index % w) & !1);
         let [u, v] = [chroma[p], chroma[p + 1]];
-        pixels.extend_from_slice(&if swap {
+        let pixel = if swap {
             rgb(luma, v, u)
         } else {
             rgb(luma, u, v)
+        };
+        pixels.extend_from_slice(&match white {
+            None => pixel,
+            Some(w) => neutral(pixel, w),
         });
     }
     let mut enc = png::Encoder::new(File::create_new(out)?, width, height);
@@ -45,4 +65,18 @@ pub fn save_color(
 fn neutral_and_clamp() {
     assert_eq!(rgb(31, 128, 128), [31; 3]);
     assert_eq!(rgb(128, 0, 255), [255, 81, 0]);
+}
+
+fn neutral(pixel: [u8; 3], white: [u8; 3]) -> [u8; 3] {
+    std::array::from_fn(|i| {
+        let w = u32::from(white[i]);
+        ((u32::from(pixel[i]) * 210 + w / 2) / w).min(255) as u8
+    })
+}
+
+#[test]
+fn white_reference_display() {
+    let w = [212, 223, 226];
+    assert_eq!(neutral(w, w), [210; 3]);
+    assert_eq!(neutral([0, 128, 255], [1, 1, 1]), [0, 255, 255]);
 }

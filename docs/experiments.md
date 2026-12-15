@@ -366,3 +366,20 @@ E45 method on 07 gave 54 corners in all three views, mean fit errors 0.17/0.24/0
 Owner measured the printed 100 mm bar at 100 mm and reported 326 mm scanner to chart after a small bump. Treat as a bench distance with unspecified reference point and tolerance. Horizontal print scale supported, vertical scale assumed. No optical-center distance or depth accuracy inferred.
 
 SuperSpeed USB, EXStar processes and services absent. Trial 11 ambient split-reset per camera.md with stock cooling, no illumination. 99 pairs and 98 texture frames, idle and quiet, channel/state 0. E45 detection on final 16 averaged frames of 10 and 11 found all 54 corners per view. Mean / maximum Euclidean corner shift in upright pixels for mono0, mono16 and luma respectively 0.74/1.88, 1.05/1.75 and 0.90/1.77. Full chart visible. Use 11 fits for subsequent sampling. Mean row lengths between outer internal corners divided by nominal 88 mm give 3.91, 3.85 and 4.49 px/mm at the checkerboard for this pose.
+
+## E48 · 2026-12-14 · B2.4–5 color sweep and reference transfer
+
+E47 pose, owner cleared supervised tests, overhead LEDs, USB SuperSpeed, vendor apps and services absent. See camera.md. Trial 12 ambient color, 13–16 separate white-pulse-chart requests 1000/2000/3000/2000, 17 ambient split-reset. All passed, idle and quiet. 106 cooling samples, target 102, actual 255 unresolved, no blockage or MIPI failures, CPU 36–37, girder 30, mono 35/34. Each pulse produced eight bright frames with off ACK after 403–404 ms. Bright indices 17–24, 18–25, 17–24, 17–24 respectively. Detect by image response each time. No IR or laser.
+
+E45 square centers projected with E47 fit. Seven-frame mean luma. Ambient 12 starts 6/20/34/48/62/76 gave white 47.8/20.2/37.0/48.9/20.6/49.2. Pulse indices 18–24 inclusive follow. Overflow is percent of projected 250 x 182 mm chart area with any RGB over 255 after averaging YUV, provisional full-range 601 conversion and planar resampling at 4 px/mm before clipping. This is a preview metric, not sensor saturation.
+
+| Trial | Exposure | Black | White | Difference | RGB overflow |
+|---|---:|---:|---:|---:|---:|
+| 13 | 1000 | 65.37 | 175.17 | 109.80 | 0.000% |
+| 14 | 2000 | 99.03 | 219.60 | 120.57 | 0.098% |
+| 15 | 3000 | 122.92 | 227.74 | 104.82 | 0.842% |
+| 16 | 2000 | 98.57 | 219.07 | 120.49 | 0.094% |
+
+Prefer 2000 for this chart contrast and 1000 for extra highlight margin. In 14 gray 240/255 read 189.4/188.7. Patch illumination varies spatially. These data cannot isolate gamma. UV in 16 gave red, green and blue patch means (201,106,102), (97,177,102), (79,117,186), supporting channel order. Trial 14 white reference applied offline to 16 texture index 21 changed white (210.6,221.8,225.1) to (208.6,208.8,209.2), gray 128 (132.9,143.3,144.5) to (131.9,135.0,134.4). Single pose display check only.
+
+Historical EXStar sync log at 15:53:17 session shows WhiteBalanceGain R 1.79878, both greens 1, B 1.64933 followed by TX2 RWColorCameraRGBChannel W 115 128 105 and HID send success. Transmission alone cannot establish application, scaling, persistence or current values. Later logs include RWAutoExposureSwitch errcode 252. No vendor session, device white balance writes or automatic control changes in E48.

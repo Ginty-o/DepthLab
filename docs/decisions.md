@@ -67,3 +67,7 @@ Use packet-relative row alignment after E45 exposed the seam. Drop the first inc
 ## D16 · 2026-12-14 · Preserve monitored white chart samples
 
 Use a separate explicit command sharing the existing texture pulse. Record only after shutdown so disk I/O cannot delay the off command. This preserves ambient and illuminated frames at the cost of private disk space. Keep ordinary optics tests statistics only.
+
+## D17 · 2026-12-14 · Separate exposure tests from display correction
+
+Restrict the monitored chart to three previously observed texture exposures. Preserve the reference default and light timing. Offer optional offline per-channel preview scaling so the raw evidence remains comparable while hardware gain semantics and recovery remain unresolved.

@@ -17,6 +17,10 @@ fn main() -> Result<()> {
             depthlab_usb::steps::trial(a[3].to_str().unwrap_or(""))?
         }
         #[cfg(windows)]
+        (Some("usb"), 6) if a[2] == "--white-pulse-chart" && a[4] == "--monitor-fan" => {
+            depthlab_usb::optics::white_at(Path::new(&a[5]), a[3].to_str().unwrap_or(""))?
+        }
+        #[cfg(windows)]
         (Some("usb"), 5) if a[2] == "--white-pulse-chart" && a[3] == "--monitor-fan" => {
             depthlab_usb::optics::white_chart(Path::new(&a[4]))?
         }
@@ -187,6 +191,41 @@ fn main() -> Result<()> {
             let hi = depthlab_render::save_luma(y, WIDTH as u32, HEIGHT as u32, Path::new(&a[3]))?;
             println!("Texture {id}, grayscale 0..{hi} stretched to 0..255");
         }
+        (Some("color-frame"), 5 | 6) => {
+            let index = a[3].to_str().ok_or("Invalid index")?.parse::<usize>()?;
+            let white = if let Some(w) = a.get(5) {
+                let parts = w
+                    .to_str()
+                    .ok_or("Expected R,G,B")?
+                    .split(',')
+                    .map(str::parse::<u8>)
+                    .collect::<std::result::Result<Vec<_>, _>>()?;
+                Some(
+                    parts
+                        .try_into()
+                        .map_err(|_| "Expected three white reference channels")?,
+                )
+            } else {
+                None
+            };
+            let bytes = std::fs::read(&a[2])?;
+            let frames = depthlab_usb::planes::planes(&bytes);
+            let frame = frames
+                .iter()
+                .filter(|f| f.chroma.is_some())
+                .nth(index)
+                .ok_or("Texture index out of range")?;
+            depthlab_render::color::save_preview(
+                frame.pixels,
+                frame.chroma.ok_or("Missing chroma")?,
+                frame.width,
+                frame.height,
+                false,
+                white,
+                Path::new(&a[4]),
+            )?;
+            println!("texture_index={index} id={} white={white:?}", frame.id);
+        }
         (Some("inspect"), 3 | 4) => inspect::inspect(Path::new(&a[2]), a.get(3).map(Path::new))?,
         (Some("imu-csv"), 3) => {
             let samples = depthlab_usb::inertial::decode(&std::fs::read(&a[2])?)?;
@@ -219,7 +258,7 @@ fn main() -> Result<()> {
         }
         _ => {
             return Err(
-                "Usage: depthlab usb [--chart PLAN --monitor-fan NEW_DIR | --camera-steps PLAN --monitor-fan | --white-pulse-chart --monitor-fan NEW_DIR | --optics-test texture|ir --monitor-fan | --camera-test PROFILE --monitor-fan | --fan | --fan-pulse | --select-usb | --init-check | --early-stop | --check-claim | --listen SECONDS | --check-button | --status | --health | --monitor | --ranges | --modes | --indicator-test | --keys | --watch-keys | --camera-limits | --ambient NEW_DIR | --ir-test NEW_DIR | --texture-light-test NEW_DIR | --imu-test NEW.bin | --imu-motion NEW.bin] | stack EP83.bin NEW.png | texture EP83.bin NEW.png | verify-burst EP83.bin | inspect EP83.bin [NEW_DIR] | imu-csv CAPTURE.bin | trace LOG | audit PROJECT | frame PROJECT INDEX NEW.png"
+                "Usage: depthlab usb [--chart PLAN --monitor-fan NEW_DIR | --camera-steps PLAN --monitor-fan | --white-pulse-chart [1000|2000|3000] --monitor-fan NEW_DIR | --optics-test texture|ir --monitor-fan | --camera-test PROFILE --monitor-fan | --fan | --fan-pulse | --select-usb | --init-check | --early-stop | --check-claim | --listen SECONDS | --check-button | --status | --health | --monitor | --ranges | --modes | --indicator-test | --keys | --watch-keys | --camera-limits | --ambient NEW_DIR | --ir-test NEW_DIR | --texture-light-test NEW_DIR | --imu-test NEW.bin | --imu-motion NEW.bin] | stack EP83.bin NEW.png | texture EP83.bin NEW.png | verify-burst EP83.bin | color-frame EP83.bin INDEX NEW.png [R,G,B] | inspect EP83.bin [NEW_DIR] | imu-csv CAPTURE.bin | trace LOG | audit PROJECT | frame PROJECT INDEX NEW.png"
                     .into(),
             );
         }
