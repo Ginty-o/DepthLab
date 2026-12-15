@@ -91,6 +91,60 @@ fn rings(img: &[u8], w: usize, level: u8) -> Vec<Ring> {
     }
     out
 }
+fn blur(img: &[u8], w: usize) -> Vec<u8> {
+    let mut smooth = img.to_vec();
+    for (i, pixel) in smooth
+        .iter_mut()
+        .enumerate()
+        .take(img.len() - w - 1)
+        .skip(w + 1)
+    {
+        if i % w == 0 || i % w == w - 1 {
+            continue;
+        }
+        let sum = |i: usize| img[i - 1] as u16 + 2 * img[i] as u16 + img[i + 1] as u16;
+        *pixel = ((sum(i - w) + 2 * sum(i) + sum(i + w) + 8) / 16) as u8;
+    }
+    smooth
+}
+
+/// Loose annuli, without assigning board IDs. Diameter is area-equivalent pixels.
+pub fn annuli(img: &[u8], w: usize, levels: &[u8]) -> Vec<([f64; 2], f64, usize)> {
+    if w < 3 || !img.len().is_multiple_of(w) || img.len() / w < 3 {
+        return vec![];
+    }
+    let smooth = blur(img, w);
+    let mut groups: Vec<Vec<Ring>> = Vec::new();
+    for &level in levels {
+        for r in rings(&smooth, w, level) {
+            if let Some(g) = groups
+                .iter_mut()
+                .find(|g| distance(g[0].p, r.p) < 3. && (g[0].d - r.d).abs() < 8.)
+            {
+                g.push(r);
+            } else if groups.len() < 500 {
+                groups.push(vec![r]);
+            }
+        }
+    }
+    groups
+        .into_iter()
+        .filter(|g| g.len() >= 2)
+        .map(|mut g| {
+            g.sort_by(|a, b| a.d.total_cmp(&b.d));
+            let r = g[g.len() / 2];
+            (r.p, r.d, g.len())
+        })
+        .collect()
+}
+/// Strict geometric assignment from clustered multi-threshold ring detections.
+pub fn clustered_board(img: &[u8], w: usize, levels: &[u8]) -> Option<Vec<Point>> {
+    let q = annuli(img, w, levels)
+        .into_iter()
+        .map(|(p, d, _)| Ring { p, d })
+        .collect();
+    match_rings(q, &mut Hint::default())
+}
 fn fit(pairs: &[(Point, Point)]) -> Option<[f64; 8]> {
     // Eight-parameter planar map, fixed bottom-right entry 1.
     let mut m = [[0.; 9]; 8];
@@ -319,19 +373,7 @@ pub fn observe(img: &[u8], w: usize, levels: &[u8], hint: &mut Hint) -> Option<V
     if w < 3 || img.len() / w < 3 || !img.len().is_multiple_of(w) {
         return None;
     }
-    let mut smooth = img.to_vec();
-    for (i, pixel) in smooth
-        .iter_mut()
-        .enumerate()
-        .take(img.len() - w - 1)
-        .skip(w + 1)
-    {
-        if i % w == 0 || i % w == w - 1 {
-            continue;
-        }
-        let sum = |i: usize| img[i - 1] as u16 + 2 * img[i] as u16 + img[i + 1] as u16;
-        *pixel = ((sum(i - w) + 2 * sum(i) + sum(i + w) + 8) / 16) as u8;
-    }
+    let smooth = blur(img, w);
     let mut solutions = vec![];
     let mut candidates = Vec::new();
     for &level in levels {
@@ -450,6 +492,8 @@ mod tests {
                 }
             }
         }
+        assert_eq!(annuli(&img, 700, &[60, 90, 115]).len(), 40);
+        assert!(annuli(&[], 700, &[10, 20]).is_empty());
         let p = detect(&img, 700, &[60, 90, 115]).unwrap();
         let mut clipped = img.clone();
         let [u, v] = rings[11].p;

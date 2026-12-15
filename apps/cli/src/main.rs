@@ -12,7 +12,9 @@ type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 fn main() -> Result<()> {
     let a: Vec<_> = env::args_os().collect();
     match (a.get(1).and_then(|x| x.to_str()), a.len()) {
-        (Some("board"), 4) => board::run(Path::new(&a[2]), Path::new(&a[3]))?,
+        (Some(mode @ ("board" | "annuli")), 4) => {
+            board::run(Path::new(&a[2]), Path::new(&a[3]), mode == "annuli")?
+        }
         (Some("record-sensors"), 6) if a[4] == "--monitor-fan" => {
             use depthlab_usb::session::{Link, record};
             let link = match a[2].to_str() {
@@ -391,7 +393,7 @@ fn main() -> Result<()> {
         }
         _ => {
             return Err(
-                "Usage: depthlab board-info BOARD_FIELD BOARD.txt | board EP83_OR_USB_SESSION NEW.csv | record-sensors usb|wifi SECONDS --monitor-fan NEW.dlfr | sensor-replay SESSION.dlfr [NEW.csv] | sensor-export SESSION.dlfr NEW_DIR | wireless-replay WIFI.bin | import-raw EP83 NEW.dlfr | play FILE.dlfr [NEW.bin] | usb [--record-ambient SECONDS --monitor-fan NEW.dlfr | --chart PLAN --monitor-fan NEW_DIR | --camera-steps PLAN --monitor-fan | --white-pulse-chart [1000|2000|3000] --monitor-fan NEW_DIR | --optics-test texture|ir --monitor-fan | --camera-test PROFILE --monitor-fan | --audible-cue calibration|failure | --calibration-info NEW_DIR | --saved-white-balance | --white-balance | --fan | --fan-pulse | --select-usb | --init-check | --early-stop | --check-claim | --listen SECONDS | --check-button | --status | --health | --monitor | --ranges | --modes | --indicator-test | --keys | --watch-keys | --camera-limits | --ambient NEW_DIR | --ir-test NEW_DIR | --texture-light-test NEW_DIR | --imu-test NEW.bin | --imu-motion NEW.bin] | ccf PROFILE_DIR | stack EP83.bin NEW.png | texture EP83.bin NEW.png | verify-burst EP83.bin | color-frame EP83.bin INDEX NEW.png [R,G,B] | inspect EP83.bin [NEW_DIR] | verify-imu CAPTURE.bin | imu-csv CAPTURE.bin | trace LOG | audit PROJECT | frame PROJECT INDEX NEW.png"
+                "Usage: depthlab board-info BOARD_FIELD BOARD.txt | annuli USB_SESSION NEW.csv | board EP83_OR_USB_SESSION NEW.csv | record-sensors usb|wifi SECONDS --monitor-fan NEW.dlfr | sensor-replay SESSION.dlfr [NEW.csv] | sensor-export SESSION.dlfr NEW_DIR | wireless-replay WIFI.bin | import-raw EP83 NEW.dlfr | play FILE.dlfr [NEW.bin] | usb [--record-ambient SECONDS --monitor-fan NEW.dlfr | --chart PLAN --monitor-fan NEW_DIR | --camera-steps PLAN --monitor-fan | --white-pulse-chart [1000|2000|3000] --monitor-fan NEW_DIR | --optics-test texture|ir --monitor-fan | --camera-test PROFILE --monitor-fan | --audible-cue calibration|failure | --calibration-info NEW_DIR | --saved-white-balance | --white-balance | --fan | --fan-pulse | --select-usb | --init-check | --early-stop | --check-claim | --listen SECONDS | --check-button | --status | --health | --monitor | --ranges | --modes | --indicator-test | --keys | --watch-keys | --camera-limits | --ambient NEW_DIR | --ir-test NEW_DIR | --texture-light-test NEW_DIR | --imu-test NEW.bin | --imu-motion NEW.bin] | ccf PROFILE_DIR | stack EP83.bin NEW.png | texture EP83.bin NEW.png | verify-burst EP83.bin | color-frame EP83.bin INDEX NEW.png [R,G,B] | inspect EP83.bin [NEW_DIR] | verify-imu CAPTURE.bin | imu-csv CAPTURE.bin | trace LOG | audit PROJECT | frame PROJECT INDEX NEW.png"
                     .into(),
             );
         }

@@ -11,7 +11,7 @@ use std::{
 };
 const SIZES: [(usize, usize, usize); 3] =
     [(1536, 1263, 1536), (1536, 1263, 1536), (1920, 1200, 64)];
-pub fn run(path: &Path, out: &Path) -> Result<()> {
+pub fn run(path: &Path, out: &Path, loose: bool) -> Result<()> {
     let mut input = File::open(path)?;
     let mut magic = [0; 8];
     input.read_exact(&mut magic)?;
@@ -50,6 +50,9 @@ pub fn run(path: &Path, out: &Path) -> Result<()> {
         }
     }
     let mut csv = b"channel,id,grid_x,grid_y,u,v\n".to_vec();
+    if loose {
+        csv = b"channel,u,v,outer_px,levels\n".to_vec();
+    }
     let mut incomplete = false;
     for (k, q) in planes.iter().enumerate() {
         if q.len() != 20 {
@@ -62,18 +65,39 @@ pub fn run(path: &Path, out: &Path) -> Result<()> {
                 *s += v as u16
             }
         }
+        let scale = if k == 2 { 1 } else { 8 };
+        let fine: Vec<_> = sums
+            .iter()
+            .map(|&v| ((v * scale + 10) / 20).min(255) as u8)
+            .collect();
+        let thresholds = (2..120).step_by(2).collect::<Vec<_>>();
+        if loose {
+            let q = depthlab_core::board::annuli(&fine, w, &thresholds);
+            println!("camera {k} candidates {}", q.len());
+            for ([x, y], diameter, count) in q {
+                writeln!(
+                    csv,
+                    "{k},{x:.4},{:.4},{diameter:.4},{count}",
+                    y + f64::from(k != 2)
+                )?;
+            }
+            continue;
+        }
         let avg: Vec<u8> = sums.iter().map(|v| ((v + 10) / 20) as u8).collect();
         let levels: &[u8] = if k == 2 {
             &[16, 20, 24, 28, 32, 36, 40, 44]
         } else {
             &[3, 4, 5, 6, 7, 8, 9, 10]
         };
-        let Some(points) = depthlab_core::board::detect(&avg, w, levels).or_else(|| {
-            if k == 2 {
-                return None;
-            }
-            depthlab_core::board::dim_retry(&sums, 20, w, &mut Default::default())
-        }) else {
+        let Some(points) = depthlab_core::board::detect(&avg, w, levels)
+            .or_else(|| {
+                if k == 2 {
+                    return None;
+                }
+                depthlab_core::board::dim_retry(&sums, 20, w, &mut Default::default())
+            })
+            .or_else(|| depthlab_core::board::clustered_board(&fine, w, &thresholds))
+        else {
             eprintln!("channel={k} incomplete or ambiguous board");
             incomplete = true;
             continue;

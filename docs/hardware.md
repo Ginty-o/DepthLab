@@ -113,3 +113,7 @@ EXStar closed for the trial. IR and white off acknowledged, operator confirmed l
 ## E105 - Supervised unwrapped can Test A
 
 USB SuperSpeed, no EXStar process found. Operator confirmed readiness, clear vents and usual fan. First preparation stopped at the other-instance check. Closed prior idle Studio and prepared the current build normally. One Scan-triggered 12 s RapidFill recording. Prepared in 1979 ms. From trigger, first pair 1375 ms, lights 2222 ms and pose 2317 ms. Lights-off ACK at 12016 ms, quiet USB idle. CPU 36 to 38 C, fan target 102, speed field 255 unknown. 57 cooling records. Left and right means 1.715 and 1.605 before, 19.421 and 17.595 during and 1.650 and 1.549 after. See [experiment](experiments.md).
+
+## E106 - Static grids
+
+Four supervised ambient USB record-sensors usb 3 --monitor-fan runs on SuperSpeed, with vendor guard. Sticker sheet, factory portrait, factory landscape and shifted landscape. Each verified 59 stereo pairs, 59 texture, 15 cooling reports and no sequence or timing gaps. Peak CPU at most 38 C, fan target 102, actual field 255 unknown. Channel 0 idle and both inputs quiet for one second after each run. No built-in illumination or calibration writes.

@@ -1,6 +1,10 @@
 # Handoff · 2026-12-15
 
-## Current handoff - E105
+## Current handoff - E106
+
+[Stationary marker checks](board.md) replaced the proposed paper wrap. The centered factory grid passed all cameras. See [measurements](experiments.md) for limits. No calibration writes. Next test native stereo sampling versus the half-height preview and finer bounded volumes.
+
+## E105
 
 [Unwrapped can Test A](experiments.md) completed on E104 with USB idle and lights-off acknowledgement. New lower body estimate 68.81 differs from the previous 66.47. Repeatability remains open. For a future supervised comparison match initial range and keep height and pitch steady. No Test B capture yet.
 

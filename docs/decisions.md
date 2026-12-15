@@ -183,3 +183,7 @@ Use bounded inverse fourth-power range weighting on point-to-plane constraints b
 ## E104 - Separate live and final stereo workloads
 
 Keep extra disparity hypotheses offline to protect frame deadlines. Verify every ICP solution using a separate set of depth rays spread over at least three image tiles. Require at least 40 agreeing rays, and half of compared rays within two native depth units. This guards against some false alignments but cannot guarantee global consistency. Use a nearest-ray vote instead of first-arrival TSDF integration. This adds eight bytes per allocated sample. Average adjacent triangle normals for shading without moving vertices or filling unseen holes.
+
+## E106 - Keep scale independent of dense reconstruction
+
+Retain factory calibration and use the user-approved 32 mm pitch only for evaluation. Avoid global rescaling from a curved can fit. Test higher native stereo sampling separately from smaller voxels and use an independent fine-detail target before claiming a resolution.

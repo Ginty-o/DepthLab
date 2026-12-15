@@ -72,3 +72,9 @@ Use board on raw ep83.bin, DLFR0001 or a verified USB DLFR0002 session. Retain o
 The owner ended the session with three complete poses (A, B, C). D and E are negative controls only. A, B and C contributed to development. Reserve an unseen pose for future independent validation during C3.
 
 69 automated Rust tests passed, plus strict Clippy, format, locked release, synthetic EXStar import and the E70/E71 calibration replay. The legacy README vendor example was previously found incompatible with the finalized IR Rapid importer. Camera geometry work does not use that importer. Keep the hardware profile unchanged during future C3 and C4 fits.
+
+## E106 - Loose marker diagnostics
+
+Use depthlab annuli SESSION.dlfr NEW.csv on a stationary native USB recording. This reports anonymous candidates from averaged last 20 frames and their area-equivalent outer pixel diameters. Multi-level clustering can include duplicates and false positives. The separate board command uses the same clusters as a fallback and still requires the full geometric pattern in every camera. Neither command performs marker tracking.
+
+Run python scripts/grid-e106.py NEW.csv local/e49/after/FAST with NumPy. Loose mode uses manually selected corner neighborhoods specific to the E106 sheet. For a complete board CSV, use the ordinary as-recorded point IDs. Triangulation uses the two mono cameras independently of reference pitch and no fitted scale correction.
