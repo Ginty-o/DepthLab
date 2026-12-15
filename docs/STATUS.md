@@ -1,6 +1,10 @@
 # Handoff · 2026-12-15
 
-## Current handoff - E125
+## Current handoff - E126
+
+[D19](d19.md) offline. Build target/release/depthlab-studio-d19final.exe. Open local/D19-Evidence.html. Owner prioritizes general scanning robustness over specific targets. Keep default matcher, use separated-view support and range before filtering. No new physical operations. Next compare matched IR scans with a measured reference, no absolute accuracy claim.
+
+## Previous handoff - E125
 
 [D18](d18.md) offline quality replay, optional dense live mesh and fixed STEP comparison. Build target/release/depthlab-studio-d18final.exe. Open local/D18.html. Physical 0.05 mm unverified. Keep quality opt-in due to coverage loss. No hardware session. Next measure a known step and compare near-field static versus motion.
 

@@ -37,6 +37,10 @@ pub fn export(root: &Path, mesh: Mesh, pitch: f32, path: &Path) -> Result<String
 }
 
 pub fn run(root: &Path, src: &Path, dest: &Path, pitch: f32) -> Result<()> {
+    println!("{}", export(root, read(src)?, pitch, dest)?);
+    Ok(())
+}
+pub fn read(src: &Path) -> Result<Mesh> {
     let mut lines = BufReader::new(File::open(src)?).lines();
     let mut line = || -> Result<String> { Ok(lines.next().ok_or("truncated mesh")??) };
     let mut counts = [0usize; 2];
@@ -103,6 +107,5 @@ pub fn run(root: &Path, src: &Path, dest: &Path, pitch: f32) -> Result<()> {
     if lines.next().is_some() {
         return Err("unexpected trailing data".into());
     }
-    println!("{}", export(root, mesh, pitch, dest)?);
-    Ok(())
+    Ok(mesh)
 }

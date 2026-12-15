@@ -9,7 +9,10 @@ fn slope(x:f32,y:f32)->f32{
  return select(0.,x,abs(x)<y);
 }
 @compute @workgroup_size(16,8)
-fn refine(@builtin(global_invocation_id) id:vec3u) {
+fn refine(@builtin(global_invocation_id) id:vec3u) { solve(id,false); }
+@compute @workgroup_size(16,8)
+fn local_refine(@builtin(global_invocation_id) id:vec3u) { solve(id,true); }
+fn solve(id:vec3u,local:bool) {
  let x=i32(id.x);
  let y=i32(id.y);
  let side=i32(id.z);
@@ -49,7 +52,7 @@ fn refine(@builtin(global_invocation_id) id:vec3u) {
  // Limit cross-edge mixing at high contrast and unreliable coarse gradients.
  let jump=max(abs(seeds[anchor+1]-seeds[anchor-1]),abs(seeds[anchor+768]-seeds[anchor-768]));
  let compact=contrast>115. && jump>1.5;
- let span=select(15,9,compact);
+ let span=select(15,9,compact || (local && contrast>170.));
  let ns=select(49,3*span,narrow);
  var refpix:array<f32,49>;
  var offset:array<i32,49>;
@@ -112,8 +115,26 @@ fn refine(@builtin(global_invocation_id) id:vec3u) {
  let t=clamp((q*var_b-p*h)/max(den,1.),0.,0.5);
  let fitted=(p+t*q)*inverseSqrt(max(1.,vl*(var_b+t*(2.*h+t*w))));
  let valid=den>1. && fitted>=best && abs(f32(dir)*t-initial)<0.24;
- let fraction=select(initial,mix(initial,f32(dir)*t,0.75),valid);
+ var fraction=select(initial,mix(initial,f32(dir)*t,0.75),valid);
  let quality=select(best,min(1.,fitted),valid);
+ // Fit normalized intensity residuals with the symmetric image gradient.
+ // Limit the update to a fraction of a pixel and retain the broad estimate on weak data.
+ if(local && valid && quality>0.86){
+   let gain=sqrt(vl/var_b);
+   var num=0.;var denom=0.;
+   for(var k=0;k<ns;k++){
+     let j=base+offset[k];
+     let dl=images[idx+offset[k]+1]-images[idx+offset[k]-1];
+     let dr=images[j+1]-images[j-1];
+     let grad=0.25*f32(signD)*(dl+gain*dr);
+     let residual=(refpix[k]-sum/m)-gain*(images[j]-sb/m);
+     let error=residual-grad*fraction;
+     let weight=1./(1.+error*error/100.);
+     num+=weight*grad*error;
+     denom+=weight*grad*grad;
+   }
+   if(denom>250.){fraction=clamp(fraction+0.5*clamp(num/denom,-0.12,0.12),-0.5,0.5);}
+ }
  // Local curvature proxy in disparity pixels, not a calibrated standard deviation.
  let sigma=sqrt(max(0.0001,1.-quality)/(f32(ns)*curve));
  matches[idx]=vec4f(f32(center+bi-5)+fraction,min(quality,1.),sigma,clamp((best-second)*5.,0.2,1.));

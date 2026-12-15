@@ -15,6 +15,7 @@ mod photo_stack;
 mod project;
 mod recover;
 mod review;
+mod samples;
 mod scan;
 mod trajectory;
 mod viewport;

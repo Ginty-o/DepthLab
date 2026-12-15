@@ -1,6 +1,7 @@
 //! Native USB stereo. The rectified camera sits at the left optical center.
 pub mod detail_bench;
 mod ellipse;
+pub mod evidence;
 mod fine_volume;
 mod frozen;
 pub mod gpu;
@@ -9,6 +10,7 @@ mod marker_windows;
 pub mod markers;
 mod matching;
 pub mod native;
+pub mod patch;
 #[cfg(test)]
 mod phase_test;
 mod quality;

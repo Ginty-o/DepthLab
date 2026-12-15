@@ -104,13 +104,17 @@ impl Volume {
         m: &Model,
         points: &[crate::Point],
         far: f32,
+        patch: Option<crate::patch::Patch>,
     ) -> Result<()> {
         if self.frames > 0 && !self.quality {
             return Err("mixed fusion modes".into());
         }
         self.quality = true;
         self.min_votes = 3;
-        let (p, w) = crate::quality::filter(m, points, far);
+        let (mut p, w) = crate::quality::filter(m, points, far);
+        if let Some(plane) = patch {
+            plane.constrain(m, pose, &mut p);
+        }
         self.accumulate(pose, &p, Some(&w))
     }
     fn accumulate(&mut self, pose: Pose, points: &[V], weights: Option<&[f32]>) -> Result<()> {

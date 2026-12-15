@@ -299,7 +299,7 @@ pub fn reconstruct(
                 &mut gpu,
                 project.voxel,
                 project.far,
-                "--consistent-mesh",
+                Mode::Consistent,
             )?;
             map = rebuilt;
             if accepted > total {
@@ -430,6 +430,12 @@ fn texture_is_local_and_wrap_safe() {
     assert_eq!(texture_at(&[(1, 10)], 134), Some((1, -124)));
 }
 
+#[derive(Clone, Copy)]
+enum Mode {
+    Standard,
+    Consistent,
+    Quality(Option<depthlab_stereo::patch::Patch>),
+}
 fn reintegrate(
     take: &Path,
     text: &str,
@@ -437,11 +443,11 @@ fn reintegrate(
     gpu: &mut Preview,
     voxel: f32,
     far: f32,
-    mode: &str,
+    mode: Mode,
 ) -> Result<(Volume, usize)> {
     let mut rows = text.lines().skip(1);
     let mut map = Volume::new(voxel)?;
-    if mode == "--consistent-mesh" {
+    if matches!(mode, Mode::Consistent) {
         map.require_baseline()
     }
     let mut pairs = super::live::Pairer::default();
@@ -453,8 +459,8 @@ fn reintegrate(
             let line = rows.next().ok_or("missing hybrid pose")?;
             if let Some(pose) = super::fine::row(line, p.left.id, p.left.tick)? {
                 let points = gpu.compute(model, &p.left.data, &p.right.data)?;
-                if mode == "--quality-mesh" {
-                    map.integrate_quality(pose, model, &points, far)?;
+                if let Mode::Quality(patch) = mode {
+                    map.integrate_quality(pose, model, &points, far, patch)?;
                 } else {
                     let mut cloud = rectified(model, &points);
                     cloud.retain(|v| v.z <= far);
@@ -478,10 +484,27 @@ pub fn pose_mesh(
     take: &Path,
     source: &Path,
     out: &Path,
-    marker_only: bool,
-    shadow: bool,
-    mode: &str,
+    method: &str,
+    params: &[String],
 ) -> Result<()> {
+    let marker_only = method == "--marker-mesh";
+    let shadow = method == "--shadow-mesh";
+    if !params.is_empty() && method != "--plane-mesh" {
+        return Err("unexpected mesh parameters".into());
+    }
+    let mode = match method {
+        "--plane-mesh" => Mode::Quality(Some(depthlab_stereo::patch::Patch::new(
+            params
+                .iter()
+                .map(|x| x.parse())
+                .collect::<std::result::Result<Vec<_>, _>>()?
+                .try_into()
+                .map_err(|_| "expected center, normal, axis and half extents")?,
+        )?)),
+        "--quality-mesh" => Mode::Quality(None),
+        "--consistent-mesh" => Mode::Consistent,
+        _ => Mode::Standard,
+    };
     if out.with_extension("object.ply").exists()
         || out.with_extension("object.png").exists()
         || out.extension().is_none_or(|v| v != "ply")
@@ -512,7 +535,7 @@ pub fn pose_mesh(
         550.,
         mode,
     )?;
-    let mesh = if mode == "--quality-mesh" {
+    let mesh = if matches!(mode, Mode::Quality(_)) {
         let (mesh, tiles) = map.frozen_mesh(&model)?;
         println!("empty / planar / full tiles {tiles:?}");
         println!("before pruning {}", mesh.faces.len());

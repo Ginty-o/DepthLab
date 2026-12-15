@@ -91,21 +91,24 @@ fn median(a: &mut [f32]) -> f32 {
     a.get(a.len() / 2).copied().unwrap_or(f32::NAN)
 }
 pub fn run() -> Result<()> {
+    run_mode(false)
+}
+pub fn run_mode(local: bool) -> Result<()> {
     println!("Ideal texture / static");
-    trial(false, 0.1, false, false)?;
+    trial(local, false, 0.1, false, false)?;
     println!("Horizontal blur / known axial motion");
-    trial(true, 0.1, false, false)?;
+    trial(local, true, 0.1, false, false)?;
     for blur in [false, true] {
         println!("50 micron staircase / blur and axial motion {blur}");
-        trial(blur, 0.05, false, false)?;
+        trial(local, blur, 0.05, false, false)?;
         println!("Adaptive 50 micron staircase / blur and axial motion {blur}");
-        trial(blur, 0.05, true, false)?;
+        trial(local, blur, 0.05, true, false)?;
     }
     println!("Independent optical sampling / noise / axial motion");
-    trial(true, 0.05, true, true)?;
+    trial(local, true, 0.05, true, true)?;
     Ok(())
 }
-fn trial(blur: bool, pitch: f32, adaptive: bool, noisy: bool) -> Result<()> {
+fn trial(local: bool, blur: bool, pitch: f32, adaptive: bool, noisy: bool) -> Result<()> {
     let micro = pitch < 0.1;
     let heights = if micro { MICRO } else { HEIGHTS };
     let mut rig = depthlab_calibration::synthetic::reference();
@@ -126,6 +129,9 @@ fn trial(blur: bool, pitch: f32, adaptive: bool, noisy: bool) -> Result<()> {
             adaptive,
         },
     )?;
+    if local {
+        solver.use_local()?;
+    }
     for seed in 0..8 {
         let offset = if blur { (seed as f32 - 3.5) * 0.18 } else { 0. };
         let (l, r) = if noisy {

@@ -94,3 +94,45 @@ fn synthetic_profiles() {
     assert!(center(&two).is_none());
     assert!(triangulate((&signal(8.), 0), (&signal(8.), 100), 1320., 96.).is_none());
 }
+
+#[test]
+fn noise_distance_and_stripe_identification() {
+    let f = 1320.;
+    let baseline = 96.71636585482686;
+    let mut state = 19u32;
+    let mut signal = |x: f64| -> [u8; 17] {
+        std::array::from_fn(|i| {
+            state = state.wrapping_mul(1664525).wrapping_add(1013904223);
+            let noise = 6. * (state as f64 / u32::MAX as f64 - 0.5);
+            (24. + noise + 155. * (-0.5 * ((i as f64 - x) / 1.1).powi(2)).exp()).round() as u8
+        })
+    };
+    let mut previous = 0.;
+    for z in [200., 300., 400., 500.] {
+        let mut errors = vec![];
+        for i in 0..2000 {
+            let x = 7.5 + (i % 101) as f64 / 101.;
+            let rx = 1000. + x - f * baseline / z;
+            let start = (rx - 7.5).floor() as usize;
+            let l = signal(x);
+            let r = signal(rx - start as f64);
+            if let Some(h) = triangulate((&l, 1000), (&r, start), f, baseline) {
+                errors.push((h - z).abs());
+                if i == 0 {
+                    let wrong = triangulate((&l, 1000), (&r, start + 12), f, baseline).unwrap();
+                    assert!((wrong - z).abs() > 2.);
+                }
+            }
+        }
+        errors.sort_by(f64::total_cmp);
+        assert!(errors.len() > 1900);
+        let p95 = errors[errors.len() * 95 / 100];
+        println!(
+            "simulated stripe z {z}, n {}, median {:.5} p95 {p95:.5}",
+            errors.len(),
+            errors[errors.len() / 2]
+        );
+        assert!(p95 > previous);
+        previous = p95;
+    }
+}

@@ -113,7 +113,52 @@ fn oriented_basis() {
     );
     assert!(basis([0.; 6]).is_err());
 }
+impl Model {
+    /// Native left-camera points to a shallow local patch, positive toward the scanner.
+    pub fn local_samples(&self, pose: Pose, roi: Pose, cloud: &[Point]) -> Vec<[f32; 4]> {
+        let a = self.axes.cast::<f32>();
+        let rot = roi.rotation.inverse().to_rotation_matrix().into_inner();
+        let r = rot * a * pose.rotation.to_rotation_matrix().into_inner() * a.transpose();
+        let t = rot * (a * pose.translation.vector - roi.translation.vector);
+        cloud
+            .iter()
+            .filter_map(|p| {
+                let v = -(r * nalgebra::Vector3::from(p.xyz) + t);
+                (v.x.abs() < 32. && v.y.abs() < 36. && (-4.0..10.).contains(&v.z)).then_some([
+                    v.x,
+                    v.y,
+                    v.z,
+                    p.confidence,
+                ])
+            })
+            .collect()
+    }
+}
 impl Native {
+    /// Rectified ray index and depth, for fixed-camera temporal comparisons.
+    pub fn rays(&self, m: &Model) -> Result<Vec<(usize, f32, f32)>> {
+        let a = m.axes.transpose().cast::<f32>();
+        Ok(self
+            .inspect(m)?
+            .0
+            .into_iter()
+            .filter_map(|p| {
+                let v = a * nalgebra::Vector3::from(p.xyz);
+                let x = (1320. * v.x / v.z + 768.).round() as usize;
+                let y = (1320. * v.y / v.z + 632.).round() as usize;
+                (x < 1536 && y < 1264).then_some((y * 1536 + x, v.z, p.confidence))
+            })
+            .collect())
+    }
+    pub fn use_local(&mut self) -> Result<()> {
+        if self.frames != 0 {
+            return Err("cannot switch during replay".into());
+        }
+        let d = &self.gpu.device;
+        self.pipe = compute(d, include_str!("native.wgsl"), "local_refine");
+        self.group = bind(d, &self.pipe, &[&self.images, &self.seeds, &self.field]);
+        Ok(())
+    }
     pub fn orient(&mut self, plane: [f32; 6]) -> Result<()> {
         if self.frames != 0 {
             return Err("cannot move an active volume".into());

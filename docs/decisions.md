@@ -259,3 +259,7 @@ Keep smoothing opt-in. Recovered alignment cannot explain artifacts present befo
 ## E125 - D18 mesh quality and CAD verification
 
 Keep quality replay and dense preview optional. The stricter reconstruction lost real surfaces. Use fixed original PCB registration, matching support, and protect coherent ridges even though smoothing across them improves flat-region scores. Keep CAD out of reconstruction. See [D18](d18.md).
+
+## E126 - D19 sensor and view evidence
+
+Keep review separate from removal. Pose optimization reduced conflicts from 4.28% to 3.38% on E124. Consensus deletion loses legitimate coverage. Flat priors and shallow local refits are opt-in because they can suppress true relief. Keep standard matching. See [D19](d19.md).

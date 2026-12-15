@@ -686,3 +686,7 @@ d1716a.ply 859052 triangles. Reintegrated first 629 accepted poses separately (a
 ## E125 - D18 mesh quality and CAD verification
 
 [D18](d18.md) records E124 quality fusion and E118 fixed CAD comparison. Shared-cell roughness median 0.0951 to 0.0506 mm with less area. Board 68.645% and shield 26.773% within 0.05 of nominal height. Small packages still underestimated. Standard and dense stress each processed 1200 with zero drops. Formatting, strict Clippy, workspace 164, release ignored 6, release CLI and Studio builds, synthetic relief and topology checks passed. Offline only.
+
+## E126 - D19 sensor and view evidence
+
+See [D19](d19.md) for E91 repeatability, E118 per-view registration, E122 and E124 consistency, three texture masks, synthetic laser noise and vendor comparison. Workspace 167 passed, six additional release tests passed. Strict Clippy, formatting, release builds, local and standard GPU benchmarks, Python synthetic precision checks and viewer script syntax passed. No Hub execution or hardware. Physical control remains open.

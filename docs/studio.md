@@ -133,3 +133,7 @@ After a completed mesh use Export smooth copy for a separate .smooth.ply and PNG
 ## E125 - D18 mesh quality and CAD verification
 
 Check Detailed live mesh before starting a fresh session for 1.5 mm preview with slower mesh refresh. It resets on project load. Offline --quality-mesh TAKE POSES NEW.ply and --stress-detail TAKE are separate from Finish. See [D18](d18.md) for limitations and commands.
+
+## E126 - D19 sensor and view evidence
+
+Offline --evidence TAKE POSES SOURCE.ply NEW.ply produces a per-source-vertex CSV and separate cut test copy. Use scripts/evidence-view.py on original uncut meshes with their own reports. See [D19](d19.md) for --repeatability, --samples, --local-bench and --plane-mesh. GUI defaults unchanged.

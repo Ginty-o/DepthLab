@@ -185,3 +185,7 @@ crates/stereo/src/surface.rs projects bounded vertex changes onto original norma
 ## E125 - D18 mesh quality and CAD verification
 
 Stereo quality estimates per-ray support, volume accumulates robust weights and frozen stores supported distances for extraction. Studio fusion remains independent of tracking. The offline Python relief finisher consumes only a tiled mesh and plane. CAD enters in separate scoring scripts. See [D18](d18.md).
+
+## E126 - D19 sensor and view evidence
+
+Stereo evidence reprojects native mesh vertices into separated depth maps. Patch applies only an explicit bounded plane prior. Native exports per-ray measurements via Studio samples. Python separates local registration from scoring and rigid photo datums. No CAD or RGB in the reconstruction solver. See [D19](d19.md).
