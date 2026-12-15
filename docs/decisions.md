@@ -203,3 +203,7 @@ Keep global correction, loop constraints and adaptive depth fusion opt-in. Diffe
 ## E110 - Ambient marker movement and recovery
 
 Retain five-inlier minimum. Use a fixed anchor for the windowed test and recover via unique geometry after stale predictions. Bound SVD iterations and use the proper orthogonal rotation directly after an ambiguous symmetric fixture stalled the first test. Preserve full-frame and rolling-reference operation separately.
+
+## E111 - Marker assist
+
+Keep assistance opt-in. Anchor Rapid to measured geometry before using marker-only recovery. Preserve geometry when constraints disagree. Never fuse a prediction. Keep the fixed landmark set per take until a physical comparison validates identities across pauses. Sample every fourth pair live and use all eligible pairs offline.

@@ -133,3 +133,7 @@ Studio optimize validates the recording against the pose table and builds keyfra
 ## E110 - Ambient marker movement and recovery
 
 stereo marker_windows proposes local windows for the existing annulus detector. Stereo markers owns rigid recovery. Studio marker_track chooses the search and anchor modes. Motion prompts wrap existing CLI telemetry. Plotting uses verified exported tables offline.
+
+## E111 - Marker assist
+
+The stereo hybrid module owns measured poses, bounded gyro predictions and joint refinement. Studio hybrid owns read-only replay and evidence tables. Live consumes matched pairs, updates the active tracker and annotates its depth inset. Scan independently reconstructs the single-take volume after an accepted pose table change. See [hybrid](hybrid.md).

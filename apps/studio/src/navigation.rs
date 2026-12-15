@@ -96,9 +96,47 @@ pub fn camera(m: &Model, pts: &[Point]) -> ColorImage {
     }
     im
 }
+/// Rectified left view is flipped in both axes, like camera().
+pub fn annotate(im: &mut ColorImage, dots: &[depthlab_stereo::hybrid::V], conflict: bool) -> usize {
+    let bg = Color32::from_rgb(7, 15, 22);
+    let coverage = im.pixels.iter().filter(|&&p| p != bg).count() * 100 / im.pixels.len();
+    for v in dots {
+        let x = 191 - ((384. + 660. * v.x / v.z) / 4.).floor() as i32;
+        let y = 157 - ((316. + 660. * v.y / v.z) / 4.).floor() as i32;
+        for a in -4..=4 {
+            for b in -4..=4 {
+                if (9..=18).contains(&(a * a + b * b))
+                    && (0..192).contains(&(x + a))
+                    && (0..158).contains(&(y + b))
+                {
+                    im.pixels[((y + b) * 192 + x + a) as usize] = if conflict {
+                        Color32::RED
+                    } else {
+                        Color32::YELLOW
+                    };
+                }
+            }
+        }
+    }
+    coverage
+}
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn overlay_tracks_flipped_camera() {
+        let mut im = ColorImage::filled([192, 158], Color32::from_rgb(7, 15, 22));
+        assert_eq!(
+            annotate(
+                &mut im,
+                &[depthlab_stereo::hybrid::V::new(40., -40., 330.)],
+                false
+            ),
+            0
+        );
+        assert_eq!(im.pixels[98 * 192 + 78], Color32::YELLOW);
+        assert_eq!(im.pixels[98 * 192 + 75], Color32::from_rgb(7, 15, 22));
+    }
     #[test]
     fn breaks_on_loss() {
         let mut t = Track::default();

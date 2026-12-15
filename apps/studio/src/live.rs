@@ -102,6 +102,12 @@ struct Stats {
     fusion: super::fusion::Feed,
     view: Option<depthlab_stereo::View>,
     trajectory: super::navigation::Track,
+    hybrid: bool,
+    quality: String,
+    sampled: usize,
+    markers: usize,
+    corrected: usize,
+    conflicts: usize,
     camera: Option<eframe::egui::ColorImage>,
     preview: Option<Arc<super::project::PreviewState>>,
     keep_preview: bool,
@@ -159,13 +165,17 @@ fn process(
     // Overlap CPU rectification of the next pair with current GPU readback.
     let model = m.clone();
     let (tx, prepared) = mpsc::sync_channel(1);
+    let hybrid = stats.lock().unwrap().hybrid && track;
     let cpu = thread::spawn(move || -> std::result::Result<(), String> {
-        for pair in rx {
+        for (idx, pair) in rx.into_iter().enumerate() {
+            let dots = (hybrid && idx.is_multiple_of(4)).then(|| {
+                depthlab_stereo::markers::windowed(&model, &pair.left.data, &pair.right.data)
+            });
             let planes = model
                 .prepare(&pair.left.data, &pair.right.data)
                 .map_err(|e| e.to_string())?;
             if tx
-                .send((pair.at, pair.left.id, pair.left.tick, planes))
+                .send((pair.at, pair.left.id, pair.left.tick, planes, dots))
                 .is_err()
             {
                 break;
@@ -200,7 +210,9 @@ fn process(
     let mut previous = None;
     let mut first = None;
     let mut stable = 0;
-    for (at, id, tick, planes) in prepared {
+    let mut assist = depthlab_stereo::hybrid::Hybrid::default();
+    for (at, id, tick, planes, dots) in prepared {
+        let mut estimate = depthlab_stereo::hybrid::Estimate::default();
         let pts = gpu.prepared(&m, planes)?;
         control.processed();
         // The first packet can precede exposure settling. Never use it for view fit.
@@ -230,11 +242,29 @@ fn process(
         let mut pose = None;
         if track && lit && pts.len() >= 4000 && median > 0. {
             let cloud = depthlab_stereo::tracking::rectified(&m, &pts);
+            let gyro = control.recent_motion();
             let hint = previous.map_or([0.; 3], |t| {
-                super::scan::gyro_step(&control.recent_motion(), t, tick)
+                if hybrid && !assist.map().is_empty() {
+                    depthlab_stereo::hybrid::rotation(&gyro, t, tick)
+                        .map(Into::into)
+                        .unwrap_or_default()
+                } else {
+                    super::scan::gyro_step(&gyro, t, tick)
+                }
             });
             previous = Some(tick);
-            status = match tracker.guided(&cloud, None, hint) {
+            let mut fix = tracker.guided(&cloud, None, hint);
+            if hybrid {
+                estimate = assist.update(
+                    tick,
+                    dots.as_deref().unwrap_or_default(),
+                    fix.as_ref().map(|f| (f.pose, f.rms)),
+                    &gyro,
+                    false,
+                );
+                fix = tracker.anchor(&cloud, fix, &estimate);
+            }
+            status = match fix {
                 Some(f) => {
                     stable += 1;
                     pose = Some(f.pose);
@@ -276,6 +306,9 @@ fn process(
         }
         if lit && track && tracker.accepted > 0 && (pts.len() < 4000 || median <= 0.) {
             tracker.update(&[]);
+            if hybrid {
+                estimate = assist.update(tick, &[], None, &control.recent_motion(), false);
+            }
             stable = 0;
             previous = None;
             status = if tracker.failures >= 3 {
@@ -306,9 +339,36 @@ fn process(
         let mut camera = None;
         if lit && track {
             trajectory.push(pose);
-            if id.is_multiple_of(3) {
+            if !hybrid && id.is_multiple_of(3) {
                 camera = Some(super::navigation::camera(&m, &pts));
             }
+        }
+        if estimate.prediction.is_some() {
+            status = "IMU prediction only · fusion paused".into();
+        }
+        if let Some(d) = dots.as_ref()
+            && (lit || preview)
+        {
+            let mut img = super::navigation::camera(&m, &pts);
+            let fill = super::navigation::annotate(&mut img, d, estimate.conflict);
+            camera = Some(img);
+            let mut s = stats.lock().unwrap();
+            s.sampled += 1;
+            s.markers += d.len();
+            s.corrected += usize::from(estimate.count >= 5);
+            s.conflicts += usize::from(estimate.conflict);
+            let quality = if estimate.conflict {
+                "conflict · geometry only".to_owned()
+            } else if estimate.count >= 5 {
+                format!("{} matched · {:.2} mm RMS", estimate.count, estimate.rms)
+            } else if preview {
+                "preview".into()
+            } else if pose.is_some() {
+                "geometry".into()
+            } else {
+                "no lock".into()
+            };
+            s.quality = format!("{} dots · {quality} · depth fill {fill}%", d.len());
         }
         let ms = at.elapsed().as_secs_f32() * 1000.;
         let mut s = stats.lock().unwrap();
@@ -392,6 +452,12 @@ fn process(
         s.lost,
         s.returns
     );
+    if hybrid {
+        println!(
+            "hybrid sampled {} dots {} locks {} conflicts {} · {}",
+            s.sampled, s.markers, s.corrected, s.conflicts, s.quality
+        );
+    }
     if s.keep_preview && tracker.accepted > 0 && !control.stopped() {
         s.preview = Some(Arc::new(super::project::PreviewState {
             map,
@@ -735,8 +801,9 @@ pub fn stress(root: &Path, path: &Path) -> Result<()> {
     }
     Ok(())
 }
-pub fn audit(root: &Path, path: &Path) -> Result<()> {
+pub fn audit(root: &Path, path: &Path, hybrid: bool) -> Result<()> {
     let stats = Shared::default();
+    stats.lock().unwrap().hybrid = hybrid;
     stats.lock().unwrap().far = 550.;
     run(
         root.to_owned(),
@@ -841,6 +908,7 @@ impl Live {
         );
         {
             let mut s = stats.lock().unwrap();
+            s.hybrid = project.hybrid;
             if rapid || matches!(source, Source::Replay(_)) {
                 s.far = project.far;
             }
@@ -1146,7 +1214,12 @@ impl Live {
                     } else {
                         "Tracking interrupted"
                     });
-                    ui.small("Gold arrow = camera · inset = live depth");
+                    let summary = self.stats.lock().unwrap().quality.clone();
+                    if summary.is_empty() {
+                        ui.small("Gold arrow = camera · inset = live depth");
+                    } else {
+                        ui.small(summary);
+                    }
                     ui.label(format!(
                         "{} poses · {} fused views · {revisions} updates",
                         track.locked, count

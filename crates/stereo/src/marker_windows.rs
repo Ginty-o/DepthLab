@@ -41,7 +41,24 @@ pub fn find(raw: &[u8]) -> Vec<([f64; 2], f64, usize)> {
                     delta += d.clamp(-2, 8);
                 }
                 if miss <= 1 && delta >= 23 {
-                    peaks.push((delta, x, y));
+                    // IR speckle can saturate the entire candidate budget.
+                    // Prefer a bright aperture AND backing against the dark band.
+                    let mean = |indices: [isize; 8]| {
+                        indices
+                            .iter()
+                            .map(|&d| raw[i.wrapping_add_signed(d)] as i32)
+                            .sum::<i32>()
+                    };
+                    let core = mean(offsets(3));
+                    let band = mean(inner);
+                    let field = mean(outer);
+                    let contrast = core.min(field) - band;
+                    let priority = if contrast > 8 {
+                        100 * contrast / (core.min(field) + 8)
+                    } else {
+                        0
+                    };
+                    peaks.push((delta + priority * 2, x, y));
                 }
             }
         }
@@ -76,4 +93,32 @@ pub fn find(raw: &[u8]) -> Vec<([f64; 2], f64, usize)> {
         }
     }
     out
+}
+
+#[test]
+fn bright_distractors_do_not_evict_faint_ring() {
+    let mut im = vec![26u8; W * 1263];
+    // More high-contrast filled disks than available verification windows.
+    for n in 0..108 {
+        let x = 200 + n % 12 * 106;
+        let y = 100 + n / 12 * 115;
+        for a in -20i32..=20 {
+            for b in -20i32..=20 {
+                if a * a + b * b <= 400 {
+                    im[(y + a) as usize * W + (x + b) as usize] = 1;
+                }
+            }
+        }
+    }
+    for y in 64i32..=176 {
+        for x in 44i32..=156 {
+            let r = (x - 100).pow(2) + (y - 120).pow(2);
+            im[y as usize * W + x as usize] = if (64..=256).contains(&r) { 1 } else { 7 };
+        }
+    }
+    assert!(
+        find(&im)
+            .iter()
+            .any(|([x, y], _, _)| (x - 100.).abs() < 1. && (y - 120.).abs() < 1.)
+    );
 }

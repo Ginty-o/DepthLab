@@ -336,6 +336,49 @@ impl Tracker {
     pub fn update(&mut self, points: &[V]) -> Option<Fix> {
         self.guided(points, None, [0.; 3])
     }
+    /// Apply the measured marker correction to the same frame as the geometry solve.
+    pub fn anchor(
+        &mut self,
+        cloud: &[V],
+        fix: Option<Fix>,
+        estimate: &crate::hybrid::Estimate,
+    ) -> Option<Fix> {
+        let Some(obs) = estimate.obs.as_ref().filter(|_| cloud.len() >= 4000) else {
+            return fix;
+        };
+        let p = obs.pose;
+        if let Some(mut f) = fix {
+            if let Some(r) = self.reference.as_mut()
+                && r.world == f.pose
+            {
+                r.world = p;
+            }
+            self.step = self.step.map(|s| s * f.pose.inverse() * p);
+            self.last = p;
+            f.pose = p;
+            return Some(f);
+        }
+        if self.accepted == 0 || self.failures == 0 {
+            return None;
+        }
+        if let Some(old) = self.reference.replace(Reference::new(cloud, p)) {
+            if self.bank.len() == 6 {
+                self.bank.pop_front();
+            }
+            self.bank.push_back(old);
+        }
+        self.step = None;
+        self.last = p;
+        self.accepted += 1;
+        self.lost -= 1;
+        self.failures = 0;
+        self.relocalizations += 1;
+        Some(Fix {
+            pose: p,
+            support: estimate.count,
+            rms: estimate.rms,
+        })
+    }
     pub fn guided(
         &mut self,
         points: &[V],

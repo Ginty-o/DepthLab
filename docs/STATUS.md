@@ -1,6 +1,10 @@
 # Handoff · 2026-12-15
 
-## Current handoff - E110
+## Current handoff - E111
+
+[D11.6–D11.10 marker assist](hybrid.md) is opt-in. Offline ambient motion, Rapid negative controls, composite conflict and missed-pose tests, paced GPU replay and single-take Finish exercised. 125 workspace and 3 GPU tests passed. No device access during E111. Next step is a supervised RapidFill take with real stickers and depth in the same scene. Launch the new build for that check. Prior open Studio instances can predate these changes.
+
+## Previous handoff - E110
 
 Physical [marker motion](refinement.md) A1–A4 recorded. Six stereo marks, 487 of 519 poses accepted after offline recovery, including every frame with at least five candidates. Camera and IMU stopped, USB channel 0 idle and quiet. No lights or calibration changes. Next test marker-assisted geometry against feature tracking on a supervised Rapid take. Existing Studio process may predate the release binary.
 

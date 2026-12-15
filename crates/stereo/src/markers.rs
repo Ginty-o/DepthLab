@@ -45,7 +45,7 @@ fn detect_pair(m: &Model, left: &[u8], right: &[u8], fast: bool) -> Vec<V> {
         .map(|x| x.3)
         .collect()
 }
-fn fit(matches: &[(V, V)]) -> Option<Pose> {
+pub(crate) fn fit(matches: &[(V, V)]) -> Option<Pose> {
     if matches.len() < 3 {
         return None;
     }
@@ -248,6 +248,18 @@ fn image_motion() {
     assert_eq!(fast.len(), 9);
     assert!(register(&a, &fast, Pose::identity()).unwrap().2 < 0.01);
     let b = triangulate(&m, &image(-5), &image(-485));
+    let mut h = crate::hybrid::Hybrid::default();
+    h.update(0, &fast, Some((Pose::identity(), 0.4)), &[], false);
+    let shifted = windowed(&m, &image(-5), &image(-485));
+    let estimate = h.update(
+        250,
+        &shifted,
+        Some((Pose::translation(1.5, 0., 0.), 0.4)),
+        &[],
+        false,
+    );
+    assert_eq!(estimate.count, 9);
+    assert!((1.1..1.35).contains(&estimate.measured.unwrap().translation.x));
     let (pose, n, e) = register(&a, &b, Pose::identity()).unwrap();
     assert_eq!(n, 9);
     assert!(e < 0.01 && (pose.translation.vector - V::x()).norm() < 0.02);

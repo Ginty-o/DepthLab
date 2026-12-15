@@ -76,3 +76,7 @@ Fine crop now offers experimental 0.05 sampling. See [limits and benchmark](nati
 ## E109 - Offline pose and subpixel refinement
 
 Fine crop offers independent trajectory and subpixel options for single-take rebuilds. CLI supports --optimize, --marker-track, --board-motion and --refine. See [D11 workflow](refinement.md).
+
+## E111 - Marker assist
+
+Enable **Marker assist · experimental** before scanning. See [the workflow and readouts](hybrid.md) for the sampled marker inset, single-take rebuild and offline commands.

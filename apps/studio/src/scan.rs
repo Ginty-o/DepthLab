@@ -51,6 +51,7 @@ pub fn reconstruct(
     let mut tracker = Tracker::default();
     let mut map = Volume::new(project.voxel)?;
     let mut all = vec![];
+    let mut hybrid = false;
     for (part, path) in project.takes.iter().enumerate() {
         tracker.new_take();
         let before = tracker.accepted;
@@ -71,6 +72,7 @@ pub fn reconstruct(
                 })?;
                 audit.verify()?;
                 if audit.link.is_some_and(session::Link::rapid) {
+                    hybrid = project.hybrid && project.takes.len() == 1;
                     let first = if include_preview {
                         35
                     } else {
@@ -162,7 +164,13 @@ pub fn reconstruct(
         }
         all.push((rows, times, texture));
     }
-    let mut csv = File::create_new(out.with_extension("poses.csv"))?;
+    let poses = out.with_extension("poses.csv");
+    let raw = if hybrid {
+        out.with_extension("geometry.csv")
+    } else {
+        poses.clone()
+    };
+    let mut csv = File::create_new(&raw)?;
     writeln!(
         csv,
         "id,tick,points,status,support,rms,tx,ty,tz,qx,qy,qz,qw,imu_before,imu_after,take,texture_id,texture_dt_ticks"
@@ -179,6 +187,42 @@ pub fn reconstruct(
             let color =
                 texture_at(texture, *tick).map_or(",".into(), |(id, dt)| format!("{id},{dt}"));
             writeln!(csv, "{id},{tick},{n},{row},{bracket},{},{color}", part + 1)?;
+        }
+    }
+    drop(csv);
+    if hybrid {
+        let take = &project.takes[0];
+        super::hybrid::run(root, take, Some(&raw), &poses, project.gyro)?;
+        let text = std::fs::read_to_string(&poses)?;
+        if text != std::fs::read_to_string(&raw)? {
+            let mut rows = text.lines().skip(1);
+            map = Volume::new(project.voxel)?;
+            let mut pairs = super::live::Pairer::default();
+            let mut accepted = 0;
+            session::replay(File::open(take)?, |_, e| {
+                if let Event::Usb(f) = e
+                    && let Some(p) = pairs.accept(f)?
+                {
+                    let line = rows.next().ok_or("missing hybrid pose")?;
+                    if let Some(pose) = super::fine::row(line, p.left.id, p.left.tick)? {
+                        let points = gpu.compute(&model, &p.left.data, &p.right.data)?;
+                        let mut cloud = rectified(&model, &points);
+                        cloud.retain(|v| v.z <= project.far);
+                        map.integrate(pose, &cloud)?;
+                        accepted += 1;
+                    }
+                }
+                Ok(())
+            })?
+            .verify()?;
+            if rows.next().is_some()
+                || accepted < tracker.accepted
+                || accepted > tracker.accepted + tracker.lost
+            {
+                return Err("hybrid pose count mismatch".into());
+            }
+            tracker.lost -= accepted - tracker.accepted;
+            tracker.accepted = accepted;
         }
     }
     println!(

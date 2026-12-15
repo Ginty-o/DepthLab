@@ -19,6 +19,7 @@ pub struct Project {
     pub voxel: f32,
     pub far: f32,
     pub gyro: bool,
+    pub hybrid: bool,
 }
 impl Default for Project {
     fn default() -> Self {
@@ -28,6 +29,7 @@ impl Default for Project {
             voxel: 1.,
             far: 550.,
             gyro: true,
+            hybrid: false,
         }
     }
 }
@@ -44,7 +46,10 @@ impl Project {
         Ok(())
     }
     pub fn save(&self, path: &Path) -> Result<()> {
-        let mut text = format!("DLPROJECT1 {} {} {}\n", self.voxel, self.far, self.gyro);
+        let mut text = format!(
+            "DLPROJECT2 {} {} {} {}\n",
+            self.voxel, self.far, self.gyro, self.hybrid
+        );
         for p in &self.takes {
             if p.parent() != path.parent() {
                 return Err("project and takes must share a directory".into());
@@ -69,8 +74,10 @@ impl Project {
             .ok_or("empty project")?
             .split_whitespace()
             .collect();
-        let ["DLPROJECT1", size, far, gyro] = parts[..] else {
-            return Err("unknown project".into());
+        let (size, far, gyro, hybrid) = match parts[..] {
+            ["DLPROJECT1", s, f, g] => (s, f, g, false),
+            ["DLPROJECT2", s, f, g, h] => (s, f, g, h.parse()?),
+            _ => return Err("unknown project".into()),
         };
         let mut p = Self {
             takes: vec![],
@@ -78,6 +85,7 @@ impl Project {
             voxel: size.parse()?,
             far: far.parse()?,
             gyro: gyro.parse()?,
+            hybrid,
         };
         if !(0.5..=4.).contains(&p.voxel) || !(150. ..=1000.).contains(&p.far) {
             return Err("invalid project settings".into());
@@ -100,13 +108,19 @@ mod tests {
     #[test]
     fn recipe_roundtrip() {
         let path = std::env::temp_dir().join(format!("depthlab-{}.dlproj", std::process::id()));
-        let mut p = Project::default();
+        let mut p = Project {
+            hybrid: true,
+            ..Default::default()
+        };
         p.add(&path.with_file_name("take one.dlfr")).unwrap();
         assert!(p.add(&p.takes[0].clone()).is_err());
         p.save(&path).unwrap();
         let q = Project::load(&path).unwrap();
         assert_eq!(p.takes, q.takes);
+        assert!(q.hybrid);
         assert!(p.save(&path).is_err());
+        std::fs::write(&path, "DLPROJECT1 1 550 true\ntake one.dlfr\n").unwrap();
+        assert!(!Project::load(&path).unwrap().hybrid);
         std::fs::remove_file(path).unwrap();
     }
 }

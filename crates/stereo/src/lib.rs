@@ -2,6 +2,7 @@
 pub mod detail_bench;
 mod fine_volume;
 pub mod gpu;
+pub mod hybrid;
 mod marker_windows;
 pub mod markers;
 mod matching;
