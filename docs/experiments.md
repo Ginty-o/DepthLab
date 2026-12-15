@@ -446,3 +446,7 @@ See [procedure, evidence and commands](guided-calibration.md). With EXStar close
 ## E84 • Free-order sweeps
 
 Supervised USB ambient with EXStar closed. A took 31.611 s. B took 20.799 s with all rings, 21/22 sampled display poses, 84 cooling checks, no blockage or interface faults. Both returned to quiet idle. See guided-calibration.md for scores and limitations. Format, strict Clippy, 76 tests, locked release, raster simulation, OpenCV comparison and five-fold evaluation passed.
+
+## E85 • Guide feedback
+
+E85 A ran with vendor processes absent, SuperSpeed USB, monitored cooling, 15 poses, 5 cue ACKs and idle channel 0 followed by quiet inputs. See calibration-feedback.md for timing and quality. Offline normal and uneven lighting simulations passed. No device profile writes.

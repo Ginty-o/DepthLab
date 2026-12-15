@@ -143,27 +143,40 @@ pub fn record(
     recorder.finish(tail)
 }
 
-/// Active USB board preview with E70 ambient settings. The callback must never wait for display or disk.
+/// Shared only between the guide and the USB owner. All HID commands remain serialized.
+#[derive(Default)]
+pub struct GuideControl {
+    pub stop: std::sync::atomic::AtomicBool,
+    pub cues: std::sync::atomic::AtomicUsize,
+    pub board_visible: std::sync::atomic::AtomicBool,
+    pub white_check: bool,
+}
+/// The callback must never wait for display or disk.
 #[cfg(windows)]
 pub fn board_preview(
     seconds: Option<u64>,
-    stop: &std::sync::atomic::AtomicBool,
+    control: &GuideControl,
     mut sink: impl FnMut(Frame<'_>) -> Result<()>,
 ) -> Result<()> {
-    use crate::{button::open_hid, camera::cooling, initialization, recording::Decoder};
+    use crate::{initialization, recording::Decoder};
     if seconds.is_some_and(|s| !(3..=120).contains(&s)) {
         return Err("preview duration outside 3–120 seconds".into());
     }
-    initialization::idle()?;
-    cooling(&open_hid()?, "before")?;
-    initialization::idle()?;
-    if stop.load(std::sync::atomic::Ordering::Relaxed) {
+    let init = std::time::Instant::now();
+    println!("guide_idle_ms={}", initialization::idle()?);
+    if control.stop.load(std::sync::atomic::Ordering::Relaxed) {
         return Ok(());
     }
     let mut decoder = Decoder::default();
-    let result = crate::live::preview(seconds, stop, &mut |b| decoder.push(b, &mut sink));
+    let mut first = true;
+    let result = crate::live::preview(seconds, control, &mut |b| {
+        if first && !b.is_empty() {
+            println!("first_usb_data_ms={}", init.elapsed().as_millis());
+            first = false;
+        }
+        decoder.push(b, &mut sink)
+    });
     initialization::shutdown().map_err(|e| format!("shutdown {e}, preview={result:?}"))?;
-    cooling(&open_hid()?, "after")?;
-    initialization::idle()?;
+    println!("guide_idle_verified_ms={}", init.elapsed().as_millis());
     result
 }

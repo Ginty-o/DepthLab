@@ -1,6 +1,10 @@
 # Handoff · 2026-12-14
 
-## Current handoff • E84
+## Current handoff • E85
+
+Read [feedback and startup](calibration-feedback.md). E85 A completed 15 positions, five selected replacements and a local candidate in local/e85a. Hardware idle verified. Keep FAST active. Recheck stationary white illumination separately before considering it for sustained use.
+
+## Previous handoff • E84
 
 See [guided calibration](guided-calibration.md). E84 B captured all 15 positions in 20.799 s with distance rings in every quadrant and partial tracking. local/e84b contains private observations and a limited candidate. Keep the factory profile active. Automatic post-stop fit added afterward and checked offline. 76 tests passed. Continue physical validation before adoption.
 

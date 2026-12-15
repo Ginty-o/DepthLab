@@ -1,5 +1,7 @@
 # E84 · Guided three-camera calibration
 
+Read [calibration feedback](calibration-feedback.md) for E85 startup, automatic retakes, sound, quality.md and the supervised white-light option.
+
 DepthLab has an ambient USB capture guide and an offline candidate solver. The approximate distances and slopes are our own choices based on the owner's workflow description. EXStar's earlier calibration logs contain optical activity and a separate white-reference phase. The guide keeps the emitters off. It never uploads calibration or changes a vendor file.
 
 ## Use the guide

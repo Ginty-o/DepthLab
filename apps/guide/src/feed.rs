@@ -7,7 +7,7 @@ use std::{
     path::Path,
     sync::{
         Arc, Mutex,
-        atomic::{AtomicBool, Ordering},
+        atomic::Ordering,
         mpsc::{self, SyncSender},
     },
     thread,
@@ -16,6 +16,7 @@ use std::{
 pub type Image = Arc<Mutex<Option<Vec<u8>>>>;
 pub struct Reading {
     pub at: Instant,
+    pub luma: f64,
     pub views: Views,
     pub hints: [depthlab_core::board::Hint; 3],
     pub pose: Option<Pose>,
@@ -26,18 +27,52 @@ type Stereo = (u32, Arc<Vec<u8>>, Arc<Vec<u8>>);
 type Planes = [Arc<Vec<u8>>; 3];
 type Window = VecDeque<Planes>;
 pub struct Feed {
-    pub stop: Arc<AtomicBool>,
+    pub control: Arc<depthlab_usb::sdk::GuideControl>,
     pub image: Image,
     pub rx: mpsc::Receiver<Reading>,
     pub task: Option<thread::JoinHandle<std::result::Result<(), String>>>,
 }
 impl Drop for Feed {
     fn drop(&mut self) {
-        self.stop.store(true, Ordering::Relaxed);
+        self.control.stop.store(true, Ordering::Relaxed);
         if let Some(t) = self.task.take() {
             let _ = t.join();
         }
     }
+}
+// Normalize changing room light and shadows only after native thresholds fail.
+// Local background comes from sparse samples around each 48-pixel tile.
+fn normalize(image: &[u8], w: usize) -> Vec<u8> {
+    let h = image.len() / w;
+    let mut out = vec![0; image.len()];
+    for y in (0..h).step_by(48) {
+        for x in (0..w).step_by(48) {
+            let mut hist = [0usize; 256];
+            let mut n = 0;
+            for j in (y.saturating_sub(40)..(y + 88).min(h)).step_by(4) {
+                for i in (x.saturating_sub(40)..(x + 88).min(w)).step_by(4) {
+                    hist[image[j * w + i] as usize] += 1;
+                    n += 1;
+                }
+            }
+            let mut sum = 0;
+            let bg = hist
+                .iter()
+                .position(|v| {
+                    sum += v;
+                    sum * 5 >= n * 4
+                })
+                .unwrap_or(255)
+                .max(4);
+            let gain = 46080 / bg;
+            for j in y..(y + 48).min(h) {
+                for i in x..(x + 48).min(w) {
+                    out[j * w + i] = ((usize::from(image[j * w + i]) * gain) >> 8).min(255) as u8;
+                }
+            }
+        }
+    }
+    out
 }
 pub(super) fn inspect(r: &Rig, q: &Window, at: Instant) -> Reading {
     let detect = |k: usize| {
@@ -65,6 +100,19 @@ pub(super) fn inspect(r: &Rig, q: &Window, at: Instant) -> Reading {
                 }
                 depthlab_core::board::dim_retry(&sum, n, width, &mut hint)
             })
+            .or_else(|| {
+                let mut alt = Default::default();
+                let points = depthlab_core::board::observe(
+                    &normalize(&avg, width),
+                    width,
+                    &[58, 78, 98, 118, 138],
+                    &mut alt,
+                );
+                if points.is_some() || alt.count > hint.count {
+                    hint = alt
+                }
+                points
+            })
             .unwrap_or_default();
         if k != 2 {
             for p in &mut v {
@@ -82,9 +130,16 @@ pub(super) fn inspect(r: &Rig, q: &Window, at: Instant) -> Reading {
     let hints = std::array::from_fn(|i| results[i].1);
     let views = results.map(|x| x.0);
     let pose = fit::locate(r, &views).ok();
+    let luma = q.back().unwrap()[2]
+        .iter()
+        .step_by(67)
+        .map(|&x| x as usize)
+        .sum::<usize>() as f64
+        / (1920. * 1200. / 67.);
     let errors = pose.map_or([f64::INFINITY; 3], |p| fit::rms(r, p, &views));
     Reading {
         views,
+        luma,
         hints,
         pose,
         display: pose.or_else(|| fit::preview_pose(r, &hints)),
@@ -178,8 +233,11 @@ pub fn replay(path: &Path, rig: &Rig, image: Option<&Image>) -> Result<Reading> 
     Ok(inspect(rig, &state.window, Instant::now()))
 }
 #[cfg(windows)]
-pub fn start(rig: Rig, seconds: Option<u64>) -> Feed {
-    let stop = Arc::new(AtomicBool::new(false));
+pub fn start(rig: Rig, seconds: Option<u64>, white_check: bool) -> Feed {
+    let stop = Arc::new(depthlab_usb::sdk::GuideControl {
+        white_check,
+        ..Default::default()
+    });
     let flag = stop.clone();
     let image = Image::default();
     let sink = image.clone();
@@ -204,7 +262,7 @@ pub fn start(rig: Rig, seconds: Option<u64>) -> Feed {
         fit_result.map_err(|_| "fit thread failed".to_string())
     });
     Feed {
-        stop,
+        control: stop,
         image,
         rx,
         task: Some(task),

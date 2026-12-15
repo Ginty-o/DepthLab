@@ -66,3 +66,7 @@ crates/calibration owns the board model, pose and joint fit, progress policy and
 ## E84 • Free-order sweeps
 
 Guide workers fit the latest two-frame window in parallel. A display-only masked fit uses measured IDs during dropouts. Full observations alone feed the limited candidate writer after idle.
+
+## E85 • Guide feedback
+
+The guide controls live USB through GuideControl. The acquisition thread alone sends cues and commands the bounded optional white pulse. apps/guide/src/quality.rs preserves originals and selects improved fits after shutdown. Use calibration-compare.py with --original after the session argument to omit retakes.

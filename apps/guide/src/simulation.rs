@@ -2,6 +2,10 @@
 use super::*;
 use std::sync::Arc;
 pub fn run() -> Result<()> {
+    raster(false)?;
+    raster(true)
+}
+fn raster(shadow: bool) -> Result<()> {
     let r = synthetic::reference();
     let mut views = vec![];
     let mut coverage = Progress::default();
@@ -32,6 +36,16 @@ pub fn run() -> Result<()> {
                     }
                 }
             }
+            if shadow {
+                // A two-stop lighting difference and high black level defeat
+                // the fixed detector thresholds over part of the target.
+                for row in img.chunks_mut(w) {
+                    for (x, v) in row.iter_mut().enumerate() {
+                        let light = 0.25 + 0.75 * x as f64 / w as f64;
+                        *v = ((f64::from(*v) / f64::from(19 * gain) * 200. + 28.) * light) as u8;
+                    }
+                }
+            }
             Arc::new(img)
         });
         let reading = feed::inspect(
@@ -58,7 +72,7 @@ pub fn run() -> Result<()> {
     }
     let candidate = fit::solve(&synthetic::seed(), &views)?;
     println!(
-        "raster poses={} fit={:?}",
+        "raster shadow={shadow} poses={} fit={:?}",
         views.len(),
         candidate.training_rms
     );

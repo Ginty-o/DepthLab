@@ -3,6 +3,7 @@ param(
  [ValidateRange(3,120)][int]$Seconds=60,
  [switch]$Resume,
  [switch]$UntilDone,
+ [switch]$WhiteCheck,
  [string]$Profile=(Join-Path $PSScriptRoot '../local/e49/after/FAST')
 )
 $ErrorActionPreference='Stop'
@@ -22,7 +23,9 @@ if($Resume){
 } elseif((Test-Path $out) -or (Test-Path "$out.log")){throw 'Choose a fresh session label'}
 if(!((& $d usb --status) -match 'Channel 0, connection state 0')){throw 'USB must be idle'}
 $duration=if($UntilDone){'until-done'}else{"$Seconds"}
-& $g $mode $Profile $out $duration --monitor-fan | Tee-Object $log
+$options=@()
+if($WhiteCheck){$options+='--white-check'}
+& $g $mode $Profile $out $duration --monitor-fan @options | Tee-Object $log
 if($LASTEXITCODE){throw 'Guide failed. Check scanner status.'}
 & $d usb --status
 & $d usb --listen 1

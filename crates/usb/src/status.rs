@@ -206,7 +206,7 @@ impl StatusClient {
     /// One stock scanner sound. No volume changes or user-supplied filenames.
     pub fn cue(&mut self, name: &str) -> Result<()> {
         let bytes: &[u8] = match name {
-            "calibration" => b"\x30\x03\x10\x32\x0bca.pcm\x82",
+            "calibration" => CALIBRATION_CUE,
             "failure" => b"\x30\x03\x10\x32\x0dfail.pcm\x5c",
             _ => return Err("Expected calibration or failure".into()),
         };
@@ -332,6 +332,7 @@ fn parse_state(data: &[u8]) -> Connection {
     }
 }
 
+pub(crate) const CALIBRATION_CUE: &[u8] = b"\x30\x03\x10\x32\x0bca.pcm\x82";
 pub(crate) fn cooling_snapshot(h: &hidapi::HidDevice) -> Result<(u8, u8, crate::health::Health)> {
     let t = Query::FanTarget.request(h)?[0];
     let a = Query::FanActual.request(h)?[0];

@@ -10,6 +10,11 @@ exe = Path("target/release/depthlab-calibration.exe")
 seed = Path("local/e49/after/FAST")
 session = Path(sys.argv[1]) if len(sys.argv) > 1 else Path("local/e83d")
 poses = [session / f"pose-{i:02}.csv" for i in range(1, 16)]
+if "--original" not in sys.argv[2:] and (session / "candidate.json").is_file():
+    for i in range(15):
+        selected = session / f"selected-{i+1:02}.csv"
+        if selected.is_file():
+            poses[i] = selected
 older = [Path("local") / path for path in (
     "e70a-final82.csv", "e70b-final82.csv", "e82c.csv", "e83b.csv", "e83c/pose-01.csv")]
 

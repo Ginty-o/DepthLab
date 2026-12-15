@@ -1,5 +1,6 @@
 mod feed;
 mod overlay;
+mod quality;
 mod simulation;
 use depthlab_calibration::{guide::*, *};
 use eframe::egui::*;
@@ -13,6 +14,9 @@ struct App {
     folder: PathBuf,
     index: usize,
     seconds: Option<u64>,
+    white_check: bool,
+    audio: bool,
+    completed: usize,
     feed: Option<feed::Feed>,
     texture: Option<TextureHandle>,
     last: Option<feed::Reading>,
@@ -22,6 +26,8 @@ struct App {
     capture_seconds: f32,
     tracked: Option<(Instant, Pose)>,
     coverage: Progress,
+    selection: quality::Selection,
+    summary: Option<String>,
     paused: bool,
     ending: bool,
     failed: bool,
@@ -37,11 +43,15 @@ impl App {
         self.last = None;
         self.texture = None;
         self.paused = false;
-        self.feed = Some(feed::start(self.rig.clone(), self.seconds));
+        self.feed = Some(feed::start(
+            self.rig.clone(),
+            self.seconds,
+            self.white_check,
+        ));
     }
     fn stop(&mut self) {
         if let Some(f) = &self.feed {
-            f.stop.store(true, Ordering::Relaxed);
+            f.control.stop.store(true, Ordering::Relaxed);
             self.ending = true;
             self.message = "Stopping cameras and checking USB…".into()
         }
@@ -51,7 +61,10 @@ impl App {
         if let Ok(mut slot) = f.image.try_lock()
             && let Some(bytes) = slot.take()
         {
-            self.first.get_or_insert_with(Instant::now);
+            self.first.get_or_insert_with(|| {
+                println!("first_preview_ms={}", self.start.elapsed().as_millis());
+                Instant::now()
+            });
             let img = ColorImage::from_gray([960, 600], &bytes);
             if let Some(t) = &mut self.texture {
                 t.set(img, TextureOptions::LINEAR)
@@ -67,11 +80,14 @@ impl App {
                 }
                 Ok(Ok(())) => {
                     if self.index == 15 {
-                        match finish_session(&self.folder, &self.rig) {
-                            Ok(_) => format!(
-                                "15 poses in {:.1} s · Candidate saved · USB idle",
-                                self.capture_seconds
-                            ),
+                        match quality::finish(&self.folder, &self.rig, &self.selection) {
+                            Ok(summary) => {
+                                self.summary = Some(summary);
+                                format!(
+                                    "15 poses in {:.1} s · Candidate saved · USB idle",
+                                    self.capture_seconds
+                                )
+                            }
                             Err(e) => {
                                 self.failed = true;
                                 format!("USB idle · 15 poses saved · Fit failed: {e}")
@@ -106,7 +122,7 @@ impl App {
                 .is_some_and(|r| r.at.elapsed().as_secs_f32() > 1.0)
             {
                 self.last = None;
-
+                f.control.board_visible.store(false, Ordering::Relaxed);
                 self.message = "Waiting for fresh frames…".into();
             }
             return;
@@ -114,10 +130,25 @@ impl App {
         if reading.at.elapsed().as_secs_f32() > 0.8 {
             return;
         }
+        f.control.board_visible.store(
+            !self.paused
+                && reading
+                    .pose
+                    .is_some_and(|p| (285.0..=500.0).contains(&p[5])),
+            Ordering::Relaxed,
+        );
         if let Some(p) = reading.display {
             self.tracked = Some((reading.at, p));
         }
         let counts = reading.hints.map(|h| h.count);
+        if self.white_check && self.start.elapsed().as_secs() < 7 {
+            println!(
+                "assist_ms={} luma={:.1} counts={counts:?} rms={:.2?}",
+                self.start.elapsed().as_millis(),
+                reading.luma,
+                reading.errors
+            );
+        }
         if self.last.is_none()
             || self.last.as_ref().is_some_and(|r| {
                 r.at.duration_since(self.start).as_secs()
@@ -151,6 +182,13 @@ impl App {
             ))
         };
         if let Some(s) = hint {
+            if !self.paused
+                && let Some(p) = reading.pose
+                && reading.errors.iter().all(|e| e.is_finite() && *e <= 1.8)
+            {
+                self.selection
+                    .consider(&mut self.coverage, p, reading.errors, &reading.views);
+            }
             self.message = s;
         } else {
             let file = self.folder.join(format!("pose-{:02}.csv", self.index + 1));
@@ -158,6 +196,14 @@ impl App {
                 Ok(()) => {
                     if let Some(p) = reading.pose {
                         self.coverage.saved.push(p);
+                        self.selection.record(reading.errors);
+                    }
+                    if self.audio
+                        && self.coverage.counts().iter().filter(|&&n| n == 3).count()
+                            > self.completed
+                    {
+                        self.completed += 1;
+                        f.control.cues.fetch_add(1, Ordering::Relaxed);
                     }
                     self.index += 1;
                     println!(
@@ -224,10 +270,16 @@ impl eframe::App for App {
                     .clicked()
                 {
                     self.paused = !self.paused;
+                    if self.paused
+                        && let Some(f) = &self.feed
+                    {
+                        f.control.board_visible.store(false, Ordering::Relaxed);
+                    }
                 }
                 if self.seconds.is_none() {
                     ui.colored_label(overlay::ACTIVE, "Until complete");
                 }
+                ui.checkbox(&mut self.audio, "Chirps");
                 if ui.button("Stop USB   Esc").clicked() {
                     self.stop()
                 }
@@ -265,17 +317,13 @@ impl eframe::App for App {
                 }),
         );
         ui.add_space(6.);
-        overlay::paint(ui, self);
+        if let Some(s) = &self.summary {
+            ui.colored_label(overlay::ACTIVE, RichText::new(s).size(20.));
+            ui.label("See quality.md for coverage and retakes. Scanner calibration unchanged.");
+        } else {
+            overlay::paint(ui, self);
+        }
     }
-}
-fn finish_session(folder: &Path, rig: &Rig) -> Result<[f64; 3]> {
-    let views = (1..=15)
-        .map(|i| load(&folder.join(format!("pose-{i:02}.csv"))))
-        .collect::<Result<Vec<_>>>()?;
-    let candidate = fit::solve_with_policy(rig, &views, true)?;
-    save_candidate(&folder.join("candidate.json"), &candidate)?;
-    println!("limited candidate RMS {:?}", candidate.training_rms);
-    Ok(candidate.training_rms)
 }
 fn restore(folder: &Path, rig: &Rig) -> Result<Progress> {
     let mut coverage = Progress::default();
@@ -313,7 +361,7 @@ fn main() -> Result<()> {
     }
     let rig = Rig::from_ccf(Path::new(&a[2]))?;
     if a[1] == "fit-session" && a.len() == 4 {
-        finish_session(Path::new(&a[3]), &rig)?;
+        quality::finish(Path::new(&a[3]), &rig, &Default::default())?;
         return Ok(());
     }
     if a[1] == "check" {
@@ -345,9 +393,14 @@ fn main() -> Result<()> {
         );
         return Ok(());
     }
+    let white_check = a.len() == 7 && a[6] == "--white-check";
     let resume = a[1] == "resume";
     let review = a[1] == "review" && a.len() == 4;
-    if !review && ((!resume && a[1] != "live") || a.len() != 6 || a[5] != "--monitor-fan") {
+    if !review
+        && ((!resume && a[1] != "live")
+            || (a.len() != 6 && !white_check)
+            || a[5] != "--monitor-fan")
+    {
         return Err("live FAST NEW_DIRECTORY SECONDS --monitor-fan".into());
     }
     let seconds = if review || a[4] == "until-done" {
@@ -364,6 +417,14 @@ fn main() -> Result<()> {
     } else {
         Progress::default()
     };
+    let mut selection = quality::Selection::default();
+    for (i, &p) in coverage.saved.iter().enumerate() {
+        selection.record(fit::rms(
+            &rig,
+            p,
+            &load(&folder.join(format!("pose-{:02}.csv", i + 1)))?,
+        ));
+    }
     let example = if review {
         let image = feed::Image::default();
         let read = feed::replay(&folder, &rig, Some(&image))?;
@@ -390,6 +451,9 @@ fn main() -> Result<()> {
                 rig,
                 folder,
                 index: coverage.saved.len(),
+                completed: coverage.counts().iter().filter(|&&n| n == 3).count(),
+                audio: true,
+                white_check,
                 seconds,
                 feed: None,
                 texture: None,
@@ -400,6 +464,8 @@ fn main() -> Result<()> {
                 tracked: None,
                 message: String::new(),
                 coverage,
+                selection,
+                summary: None,
                 paused: false,
                 ending: false,
                 failed: false,

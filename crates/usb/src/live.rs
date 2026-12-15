@@ -167,11 +167,11 @@ pub(crate) fn record(seconds: u64, sink: Raw<'_>) -> Result<()> {
 enum Tap<'a> {
     Raw(Raw<'a>),
     Sensors(&'a crate::session::Writer),
-    Guide(Raw<'a>, &'a std::sync::atomic::AtomicBool),
+    Guide(Raw<'a>, &'a crate::sdk::GuideControl),
 }
 pub(crate) fn preview(
     seconds: Option<u64>,
-    stop: &std::sync::atomic::AtomicBool,
+    stop: &crate::sdk::GuideControl,
     sink: Raw<'_>,
 ) -> Result<()> {
     run(
@@ -223,7 +223,22 @@ fn run(
     if let Some(dir) = dir {
         std::fs::create_dir(dir)?;
     }
+    let guide = match &tap {
+        Some(Tap::Guide(_, g)) => Some(*g),
+        _ => None,
+    };
+    if guide.is_some() {
+        // A health query changes connection state. Only sample after ownership
+        // is verified and before sending any camera or illumination command.
+        let t = Instant::now();
+        crate::camera::cooling(&h, "before")?;
+        println!("health_ms={}", t.elapsed().as_millis());
+    }
+    let timeline = Instant::now();
     let stage = |name| {
+        if guide.is_some() {
+            println!("stage={name} elapsed_ms={}", timeline.elapsed().as_millis());
+        }
         if plan == Some(crate::steps::Plan::WbStages) {
             crate::status::wb_stage(&h, name)
         } else {
@@ -342,6 +357,9 @@ fn run(
     if split && let Some((_, _, color)) = settings {
         send(&h, &crate::camera::report(18, 16, color))?;
     }
+    if guide.is_some() {
+        stage("triggered")?;
+    }
     let mut ae = crate::steps::AutoExposure(&h, 0);
     let mut change = 0;
     let mut reads = 0;
@@ -362,6 +380,9 @@ fn run(
         matches!(profile, crate::camera::Profile::KeyStream).then(key_stream::Poll::default);
     let mut next_sample = Duration::from_millis(100);
     let mut sizes = [vec![], vec![]];
+    let mut played = 0;
+    let mut assist_started = None;
+    let mut assist_done = false;
     let mut next_progress = Duration::from_secs(1);
     let mut last_pairs = 0;
     while (continuous
@@ -378,10 +399,36 @@ fn run(
         && data[1].len() <= CAP - BLOCK
     {
         if let Some(Tap::Guide(_, flag)) = &tap
-            && flag.load(std::sync::atomic::Ordering::Relaxed)
+            && flag.stop.load(std::sync::atomic::Ordering::Relaxed)
         {
             requested = true;
             break;
+        }
+        if let Some(g) = guide {
+            use std::sync::atomic::Ordering::Relaxed;
+            if let Some(at) = assist_started {
+                if t.elapsed() >= at + Duration::from_millis(400) || !g.board_visible.load(Relaxed)
+                {
+                    pulse.end()?;
+                    println!("white_off_ms={}", t.elapsed().as_millis());
+                    assist_started = None;
+                }
+            } else if g.white_check
+                && !assist_done
+                && t.elapsed() >= Duration::from_millis(850)
+                && t.elapsed() < Duration::from_secs(5)
+                && g.board_visible.load(Relaxed)
+                && stream.as_ref().is_some_and(|s| s.pairs() >= 12)
+            {
+                assist_done = true;
+                assist_started = Some(t.elapsed());
+                pulse = pulse::Pulse::begin(&h, Light::Texture)?;
+                println!("white_on_ms={}", t.elapsed().as_millis());
+            } else if played < g.cues.load(Relaxed).min(5) {
+                send(&h, crate::status::CALIBRATION_CUE)?;
+                played += 1;
+                println!("cue_ack={played}");
+            }
         }
         if plan == Some(Plan::AutoExposure) {
             ae.advance(t.elapsed().as_millis(), data[0].len())?;
@@ -541,6 +588,12 @@ fn run(
     }
     pulse.end()?;
     stop.finish()?;
+    if let Some(g) = guide
+        && played < g.cues.load(std::sync::atomic::Ordering::Relaxed).min(5)
+    {
+        send(&h, crate::status::CALIBRATION_CUE)?;
+        println!("cue_ack={}", played + 1);
+    }
     if let Some(w) = writer {
         send(&h, crate::motion::OFF)?;
         imu.1 = false;
