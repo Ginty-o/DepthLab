@@ -1,4 +1,5 @@
 //! Offline import for the observed EXStar Hub 2.1.0-14 IR Rapid layout.
+pub mod calibration;
 use depthlab_core::{DepthFrame, valid};
 use std::{
     fs::{self, File},

@@ -83,3 +83,7 @@ A plain status query must never silently start a camera when the device returns 
 ## D20 · Separate saved white data from transient gain trials
 
 Use a fixed idle read for the E49 field, without a general storage interface. Treat each camera trigger restart as invalidating previous gain assumptions. Gate temporary live writes on the observed starting values and verify both application and restoration. Keep automatic application out of normal capture until other modes and units are characterized.
+
+## D21 • Preserve failed controls and distinguish evidence
+
+Keep fixed experimental profiles separate from production capture. E56 only recovered the manual baseline after a delayed second application. E57 sound ACKs and acoustic observations are separate facts. E58 sidecars validate an offline indexing concept before choosing a Rust recording format. No storage writer for calibration. Keep strict replay failures visible.

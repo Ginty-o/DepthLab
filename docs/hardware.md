@@ -73,3 +73,7 @@ Offsets are zero-based after removing the five reply bytes preceding the data, e
 | 22–24 | bytes | Fan blocked, MIPI error, battery gauge status. Zero observed, fault meanings unverified |
 
 [Device manual](https://docs.shining3d.com/exstar-hub/1.2.0/einstar2/en-us/device/) gives green above 50%, yellow above 10% through 50%, red at 10% or below, breathing during charging. Flashing red has distinct warning meanings. Do not use a raw byte as a safety decision. Queue and frame ID counters in the plugin also reference host memory, so do not assign them extra offsets in this packet.
+
+## Later SDK evidence
+
+See [E52–60](sdk-verification.md) for stock fan response, calibration identity, texture gain, AE and speaker. Wired PlayAudio mode 2 selected ca.pcm and mode 1 selected fail.pcm. Both accepted twice. Acoustic mapping is owner-supported. Unknown mode 3, volume and other triggers remain open. See [test inventory](sdk-test-plan.md).

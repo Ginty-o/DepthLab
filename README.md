@@ -18,7 +18,7 @@ cargo build --release --locked
 
 Close scanner software and connect one idle EINSTAR 2 for the optional manual check. Run `cargo run --locked -- usb --check-claim` to claim and release interface 2 without vendor commands. Plain `usb` reports link speed and descriptors. High means 480 Mbit/s and Super means 5 Gbit/s. These are nominal rates.
 
-For the original local keyboard test or another finalized project containing scan.proj, choose an unused output filename.
+Use a finalized 640 by 512 float IR Rapid recording with at least 241 frames for this example. Replace the example location and choose an unused output filename. E59 found the original keyboard location now contains a near-mode project. Use scripts/test-import.py for a synthetic regression instead.
 
 ~~~powershell
 $project = Join-Path ([Environment]::GetFolderPath('MyDocuments')) 'EXStar Hub\Group_1\Project_1'

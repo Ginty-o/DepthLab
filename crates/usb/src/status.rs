@@ -1,4 +1,4 @@
-//! Fixed reads from TX2 logs and plugin field mappings. No generic report sender.
+//! Fixed operations from TX2 logs and plugin field mappings. No generic report sender.
 use crate::{Result, button::open_hid, open_scanner};
 use std::time::{Duration, Instant};
 
@@ -31,6 +31,10 @@ enum Property {
 }
 #[derive(Clone, Copy)]
 enum Query {
+    Firmware,
+    Calibration,
+    CalTime,
+    Board,
     SavedWhite,
     WhiteBalance,
     FanTarget,
@@ -45,7 +49,8 @@ enum Query {
 impl Query {
     fn code(self) -> u8 {
         match self {
-            Self::SavedWhite => 9,
+            Self::Firmware => 0,
+            Self::Calibration | Self::CalTime | Self::Board | Self::SavedWhite => 9,
             Self::WhiteBalance => 0x81,
             Self::FanTarget => 0x50,
             Self::FanActual => 0x51,
@@ -59,7 +64,11 @@ impl Query {
     }
     fn sensor(self) -> Option<u8> {
         match self {
-            Self::SavedWhite
+            Self::Firmware
+            | Self::Calibration
+            | Self::CalTime
+            | Self::Board
+            | Self::SavedWhite
             | Self::FanTarget
             | Self::FanActual
             | Self::Connection
@@ -73,6 +82,19 @@ impl Query {
     }
     fn report(self) -> [u8; 255] {
         let mut b = [0; 255];
+        let field: Option<(u32, u32)> = match self {
+            Self::Calibration => Some((0xc0000, 140)),
+            Self::CalTime => Some((0xbff84, 12)),
+            Self::Board => Some((0xbffc8, 32)),
+            _ => None,
+        };
+        if let Some((offset, size)) = field {
+            b[..5].copy_from_slice(&[48, 3, 3, 9, 13]);
+            b[5..9].copy_from_slice(&offset.to_be_bytes());
+            b[9..13].copy_from_slice(&size.to_be_bytes());
+            b[13] = sum(&b[1..13]);
+            return b;
+        }
         if matches!(self, Self::SavedWhite) {
             // EXStar fixed 24-byte white balance field only.
             b[..14].copy_from_slice(&[48, 3, 3, 9, 13, 0, 11, 255, 232, 0, 0, 0, 24, 38]);
@@ -105,6 +127,10 @@ impl Query {
         let data = &b[5..len - 1];
 
         let expected = match self {
+            Self::Firmware => 37,
+            Self::Calibration => 140,
+            Self::CalTime => 12,
+            Self::Board => 32,
             Self::SavedWhite => 24,
             Self::WhiteBalance => 4,
             Self::Connection => 2,
@@ -171,6 +197,23 @@ impl StatusClient {
         Ok((parse_state(&data), start.elapsed()))
     }
 
+    /// One stock scanner sound. No volume changes or user-supplied filenames.
+    pub fn cue(&mut self, name: &str) -> Result<()> {
+        let bytes: &[u8] = match name {
+            "calibration" => b"\x30\x03\x10\x32\x0bca.pcm\x82",
+            "failure" => b"\x30\x03\x10\x32\x0dfail.pcm\x5c",
+            _ => return Err("Expected calibration or failure".into()),
+        };
+        if self.connection()?.0
+            != (Connection {
+                channel: 0,
+                state: 0,
+            })
+        {
+            return Err("Idle USB required".into());
+        }
+        crate::control::send(&self.hid, bytes)
+    }
     pub fn imu_switch(&mut self) -> Result<u8> {
         Ok(Query::Imu.request(&self.hid)?[0])
     }
@@ -180,6 +223,32 @@ impl StatusClient {
     /// Live texture RGB register bytes, distinct from the saved floating-point gains.
     pub fn white_balance(&mut self) -> Result<[u8; 3]> {
         read_white_balance(&self.hid)
+    }
+    /// E49 fixed reads only. Keep board data private.
+    pub fn calibration_info(&mut self) -> Result<(String, [Vec<u8>; 3])> {
+        if self.connection()?.0
+            != (Connection {
+                channel: 0,
+                state: 0,
+            })
+        {
+            return Err("Idle USB required".into());
+        }
+        let fw = String::from_utf8(Query::Firmware.request(&self.hid)?)?;
+        if !fw.contains("_V1.71_") {
+            return Err("Unverified firmware".into());
+        }
+        let mut fields = [vec![], vec![], vec![]];
+        for (field, q) in fields
+            .iter_mut()
+            .zip([Query::Calibration, Query::CalTime, Query::Board])
+        {
+            *field = q.request(&self.hid)?;
+            if q.request(&self.hid)? != *field {
+                return Err("Inconsistent calibration reads".into());
+            }
+        }
+        Ok((fw, fields))
     }
     pub fn saved_white_balance(&mut self) -> Result<[f32; 4]> {
         crate::white::decode(&Query::SavedWhite.request(&self.hid)?)
@@ -361,6 +430,17 @@ mod tests {
     }
     #[test]
     fn requests_match_observed_reports() {
+        assert_eq!(Query::Firmware.report()[..6], [48, 3, 3, 0, 5, 11]);
+        for (q, bytes) in [
+            (Query::Calibration, [0, 12, 0, 0, 0, 0, 0, 140]),
+            (Query::CalTime, [0, 11, 255, 132, 0, 0, 0, 12]),
+            (Query::Board, [0, 11, 255, 200, 0, 0, 0, 32]),
+        ] {
+            let b = q.report();
+            assert_eq!(b[5..13], bytes);
+            assert_eq!(b[13], sum(&b[1..13]));
+        }
+
         assert_eq!(Query::Connection.report()[..6], [0x30, 3, 3, 5, 5, 0x10]);
         assert_eq!(
             Query::Camera(Sensor::A, Property::Size).report()[..7],

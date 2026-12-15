@@ -41,3 +41,7 @@ E49 · Owner completed EXStar board and separate white balance calibration. See 
 E50 · B2.6 direct in-stream read verified twice, 107/128/100 versus E49 immediate 113/128/105. Idle status 252. See camera.md. Owner power cycle verified. Four sessions returned identical RGB bytes on 20/20 live reads. Saved device calibration remains unverified. 39 offline tests passed. EXStar closed, camera stopped.
 
 E51 · B2.7 verified saved gains, active read availability, live write and restore, image response and two trigger restarts. See calibration.md and camera.md. Recheck gains after START. One failed early trial recovered and retested. 41 offline tests passed. EXStar closed and device idle. No recalibration.
+
+## E60 • Current handoff
+
+45 tests, format, lint and release passed. USB idle and quiet, vendor apps closed during acquisition. See [SDK verification](sdk-verification.md) for E52–60 and [remaining tests](sdk-test-plan.md). Next H01 blind sound slots, H02 buttons and H03 LED observations. Reapply manual settings after AE. A single reset left the texture too bright. The README keyboard location changed format and the original audit cannot be reproduced there. Keep reconstruction deferred.

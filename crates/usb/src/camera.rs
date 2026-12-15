@@ -35,7 +35,7 @@ fn profile(name: &str) -> Result<Profile> {
         "color1000" => Profile::ShortColor,
         _ => {
             return Err(
-                "Expected reference, mono650, mono4000, gain0, gain1200, color1000, load1, load3, load8, stream15, stream30 or stream60".into(),
+                "Expected reference, mono650, mono4000, gain0, gain1200, color1000, load1, load3, load8, stream15, stream30, stream60 or stream300".into(),
             );
         }
     })
@@ -79,6 +79,7 @@ fn load_seconds(name: &str) -> Option<u64> {
         "stream15" => Some(15),
         "stream30" => Some(30),
         "stream60" => Some(60),
+        "stream300" => Some(300),
         _ => None,
     }
 }

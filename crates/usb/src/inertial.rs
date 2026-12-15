@@ -7,6 +7,32 @@ pub struct Sample {
     pub word1: u16,
     pub axes: [i16; 6],
 }
+/// Candidate counter order validated across the four E21 recordings.
+pub fn check_cadence(samples: &[Sample]) -> Result<()> {
+    if samples.len() < 2 {
+        return Err("Too few motion samples".into());
+    }
+    let tick = |s: &Sample| u32::from(s.word0) << 16 | u32::from(s.word1);
+    for pair in samples.windows(2) {
+        if !matches!(tick(&pair[1]).wrapping_sub(tick(&pair[0])), 12 | 13) {
+            return Err("Motion counter discontinuity".into());
+        }
+    }
+    Ok(())
+}
+#[test]
+fn motion_rollover() {
+    let sample = |t: u32| Sample {
+        packet_us: 0,
+        word0: (t >> 16) as u16,
+        word1: t as u16,
+        axes: [0; 6],
+    };
+    assert!(check_cadence(&[sample(u32::MAX - 10), sample(1), sample(14)]).is_ok());
+    for n in [0, 1, 11, 14, 25, 65535] {
+        assert!(check_cadence(&[sample(0), sample(n)]).is_err())
+    }
+}
 pub fn decode(data: &[u8]) -> Result<Vec<Sample>> {
     if data.is_empty() || !data.len().is_multiple_of(240) {
         return Err("Incomplete or empty motion capture".into());

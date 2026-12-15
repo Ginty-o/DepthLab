@@ -40,3 +40,5 @@ The offline color-frame CLI selects a texture plane by index. render/color.rs ow
 B2.6 uses one fixed status.rs query for standalone and in-stream RGB reads. The white-balance steps plan shares the existing live.rs HID owner during ambient acquisition. It never opens a second device client during the stream.
 
 B2.7 uses usb/white.rs for fixed-record decoding and a bounded live gain guard, status.rs for fixed HID reads and live.rs for timing and trigger control. steps.rs checks both sides of the intentional gap. Ordinary streaming checks stay strict.
+
+E52–60 add CCF parsing to exstar, fixed firmware, calibration and cue operations to usb/status, timed ambient control to usb/steps and wrap checks to usb/inertial. Python scripts are offline experiments independent of the Rust runtime. See [verification](sdk-verification.md).

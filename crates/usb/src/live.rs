@@ -246,6 +246,7 @@ fn run(
     if split && let Some((_, _, color)) = settings {
         send(&h, &crate::camera::report(18, 16, color))?;
     }
+    let mut ae = crate::steps::AutoExposure(&h, 0);
     let mut change = 0;
     let mut reads = 0;
     let restart = plan == Some(Plan::WbRestart);
@@ -272,6 +273,9 @@ fn run(
         && data[0].len() <= cap - BLOCK
         && data[1].len() <= CAP - BLOCK
     {
+        if plan == Some(Plan::AutoExposure) {
+            ae.advance(t.elapsed().as_millis(), data[0].len())?;
+        }
         if let Some(p) = plan {
             p.advance(&h, t.elapsed().as_millis(), data[0].len(), &mut change)?;
         }
@@ -375,6 +379,15 @@ fn run(
             }
         }
     }
+    if plan == Some(Plan::TextureGain) && change != 5 {
+        send(&h, &crate::camera::report(19, 16, 200))?;
+        return Err("Incomplete texture gain trial".into());
+    }
+    if plan == Some(Plan::AutoExposure) && ae.1 != 4 {
+        return Err("Missed AE window".into());
+    }
+    ae.finish()?;
+    drop(ae);
     drop(wb);
 
     let elapsed = t.elapsed();

@@ -168,6 +168,37 @@ mod tests {
         assert!(Stream::default().push(&[0; 64]).is_err());
     }
     #[test]
+    fn hour_of_counters_and_faults() {
+        let mut c = Channel::default();
+        let (mut id, mut t) = (u32::MAX - 1000, u32::MAX - 5000);
+        for i in 0..72000 {
+            c.accept(id, t, &[0, 1, (i % 251) as u8]).unwrap();
+            id = id.wrapping_add(1);
+            t = t.wrapping_add(500);
+        }
+        assert_eq!(c.count, 72000);
+        assert!(c.accept(id, t.wrapping_add(2), &[1, 2]).is_err());
+        assert!(c.accept(id, t.wrapping_sub(2), &[1, 2]).is_err());
+        assert!(c.accept(id, t.wrapping_add(1), &[1, 2]).is_ok());
+    }
+    #[test]
+    fn transport_faults() {
+        let mut s = Stream::default();
+        assert!(s.push(&vec![0; 262145]).is_err());
+        let mut s = Stream::default();
+        feed(&mut s, &packet(0, 1)).unwrap();
+        let mut b = packet(1, 1);
+        b[15] ^= 1;
+        feed(&mut s, &b).unwrap();
+        assert!(s.push(&packet(2, 1)[..64]).is_err());
+        let mut s = Stream::default();
+        for id in 1..=3 {
+            feed(&mut s, &packet(0, id)).unwrap();
+            feed(&mut s, &packet(1, id)).unwrap();
+        }
+        assert!(s.push(&packet(0, 4)[..64]).is_err());
+    }
+    #[test]
     fn channel_integrity() {
         let mut c = Channel::default();
         c.accept(u32::MAX, u32::MAX, &[0, 0]).unwrap();

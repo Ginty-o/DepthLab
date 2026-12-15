@@ -27,6 +27,8 @@ pub(crate) enum Plan {
     SplitReset,
     Bracket,
     BrightGain,
+    TextureGain,
+    AutoExposure,
 }
 impl Plan {
     pub(crate) fn initial(self) -> Option<(u16, u16, u16)> {
@@ -43,6 +45,7 @@ impl Plan {
     }
     fn changes(self) -> (u8, u8, &'static [u16]) {
         match self {
+            Self::TextureGain => (19, 16, &[200, 650, 200, 650, 200]),
             Self::Bracket => (18, 8, &[650, 2000, 4000, 8000, 2000]),
             Self::BrightGain => (19, 8, &[0, 400, 1200, 2000, 400]),
             Self::Mono => (18, 8, &[650, 4000, 2000, 650]),
@@ -74,6 +77,8 @@ pub fn trial(name: &str) -> Result<()> {
 }
 pub fn capture(name: &str, dir: Option<&std::path::Path>) -> Result<()> {
     let plan = match name {
+        "auto-exposure"=>Plan::AutoExposure,
+        "texture-gain"=>Plan::TextureGain,
         "bracket"=>Plan::Bracket,
         "bright-gain"=>Plan::BrightGain,
         "pre" => Plan::Pre,
@@ -91,7 +96,7 @@ pub fn capture(name: &str, dir: Option<&std::path::Path>) -> Result<()> {
         "split" => Plan::Split,
         "split-reset" => Plan::SplitReset,
         _ => return Err(
-            "Expected wb-restart, wb-trial, wb-stages, white-balance, bracket, bright-gain, pre, inherit, mono, gain, color, short, fast, split, split-reset or reset"
+            "Expected auto-exposure, texture-gain, wb-restart, wb-trial, wb-stages, white-balance, bracket, bright-gain, pre, inherit, mono, gain, color, short, fast, split, split-reset or reset"
                 .into(),
         ),
     };
@@ -160,6 +165,10 @@ pub fn capture(name: &str, dir: Option<&std::path::Path>) -> Result<()> {
 }
 #[test]
 fn fixed_profiles() {
+    assert_eq!(
+        Plan::TextureGain.changes(),
+        (19, 16, &[200, 650, 200, 650, 200][..])
+    );
     assert_eq!(Plan::Bracket.changes().2.last(), Some(&2000));
     assert_eq!(Plan::BrightGain.changes().2.last(), Some(&400));
     assert_eq!(Plan::Pre.initial(), Some((650, 400, 1000)));
@@ -169,4 +178,44 @@ fn fixed_profiles() {
     assert_eq!(Plan::Gain.changes().2.last(), Some(&400));
     assert_eq!(Plan::Color.changes().2.last(), Some(&3000));
     assert_eq!(Plan::Mono.changes().2.last(), Some(&650));
+}
+
+// E49-family wired logs. Keep automatic exposure temporary and bracketed.
+pub(crate) struct AutoExposure<'a>(pub &'a HidDevice, pub usize);
+impl AutoExposure<'_> {
+    fn set(&self, enabled: bool) -> Result<()> {
+        let v = u8::from(enabled);
+        send(self.0, &[48, 3, 16, 130, 7, 16, v, 172 + v])
+    }
+    pub fn advance(&mut self, ms: u128, offset: usize) -> Result<()> {
+        if let Some(&time) = [0, 900, 3500, 4200].get(self.1)
+            && ms >= time
+        {
+            let enabled = self.1 == 1;
+            self.1 += 1;
+            self.set(enabled)?;
+            if !enabled {
+                send(self.0, &report(19, 16, 200))?;
+                send(self.0, &report(18, 16, 1000))?;
+            }
+            println!("ae_step={enabled} ms={ms} offset={offset}");
+        }
+        Ok(())
+    }
+    pub fn finish(&mut self) -> Result<()> {
+        if self.1 != 0 {
+            self.set(false)?;
+            send(self.0, &report(19, 16, 200))?;
+            send(self.0, &report(18, 16, 3000))?;
+            self.1 = 0;
+        }
+        Ok(())
+    }
+}
+impl Drop for AutoExposure<'_> {
+    fn drop(&mut self) {
+        if let Err(e) = self.finish() {
+            eprintln!("AE cleanup failed {e}")
+        }
+    }
 }
