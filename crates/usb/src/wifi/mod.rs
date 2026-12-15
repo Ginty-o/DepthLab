@@ -138,8 +138,11 @@ impl Session {
         Ok(())
     }
 }
-pub use capture::ambient;
+pub use capture::{ambient, combined, infrared, white};
 pub fn run(test: &str) -> Result<()> {
+    if test == "cues" {
+        return checks::cues();
+    }
     if !matches!(test, "identity" | "check" | "idle" | "poll") {
         return Err("unknown wireless test".into());
     }
@@ -181,3 +184,4 @@ pub fn run(test: &str) -> Result<()> {
     println!("wireless read sequence complete");
     Ok(())
 }
+pub mod checks;

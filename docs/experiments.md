@@ -426,3 +426,7 @@ See [recording and replay, Hub timing and offline calibration](sdk-review.md). E
 ## E79 • Independent wireless control and images
 
 See [results](wireless-results.md) for the control protocol, first stop timeout, repeat captures, TCP loopback and reconnect.
+
+## E80 • Wireless sensors
+
+See [comparison, cues, illumination and mixed captures](wireless-sensors.md). Both wired handoffs passed. Preserve the failed LED observation and initial mixed boundary failure.

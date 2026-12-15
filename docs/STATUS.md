@@ -1,6 +1,10 @@
 # Handoff · 2026-12-14
 
-## Current handoff • E79
+## Current handoff • E80
+
+Read [wireless sensor findings](wireless-sensors.md). 58 tests passed. USB restored to SuperSpeed channel 0 idle and quiet. Independent combined wireless capture and light tests passed. Indicator ACK without visible change. Next integrate mixed capture into continuous recording and visual calibration. No new battery, button or endurance trials.
+
+## Previous handoff • E79
 
 Read [Track A](wireless-results.md). Independent direct Wi-Fi control, cooling, two three-second ambient trials, compressed JPEG replay and loopback verified. 55 tests pass. Wi-Fi restored to disconnected. Check actual USB channel before any health query. No scene reconstruction, extra battery studies, endurance or button repeats. Continue with synchronized sensors and bounded JPEG acquisition.
 

@@ -58,3 +58,7 @@ Read docs/physical-tests.md for E61–75. Check channel before health after wire
 Read docs/sdk-review.md and docs/wireless-plan.md first for E76–78 scope. Use sdk::Controls and Acquisition for reusable paths. Treat --record-ambient as active, private imaging with the same ownership, link, cooling and shutdown checks as Test-Camera. Keep DLFR files under local/. No separate motion trial. Plan synchronized IMU and visual odometry during calibration.
 
 For Track A see docs/wireless-results.md. Require EXStar and USB absent, saved direct AP and scripts/Test-Wireless.ps1 guards. Ambient is an active three-second trial with stock cooling. Confirm stop ACK and quiet data before another trial. If unconfirmed request power off. Reconnect only from idle. Return to USB via docs/initialization.md after AP disconnect. Never equate JPEG mode with raw USB.
+
+## E80 • Wireless sensor operations
+
+Read docs/wireless-sensors.md before using Test-Wireless.ps1. White and infrared are real optical trials requiring explicit supervision and clear target. Combined is a monitored ambient camera and IMU trial. Keep the IMU on through camera stop. Do not repeat button or battery trials.

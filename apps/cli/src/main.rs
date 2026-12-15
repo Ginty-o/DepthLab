@@ -18,8 +18,23 @@ fn main() -> Result<()> {
             "{:?}",
             depthlab_usb::wifi::images::replay(std::fs::File::open(&a[2])?, |_| Ok(()))?
         ),
+        (Some("wireless"), 5) if a[2] == "white" && a[3] == "--monitor-fan" => {
+            depthlab_usb::wifi::white(Path::new(&a[4]))?
+        }
+        (Some("wireless"), 5) if a[2] == "infrared" && a[3] == "--monitor-fan" => {
+            depthlab_usb::wifi::infrared(Path::new(&a[4]))?
+        }
+        (Some("wireless"), 5) if a[2] == "combined" && a[3] == "--monitor-fan" => {
+            depthlab_usb::wifi::combined(Path::new(&a[4]))?
+        }
         (Some("wireless"), 5) if a[2] == "ambient" && a[3] == "--monitor-fan" => {
             depthlab_usb::wifi::ambient(Path::new(&a[4]))?
+        }
+        (Some("wireless"), 4) if a[2] == "compare" => {
+            depthlab_usb::wifi::checks::compare(Path::new(&a[3]))?
+        }
+        (Some("wireless"), 4) if a[2] == "motion" => {
+            depthlab_usb::wifi::checks::motion(Path::new(&a[3]))?
         }
         (Some("wireless"), 3) => depthlab_usb::wifi::run(a[2].to_str().unwrap_or(""))?,
         (Some("import-raw"), 4) => println!(

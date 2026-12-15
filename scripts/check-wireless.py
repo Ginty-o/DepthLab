@@ -16,6 +16,13 @@ def check(path):
             if len(h) != 64 or h[:2] != b"=@" or h[56:] != bytes([254,1])*4:
                 raise ValueError("invalid header")
             kind, sensor, frame, n, tick = struct.unpack_from(">BBIII", h, 2)
+            if (kind,sensor)==(6,0):
+                if n != 168:
+                    raise ValueError("bad IMU size")
+                block=f.read(n)
+                if len(block)!=168 or block[:4]!=bytes([4,61,160,0]) or block[-4:]!=bytes([254,1])*2:
+                    raise ValueError("bad motion envelope")
+                continue
             k = {(0,16):0, (7,0):1}[kind,sensor]
             if not 8 <= n <= 8*1024*1024:
                 raise ValueError("bad wireless size")
@@ -34,14 +41,15 @@ def check(path):
             ids[k].append(frame)
             ticks[k].append(tick)
     print(sizes)
-    if len(ids[0]) != len(ids[1]) or len(ids[0])<55:
+    lead = int(len(ids[1])==len(ids[0])+1 and ticks[1][0]<ticks[0][0]) if ids[0] else 0
+    if len(ids[0]) + lead != len(ids[1]) or len(ids[0])<55:
         raise ValueError("unbalanced or short")
     for seq,stamp in zip(ids,ticks):
         print("ID range",seq[0],seq[-1],"tick intervals",Counter(np.diff(stamp)))
         if any((b-a)%2**32!=1 for a,b in zip(seq,seq[1:])):
             raise ValueError("nonconsecutive ids")
-    print("texture minus stereo ticks",Counter((v-u)%2**32 for u,v in zip(*ticks)))
-    print("mean brightness after startup",np.mean(np.asarray(means)[:,1:],axis=1))
+    print("texture minus stereo ticks",Counter((v-u)%2**32 for u,v in zip(ticks[0],ticks[1][lead:])))
+    print("mean brightness after startup",np.mean(np.asarray([v[1+int(k==2)*lead:] for k,v in enumerate(means)]),axis=1))
     if any(min(v[1:])<=0 or len(set(v[1:]))<2 for v in means):
         raise ValueError("blank or static channel")
 

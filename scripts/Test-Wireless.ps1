@@ -1,4 +1,4 @@
-param([Parameter(Mandatory)][ValidateSet("identity","check","idle","poll","ambient")][string]$Trial,[ValidatePattern("^[a-zA-Z0-9_-]+$")][string]$Scenario)
+param([Parameter(Mandatory)][ValidateSet("identity","cues","check","idle","poll","ambient","combined","white","infrared","compare","motion")][string]$Trial,[ValidatePattern("^[a-zA-Z0-9_-]+$")][string]$Scenario)
 $ErrorActionPreference='Stop'
 $d=Join-Path $PSScriptRoot '../target/release/depthlab.exe'
 $rx='shining3d|shining 3d|einscan|einstar|exstar|scanhub|scanservice|SnSyncService|Sn3DprocessManager|^depthlab'
@@ -9,8 +9,12 @@ $w=netsh wlan show interfaces
 if(!($w -match '^\s+SSID\s+:\s*Einstar2_\w+\s*$')){throw "Scanner Wi-Fi required"}
 if(!(Get-NetIPAddress -InterfaceAlias Wi-Fi -AddressFamily IPv4|Where-Object {$_.IPAddress -like '192.168.42.*' -and $_.AddressState -eq 'Preferred'})){throw 'Wrong interface'}
 if(Get-NetTCPConnection -RemoteAddress '192.168.42.3' -State Established -ErrorAction SilentlyContinue){throw 'Scanner link busy'}
-if($Trial -eq 'ambient'){
+if($Trial -in @("compare","motion")){
+ if(!$Scenario){throw "USB comparison directory or fresh IMU label required"}
+ $suffix=if($Trial -eq "motion"){".bin"}else{""}
+ & $d wireless $Trial (Join-Path $PSScriptRoot "../local/$Scenario$suffix")
+}elseif($Trial -in @("ambient","combined","white","infrared")){
  if(!$Scenario){throw 'Fresh scenario label required'}
- & $d wireless ambient --monitor-fan (Join-Path $PSScriptRoot "../local/$Scenario.bin")
+ & $d wireless $Trial --monitor-fan (Join-Path $PSScriptRoot "../local/$Scenario.bin")
 }else{& $d wireless $Trial}
 if($LASTEXITCODE){throw 'Wireless test did not pass'}

@@ -99,3 +99,7 @@ Keep native timestamps. Report texture jitter separately when IDs are consecutiv
 ## D24 • Preserve wireless JPEGs and use distinct session timing
 
 A silent session closed in 5.508 s twice. Poll at one second when idle. Never reuse a failed session or silently restart capture. Use a five-second capture control timeout because camera stop took longer than 1.5 seconds. Preserve both streams and associate by native timestamps. No unverified transcoding to USB geometry.
+
+## D25 • IMU coverage and asymmetric startup
+
+Start IMU before cameras and stop it after camera acknowledgement. Require numeric clock coverage. Report an unmatched leading texture, preserve it and exclude it from pairs. No interior omissions allowed. See [E80](wireless-sensors.md).

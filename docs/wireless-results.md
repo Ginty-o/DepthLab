@@ -59,3 +59,5 @@ python scripts/check-wireless.py local/e79b.bin local/e79c.bin
 The SDK module wifi::Scanner provides verified open and consuming poll with typed Telemetry. On error discard the session. The fixed three-second ambient experiment uses a bounded 96 MiB buffer. Native Wi-Fi bytes are stored separately from USB DLFR. The wireless image reader accepts a Read source, validates boundaries and sequences, and passes borrowed JPEGs to the consumer. A record starts with a 64-byte TX2 header, followed by the declared number of bytes including the four-byte trailer. No separate image checksum has been confirmed. Skip incomplete or damaged sessions. OpenCV validation checks actual decompression and dimensions.
 
 Next integrate JPEG packets with continuous recording, queue metrics and IMU timestamps. Verify orientation and calibration scaling before using these frames for geometry. Network client mode on the scanner, cross-host authentication, active link-loss recovery, IMU operation over Wi-Fi and illuminated modes have not been established.
+
+See [E80](wireless-sensors.md) for subsequent IMU, calibration, optical and USB return results.
