@@ -1,6 +1,10 @@
 # Handoff · 2026-12-15
 
-## Current handoff - E113
+## Current handoff - E114
+
+D12.10 supervised USB PCB retry completed after one early frame skip. Recording passed. Frequent tracking pauses and incomplete geometry remain. See experiments E114 and private local/D12-10-report.html. Replay preview-1797362763773 before another hardware request. Investigate loss around 13.45 and 18.93 seconds, and inconsistent foreground above the PCB. Preserve full data and confidence checks.
+
+## Previous handoff - E113
 
 [D12.1–9 offline implementation](adaptive.md) passed saved Test B replay and normal single-take Finish with marker assist, 414 accepted and 66 withheld. No USB access. D12.10 supervised live validation remains. Private results in local/D12-report.html, d12finish.ply and d12isolate.object.ply. Check marker reliability at steep angles, the dark object, the new overlay and export button. Keep the old recordings read-only.
 

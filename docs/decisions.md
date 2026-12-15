@@ -215,3 +215,7 @@ Keep the marker-only comparison separate from normal hybrid tracking. Fixed mark
 ## E113 · Adaptive tracking and tabletop replay
 
 Separate geometry from accepted fusion poses so marker corrections cannot hide disagreement with the baseline. Use discrete confidence gates and retain the marker-free path. Do not silently enable the low-light layer on all scans. Its physical coverage gain is small. Keep independent full and object exports. Restrict the verification claim to saved replay and synthetic fixtures.
+
+## E114 · Keep PCB sweep as a tracking regression
+
+The confirmed recording gaps and pose gaps occurred on separate attempts. Replay the complete second take for dropout and false-depth work. Do not equate geometry acceptance with accuracy or tune scale to the reported board dimensions. Keep shadow optional given unchanged projected coverage here.
