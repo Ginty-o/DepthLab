@@ -143,3 +143,7 @@ Start app development using FAST and skip further calibration trials. Preserve 4
 ## E90 · [Stationary stereo](stereo.md)
 
 Start with single-pair CPU matching to test geometry offline. Use the verified bounded optical trial for new captures. Keep wireless geometry, motion and surface fusion separate.
+
+## E91 - First supervised Studio IR scan
+
+Keep the single view with the most accepted matches for the first export. Scores were similar across all seven. Preserve raw data for later analysis of foreground loss. Avoid interpolating missing surfaces or inferring dimensional accuracy from point count.

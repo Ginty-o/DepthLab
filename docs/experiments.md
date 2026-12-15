@@ -470,3 +470,7 @@ Replayed six existing recordings in Studio covering DLFR0001 and USB and direct 
 ## E90 · [Stationary stereo](stereo.md)
 
 Used E86 poses for alignment and two independent saved IR bursts for dense reconstruction. Inspected the Studio cloud, reduced periodic depth artifacts, verified blank rejection. Offline checks and reproduction are in the stereo notes.
+
+## E91 - First supervised Studio IR scan
+
+[Studio USB IR](stereo.md) captured 59 stereo pairs with seven illuminated. Reconstructed each independently. Camera and IR stopped, idle and quiet confirmed.

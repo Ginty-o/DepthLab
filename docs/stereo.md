@@ -34,3 +34,9 @@ Use fresh destinations. Private IR-case-06 was imported from local/optics06/ir-t
 ## Acquisition and next steps
 
 The optional USB IR snapshot reuses the existing three-second optics trial with a nominal 400 ms IR window, automatic firmware cooling and host diagnostics. It requires explicit operator readiness, EXStar closed, SuperSpeed, normal fan and unobstructed vents. Use a stationary matte subject, clear optical path and stay behind the device. No blue laser, IMU or continuous illumination. It stores raw data and a DLFR0001 import. Keep space for both. Check idle and quiet after any error. The ambient take remains DLFR0002. Next work is multi-pair registration, tracking loss detection, fusion, multi-view texture and meshing. Preserve measured clouds separately.
+
+## E91 - First supervised Studio IR scan
+
+One three-second SuperSpeed USB take. IR start at 850 ms, off acknowledged at 1258 ms. Both mono streams returned to baseline. All 12 active cooling checks had target 102, raw actual 255 (RPM unknown), no blockage or MIPI flag, CPU 34-36 C. Idle and quiet verified. 59 complete pairs, 59 texture frames including the initial black frame. Zero timing outliers in Studio. Exclude the incomplete 786432-byte tail.
+
+Rebuild from the saved IR take using --cloud with zero-based indices 18 through 24. Accepted counts in order were 193159, 192978, 193113, 193303, 193532, 193100 and 193029. Median correlation ranged from 0.9336 to 0.9339. Studio pair 23 (CLI 22, sensor ID 55) had the most points and median Z 257.8368 in native units. The central face and portions of the background are visible. Most of the lower foreground seen in the camera is absent in depth. Check stereo overlap and disparity bounds on the saved data before assuming a cause. No registration, fusion, metric reference or surface completion.
