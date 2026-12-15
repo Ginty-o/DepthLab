@@ -20,6 +20,7 @@ const MAX: usize = 3_456_065;
 #[derive(Default)]
 struct Channel {
     report_timing: bool,
+    skip_budget: u8,
     rapid: bool,
     last: Option<(u32, u32)>,
     count: u64,
@@ -30,7 +31,13 @@ impl Channel {
     fn accept(&mut self, id: u32, tick: u32, pixels: &[u8]) -> Result<()> {
         if let Some((prev, t)) = self.last {
             let dt = tick.wrapping_sub(t);
-            if id != prev.wrapping_add(1)
+            if self.rapid
+                && self.skip_budget == 1
+                && id == prev.wrapping_add(2)
+                && dt.abs_diff(500) <= 1
+            {
+                self.skip_budget = 0;
+            } else if id != prev.wrapping_add(1)
                 || (!self.report_timing && dt.abs_diff(if self.rapid { 250 } else { 500 }) > 1)
             {
                 return Err(format!("Frame discontinuity {prev}->{id}, ticks {dt}").into());
@@ -73,6 +80,13 @@ impl Stream {
             ch.rapid = true;
         }
         s.rapid = Some(Vec::with_capacity(250));
+        s
+    }
+    pub(crate) fn rapid_fill() -> Self {
+        let mut s = Self::rapid();
+        for c in &mut s.channels[..2] {
+            c.skip_budget = 1
+        }
         s
     }
     pub(crate) fn recording() -> Self {
@@ -241,6 +255,28 @@ mod tests {
             s.push(part)?
         }
         Ok(())
+    }
+    #[test]
+    fn one_complete_gap_only() {
+        let mut s = Stream::rapid_fill();
+        for id in [1, 2, 4, 5, 6] {
+            for side in 0..2 {
+                let mut b = packet(side, id);
+                b[12..16].copy_from_slice(&(250 * id).to_be_bytes());
+                feed(&mut s, &b).unwrap();
+            }
+        }
+        assert_eq!(s.pairs(), 4);
+        for ch in &mut s.channels[..2] {
+            let (id, t) = ch.last.unwrap();
+            assert!(ch.accept(id + 2, t + 500, &[2, 3]).is_err());
+        }
+        for (id, t) in [(2, 500), (3, 250), (4, 750), (1, 0)] {
+            let mut s = Stream::rapid_fill();
+            let c = &mut s.channels[0];
+            c.accept(1, 0, &[1, 2]).unwrap();
+            assert!(c.accept(id, t, &[3, 4]).is_err());
+        }
     }
     #[test]
     fn dual_feedback_requires_three_planes() {

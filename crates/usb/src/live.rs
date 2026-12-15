@@ -348,7 +348,11 @@ fn run(
     };
     // Keep the optical trial's bounded raw buffer for the onset and return checks.
     let mut stream = if rapid {
-        Some(crate::stream::Stream::rapid())
+        Some(if fill {
+            crate::stream::Stream::rapid_fill()
+        } else {
+            crate::stream::Stream::rapid()
+        })
     } else if tap.is_some() && !(depth.is_some() && light == Light::Infrared) {
         Some(crate::stream::Stream::recording())
     } else {

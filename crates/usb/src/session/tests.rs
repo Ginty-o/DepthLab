@@ -189,6 +189,17 @@ fn continuous_budget_and_pause_tail() {
     };
     r.verify().unwrap();
     assert_eq!(r.mapping_end(), 1235);
+    r.missing = [1, 1, 0];
+    assert!(r.verify().is_err());
+    r.skipped_pair = Some(57);
+    r.verify().unwrap();
+    assert_eq!(r.mapping_end(), 1234);
+    r.missing = [1, 0, 0];
+    assert!(r.verify().is_err());
+    r.missing = [2, 2, 0];
+    assert!(r.verify().is_err());
+    r.skipped_pair = None;
+    r.missing = [0; 3];
     r.link = Some(Link::RapidShort);
     assert!(r.verify().is_err());
     r.link = Some(Link::RapidFill);

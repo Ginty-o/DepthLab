@@ -28,6 +28,7 @@ pub struct Report {
     pub seconds: u64,
     pub frames: [u64; 3],
     pub missing: [u64; 3],
+    pub skipped_pair: Option<u64>,
     pub timing_outliers: [u64; 3],
     pub samples: usize,
     pub motion_gaps: usize,
@@ -41,8 +42,10 @@ impl Report {
         self.start_pair.unwrap_or(35)
     }
     pub fn mapping_end(&self) -> u64 {
-        self.pause_pair
-            .unwrap_or_else(|| self.seconds.saturating_mul(40).saturating_sub(45))
+        self.pause_pair.unwrap_or_else(|| {
+            let end = self.seconds.saturating_mul(40).saturating_sub(45);
+            end.saturating_sub(u64::from(self.skipped_pair.is_some_and(|i| i < end)))
+        })
     }
     pub fn verify(&self) -> Result<()> {
         if self.link.is_some_and(Link::rapid) {
@@ -52,13 +55,22 @@ impl Report {
                 return Err("invalid Rapid budget".into());
             }
             let max = self.seconds * 40;
+            let gap_ok = match self.skipped_pair {
+                None => self.missing == [0; 3],
+                Some(i) => fill && self.missing == [1, 1, 0] && i > 0 && i < count,
+            };
             let length_ok = match self.pause_pair {
                 Some(at) if fill => {
                     (64..=max - 36).contains(&at)
                         && (at + 32..=at + 56).contains(&count)
                         && count <= max + 2
                 }
-                _ => count.abs_diff(max) <= 2,
+                _ => {
+                    count
+                        .saturating_add(u64::from(self.skipped_pair.is_some()))
+                        .abs_diff(max)
+                        <= 2
+                }
             };
             if self
                 .start_pair
@@ -71,7 +83,7 @@ impl Report {
                 || self.samples < if fill { (count * 18) as usize } else { 4500 }
                 || self.uncovered != 0
                 || self.motion_gaps != 0
-                || self.missing != [0; 3]
+                || !gap_ok
                 || self.frames[0] != self.frames[1] + u64::from(self.unpaired_left)
                 || self.frames[2] < if fill { (count / 30).max(3) } else { 8 }
                 || self.timing_outliers[..2] != [0, 0]
@@ -113,6 +125,16 @@ impl State {
             }
             self.r.missing[k] += u64::from(d - 1);
             let dt = t.wrapping_sub(tick);
+            if d == 2 && k < 2 && self.r.link == Some(Link::RapidFill) {
+                if dt.abs_diff(500) > 1 {
+                    return Err("gap cadence mismatch".into());
+                }
+                if k == 0 {
+                    self.r.skipped_pair = Some(self.r.frames[0])
+                } else if self.r.skipped_pair != Some(self.r.frames[1]) {
+                    return Err("unmatched skip".into());
+                }
+            }
             let good = if self.r.link.is_some_and(Link::rapid) {
                 if k == 2 {
                     dt.abs_diff(6750) <= 1 || dt.abs_diff(7000) <= 1
@@ -317,6 +339,58 @@ pub(super) fn bracket(m: &[u32], t: u32) -> Option<(u32, u32)> {
 #[cfg(test)]
 mod pause_tests {
     use super::*;
+    #[test]
+    fn wrap_and_skip() {
+        let mut s = State::default();
+        s.r.link = Some(Link::RapidFill);
+        for k in 0..2 {
+            s.image(k, u32::MAX, u32::MAX - 100, 0).unwrap()
+        }
+        for k in 0..2 {
+            s.image(k, 1, 399, 0).unwrap()
+        }
+        assert_eq!(s.r.skipped_pair, Some(1));
+        assert_eq!(s.r.missing, [1, 1, 0]);
+        assert!(s.image(0, 3, 700, 0).is_err());
+    }
+    #[test]
+    #[ignore = "requires a complete local RapidFill capture"]
+    fn omit_one_pair_from_recording() -> Result<()> {
+        let mut s = State::default();
+        s.r.link = Some(Link::RapidFill);
+        let mut stream = crate::stream::Stream::rapid_fill();
+        let mut left = 0;
+        let mut r = crate::session::replay(
+            std::fs::File::open(std::env::var("DEPTHLAB_GAP_FIXTURE")?)?,
+            |us, event| {
+                if let Event::Usb(f) = event {
+                    if f.channel == 0 {
+                        left += 1
+                    }
+                    if f.channel < 2 && left == 58 {
+                        return Ok(());
+                    }
+                    for chunk in f.packet.chunks(123457) {
+                        stream.push(chunk)?
+                    }
+                    s.image(f.channel, f.id, f.ticks, us)?;
+                }
+                Ok(())
+            },
+        )?;
+        r.verify()?;
+        assert_eq!(r.link, Some(Link::RapidFill));
+        assert_eq!(r.missing, [0; 3]);
+        assert_eq!(s.r.skipped_pair, Some(57));
+        assert_eq!(s.r.missing, [1, 1, 0]);
+        assert_eq!(s.r.frames[1] + 1, r.frames[1]);
+        r.frames = s.r.frames;
+        r.missing = s.r.missing;
+        r.skipped_pair = s.r.skipped_pair;
+        stream.finish(r.seconds)?;
+        println!("after skip {r:?}");
+        r.verify()
+    }
     #[test]
     fn mapping_order() {
         let mut s = State::default();
