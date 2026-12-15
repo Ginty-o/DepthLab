@@ -31,3 +31,5 @@ E42–44 · B2 ambient tests characterized exposure order, mono gain, phase shif
 E45 · Chart detected on three cameras. Corrected 64-pixel mono wrap, re-decode old images before geometric comparison. Need wider framing for common outer patch coverage. Reference restored. No reconstruction.
 
 E46 · Full chart visible. Stationary mono 8000/400 and brief white texture pulse improve corner repeatability under overhead LEDs. See camera.md for active white chart procedure. Reference restored, idle. White balance and texture exposure under the pulse remain open.
+
+E47 · Printed 100 mm bar measured 100 mm. Reported chart distance 326 mm. Use trial 11 after small chart movement. All three views complete. Ambient only, idle.
