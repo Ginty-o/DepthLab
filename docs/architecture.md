@@ -173,3 +173,7 @@ The Rust photo_stack module verifies the recording and exports synchronized raw 
 ## E121 - Markerless IR tracking
 
 Rapid markerless live and rebuild share Tracker::markerless. Zero estimates take-local angular bias from at least two consistent quiet preroll windows. A steady slow rotation can mimic bias. Missing or noisy windows disable zeroing and unsupported intervals omit the gyro prior. No device writes. Use a damped translation prediction, adapt normal support, refresh references earlier and retry geometry on failed inertial seeding. Finish uses the live stereo configuration for Rapid poses and computes detailed points separately for fusion. This costs an extra stereo pass and avoids feeding the evolving volume back into only one solver. Marker-assisted refinement remains single-take.
+
+## E123 - D17.7 through D17.15
+
+Live and rebuild use Tracker::natural for markerless Rapid. See tracking/natural.rs for the bounded feature archive and measured recovery, patches.rs for two-eye patch flow, tracking/model.rs for earlier-surface alignment and tracking/graph.rs for loop refinement. Synthetic dropout is replay only. No capture protocol changes.

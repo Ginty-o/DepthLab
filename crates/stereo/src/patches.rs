@@ -3,6 +3,29 @@ use super::*;
 use crate::{H, W, gpu::Rectified};
 #[derive(Default)]
 pub(super) struct Bank(Vec<(u32, usize, [Patch; 2])>);
+
+// Independently track corners in each camera. Re-triangulate only epipolar-consistent pairs.
+pub(crate) struct StereoFlow(V, Patch, Patch);
+impl StereoFlow {
+    pub(crate) fn new(point: V, images: &Rectified, b: f32) -> Option<Self> {
+        Some(Self(
+            point,
+            Patch::new(&images.0, project(point, 0.))?,
+            Patch::new(&images.1, project(point, b))?,
+        ))
+    }
+    pub(crate) fn follow(&self, images: &Rectified, b: f32, seed: Pose) -> Option<(V, V)> {
+        let predicted = transform(seed.inverse(), self.0);
+        let [x, y] = self.1.locate(&images.0, project(predicted, 0.))?;
+        let [u, v] = self.2.locate(&images.1, project(predicted, b))?;
+        let z = 660. * b / (x - u);
+        if (y - v).abs() > 0.9 || !(120.0..900.).contains(&z) {
+            return None;
+        }
+        let q = V::new(x - 384., (y + v) * 0.5 - 316., 660.) * (z / 660.);
+        ((q - predicted).norm() < 9.).then_some((q, self.0))
+    }
+}
 struct Patch {
     center: [f32; 2],
     data: [f32; 49],

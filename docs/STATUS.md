@@ -1,6 +1,10 @@
 # Handoff · 2026-12-15
 
-## Current handoff - E122
+## Current handoff - E123
+
+[D17.7-15](d17.md) offline pass, target/release/depthlab-studio-d17.exe. E122 replay 1199/1200, pooled 5273/5280 below target. Verify return alignment physically in D17.16 before accuracy claims. No physical operations in E123. Local D17-Tracking.html, d17verified.ply and d17suite. Preserve E122 and avoid concurrent paced runs.
+
+## Previous handoff - E122
 
 D17.6 failed the physical markerless sweep. Use E122 in experiments.md as a mandatory regression for tracking and return-to-view recovery before PCB metrology. No new capture needed yet. USB idle. Preserve the original take and use fresh stems for rebuilds.
 

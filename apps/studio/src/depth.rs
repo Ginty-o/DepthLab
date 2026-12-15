@@ -70,7 +70,7 @@ pub fn planes(path: &Path, index: usize) -> Result<(Vec<u8>, Vec<u8>)> {
 pub fn cli(root: &Path, args: &[String]) -> Result<()> {
     match args {
  [arg,take,csv,out] if arg=="--recover"=>crate::recover::run(root,Path::new(take),Path::new(csv),Path::new(out))?,
- [arg,take,csv,out] if arg=="--optimize"||arg=="--optimize-anchored"=>crate::optimize::run(root,Path::new(take),Path::new(csv),Path::new(out),arg=="--optimize-anchored")?,
+ [arg,take,csv,out] if arg=="--optimize"||arg=="--optimize-model"||arg=="--optimize-anchored"=>crate::optimize::run(root,Path::new(take),Path::new(csv),Path::new(out),arg=="--optimize-anchored",arg=="--optimize-model")?,
  [arg,take,stride,out] if arg=="--marker-track"||arg=="--marker-windows"=>crate::marker_track::run(root,Path::new(take),stride.parse()?,Path::new(out),arg=="--marker-windows")?,
  [arg,dir] if arg=="--board-motion"=>depthlab_stereo::markers::board_motion(&model(root)?,Path::new(dir))?,
  [arg,take,src,out] if arg=="--hybrid"=>crate::hybrid::run(root,Path::new(take),(src!="-").then(||Path::new(src)),Path::new(out),true,false)?,
@@ -97,6 +97,8 @@ pub fn cli(root: &Path, args: &[String]) -> Result<()> {
         [arg,path] if arg=="--stress-scan"=>crate::live::stress(root, Path::new(path))?,
         [arg, path] if arg == "--replay-depth" => crate::live::audit(root, Path::new(path),false,None)?,
 [arg,path] if arg=="--replay-hybrid"=>crate::live::audit(root,Path::new(path),true,None)?,
+[arg,path,out,start,end] if arg=="--score-gap"=>crate::live::audit_range(root,Path::new(path),false,Some(Path::new(out)),Some(start.parse()?..end.parse()?),false)?,
+[arg,path,out] if arg=="--score-auto"=>crate::live::audit_range(root,Path::new(path),true,Some(Path::new(out)),None,true)?,
 [arg,path,out] if arg=="--score-markerless"=>crate::live::audit(root,Path::new(path),false,Some(Path::new(out)))?,
 [arg,path,out] if arg=="--score"=>crate::live::audit(root,Path::new(path),true,Some(Path::new(out)))?,
         [arg, path, index] if arg == "--benchmark" => {
@@ -163,7 +165,7 @@ pub fn cli(root: &Path, args: &[String]) -> Result<()> {
             );
             depthlab_stereo::export(Path::new(dest), &p)?;
         }
-        _ => return Err("Use --photo-stack TAKE POSES NEW_DIR CX CY CZ NX NY NZ, --score-markerless TAKE NEW.csv, --score TAKE NEW.csv, --recover TAKE BASE.poses.csv NEW.csv, --optimize-anchored TAKE POSES NEW.csv, --consistent-mesh TAKE POSES NEW.ply, --shadow-mesh TAKE POSES NEW.ply, --mesh-poses TAKE POSES NEW.ply, --marker-mesh TAKE GEOMETRY NEW.ply, --hybrid TAKE POSES_OR_DASH NEW.csv, --replay-hybrid TAKE, --optimize TAKE POSES NEW.csv, --marker-track TAKE STRIDE NEW.csv, --marker-windows TAKE STRIDE NEW.csv, --board-motion DIR, --relief or --refine TAKE POSES NEW.ply PITCH MIB STRIDE X0 X1 Y0 Y1 Z0 Z1, --stress-scan FILE, --mesh FILE NEW.ply, --rate-test FILE FIRST, --cloud FILE INDEX NEW.ply, --stationary FILE FIRST NEW.ply, --preview FILE INDEX NEW.png, --benchmark FILE INDEX, --replay-depth FILE or --board-check CSV...".into()),
+        _ => return Err("Use --score-auto TAKE NEW.csv, --score-gap TAKE NEW.csv FIRST END, --optimize-model TAKE POSES NEW.csv, --photo-stack TAKE POSES NEW_DIR CX CY CZ NX NY NZ, --score-markerless TAKE NEW.csv, --score TAKE NEW.csv, --recover TAKE BASE.poses.csv NEW.csv, --optimize-anchored TAKE POSES NEW.csv, --consistent-mesh TAKE POSES NEW.ply, --shadow-mesh TAKE POSES NEW.ply, --mesh-poses TAKE POSES NEW.ply, --marker-mesh TAKE GEOMETRY NEW.ply, --hybrid TAKE POSES_OR_DASH NEW.csv, --replay-hybrid TAKE, --optimize TAKE POSES NEW.csv, --marker-track TAKE STRIDE NEW.csv, --marker-windows TAKE STRIDE NEW.csv, --board-motion DIR, --relief or --refine TAKE POSES NEW.ply PITCH MIB STRIDE X0 X1 Y0 Y1 Z0 Z1, --stress-scan FILE, --mesh FILE NEW.ply, --rate-test FILE FIRST, --cloud FILE INDEX NEW.ply, --stationary FILE FIRST NEW.ply, --preview FILE INDEX NEW.png, --benchmark FILE INDEX, --replay-depth FILE or --board-check CSV...".into()),
     }
     Ok(())
 }

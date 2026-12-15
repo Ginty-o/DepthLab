@@ -23,7 +23,7 @@ def pose(row):
     return r, t
 
 
-def gyro(path, pairs):
+def gyro(path, pairs, label="adjacent 5+ match rotations"):
     # Already verified USB replay only. Integrate on device time, no host timestamps.
     samples = []
     with open(path, "rb") as f:
@@ -52,10 +52,11 @@ def gyro(path, pairs):
         return observed - at(end+offset) + at(start+offset)
     errors = np.degrees(residual(0))
     best = min(range(-250, 251, 10), key=lambda k: np.median(np.linalg.norm(residual(k), axis=1)))
-    print("adjacent 5+ match rotations", len(start), "median/p95 deg",
+    print(label, len(start), "median/p95 deg",
           np.round(np.percentile(np.linalg.norm(errors, axis=1), [50, 95]), 4),
           "median signed residual deg/s", np.round(np.median(errors, axis=0)*40, 3),
           "best lag ms", best/10)
+    return errors
 
 
 def evaluate(live, finish, slots, take, physical=False):

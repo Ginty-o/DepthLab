@@ -21,6 +21,7 @@ pub struct Panel {
     out: PathBuf,
     error: String,
     optimize: bool,
+    model: bool,
     relief: bool,
     stride: usize,
     summary: String,
@@ -47,6 +48,7 @@ impl Panel {
             out: Default::default(),
             error: String::new(),
             optimize: false,
+            model: false,
             relief: false,
             stride: 1,
             summary: String::new(),
@@ -127,6 +129,12 @@ impl Panel {
             );
         }
         ui.checkbox(&mut self.optimize, "Optimize trajectory and check loops");
+        if self.optimize && !self.poses.to_string_lossy().ends_with(".recovered.csv") {
+            ui.checkbox(&mut self.model, "Refine against earlier surfaces")
+                .on_hover_text(
+                    "Experimental for markerless takes. Checks held-out depth before loop closure.",
+                );
+        }
         ui.checkbox(
             &mut self.relief,
             "Shallow relief · one surface per XY column",
@@ -168,6 +176,7 @@ impl Panel {
                         root.to_owned(),
                     );
                     let optimize = self.optimize;
+                    let model = self.model && !poses.to_string_lossy().ends_with(".recovered.csv");
                     let settings = super::fine::Settings {
                         stride: self.stride,
                         plane: None,
@@ -183,6 +192,7 @@ impl Panel {
                                 &poses,
                                 &dst,
                                 poses.to_string_lossy().ends_with(".recovered.csv"),
+                                model,
                             )
                             .map_err(|e| e.to_string())?;
                             dst

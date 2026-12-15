@@ -4,6 +4,8 @@ use nalgebra::{Isometry3, SMatrix, SVector, Vector3};
 pub mod graph;
 #[cfg(test)]
 mod markerless_tests;
+mod model;
+mod natural;
 type V = Vector3<f32>;
 pub type Pose = Isometry3<f32>;
 const N: usize = W * H / 2;
@@ -216,7 +218,12 @@ impl Reference {
             let mut error = 0.;
             let mut count = 0;
             let gate = if iter < 4 { 10. } else { 3. };
-            for &s in src.iter().step_by(17) {
+            // For sparse views retain the same disjoint validation rays (8 mod 17).
+            let stride = if inertial && src.len() < 16500 { 3 } else { 17 };
+            for (k, &s) in src.iter().step_by(stride).enumerate() {
+                if stride != 17 && (k * stride) % 17 == 8 {
+                    continue;
+                }
                 let p = pose * s + pose.translation.vector;
                 let Some(i) = project(p) else { continue };
                 let n = self.normals[i];
@@ -238,7 +245,7 @@ impl Reference {
                 count += 1;
                 error += r * r;
             }
-            if count < 100 || count * 17 * 10 < src.len() {
+            if count < 100 || count * stride * 10 < src.len() {
                 return None;
             }
             let rms = (error / count as f32).sqrt();
@@ -306,6 +313,7 @@ impl Reference {
 }
 #[derive(Default, Clone)]
 pub struct Tracker {
+    atlas: natural::Atlas,
     reference: Option<Reference>,
     origin: Option<std::sync::Arc<Reference>>,
     last: Pose,

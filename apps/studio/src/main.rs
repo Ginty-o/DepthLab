@@ -272,16 +272,23 @@ impl Studio {
         ui.add(Slider::new(&mut self.project.far, 150.0..=1000.).text("Far limit"));
         ui.checkbox(&mut self.project.gyro, "Gyro hints on rebuild");
         ui.label("IR tracking");
-        let previous = self.project.hybrid;
+        let previous = (self.project.hybrid, self.project.auto);
+        let mut mode = previous;
         ui.horizontal_wrapped(|ui| {
-            ui.selectable_value(&mut self.project.hybrid, false, "Markerless");
-            ui.selectable_value(&mut self.project.hybrid, true, "Marker assist");
+            ui.selectable_value(&mut mode, (false, false), "Markerless");
+            ui.selectable_value(&mut mode, (true, true), "Auto");
+            ui.selectable_value(&mut mode, (true, false), "Marker assist");
         });
-        if previous != self.project.hybrid {
+        if previous != mode {
+            (self.project.hybrid, self.project.auto) = mode;
             self.project.preview = None;
             self.ready = false;
         }
-        if self.project.hybrid {
+        if self.project.auto {
+            ui.small(
+                "Starts markerless. Consistent dots enable assistance. Single take recommended.",
+            );
+        } else if self.project.hybrid {
             ui.small("Optional · keep five or more irregularly spaced dots visible. Marker refinement on Finish is single-take only.");
         } else {
             ui.small("No dots needed. Keep corners and surfaces at different depths in view.");

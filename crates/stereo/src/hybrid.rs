@@ -10,6 +10,7 @@ mod patches;
 use crate::{markers, tracking::Pose};
 pub use assist::Assist;
 use nalgebra::Vector3;
+pub(crate) use patches::StereoFlow;
 pub type V = Vector3<f32>;
 fn transform(p: Pose, x: V) -> V {
     p * x + p.translation.vector

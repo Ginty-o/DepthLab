@@ -101,10 +101,12 @@ impl Pairer {
 }
 #[derive(Default)]
 struct Stats {
+    blackout: Option<std::ops::Range<usize>>,
     fusion: super::fusion::Feed,
     view: Option<depthlab_stereo::View>,
     trajectory: super::navigation::Track,
     hybrid: bool,
+    auto: bool,
     quality: String,
     sampled: usize,
     markers: usize,
@@ -184,6 +186,7 @@ fn process(
     // Overlap CPU rectification of the next pair with current GPU readback.
     let model = m.clone();
     let (tx, prepared) = mpsc::sync_channel(1);
+    let auto = stats.lock().unwrap().auto;
     let hybrid = stats.lock().unwrap().hybrid && track;
     let cpu = thread::spawn(move || -> std::result::Result<(), String> {
         for pair in rx {
@@ -239,6 +242,7 @@ fn process(
         )
     });
     ready.send(())?;
+    let blackout = stats.lock().unwrap().blackout.clone();
     let mut zero = super::zero::Zero::default();
     let mut previous = None;
     let mut first = None;
@@ -249,11 +253,15 @@ fn process(
     let mut lost = tracker.lost;
 
     for (ordinal, at, id, tick, planes, dots, secondary) in prepared {
-        if rapid && !hybrid && matches!(ordinal, 0 | 8 | 16) {
+        if rapid && (!hybrid || auto) && matches!(ordinal, 0 | 8 | 16) {
             zero.observe(ordinal, tick, &control.recent_motion());
         }
         let mut estimate = depthlab_stereo::hybrid::Estimate::default();
-        let pts = gpu.borrowed(&m, &planes)?;
+        let pts = if blackout.as_ref().is_some_and(|r| r.contains(&ordinal)) {
+            Vec::new()
+        } else {
+            gpu.borrowed(&m, &planes)?
+        };
         control.processed();
         // The first packet can precede exposure settling. Never use it for view fit.
         let median = if first.is_some() && pts.len() >= 200 {
@@ -288,7 +296,7 @@ fn process(
             let cloud = depthlab_stereo::tracking::rectified(&m, &pts);
             let gyro = control.recent_motion();
             let from = previous.replace(tick);
-            let mut fix = if hybrid {
+            let mut fix = if hybrid && (!auto || nav.assist.locked()) {
                 let hint = from.map_or([0.; 3], |t| {
                     if nav.assist.map().is_empty() {
                         super::scan::gyro_step(&gyro, t, tick)
@@ -302,7 +310,7 @@ fn process(
             } else {
                 let spin = from.and_then(|t| zero.step(&gyro, t, tick));
                 estimate.used_gyro = spin.is_some();
-                tracker.markerless(&cloud, None, spin)
+                tracker.natural(&cloud, &planes, m.baseline as f32, spin)
             };
             if hybrid {
                 let sample = depthlab_stereo::hybrid::bridge::Sample {
@@ -364,7 +372,12 @@ fn process(
             };
         }
         if lit && track && tracker.accepted > 0 && (pts.len() < 4000 || median <= 0.) {
-            tracker.update(&[]);
+            if !hybrid || auto {
+                let spin = previous.and_then(|t| zero.step(&control.recent_motion(), t, tick));
+                tracker.missing(spin);
+            } else {
+                tracker.update(&[]);
+            }
             lost += 1;
             if hybrid {
                 estimate = nav
@@ -372,7 +385,7 @@ fn process(
                     .update(tick, &[], None, &control.recent_motion(), 0.);
             }
             stable = 0;
-            previous = None;
+            previous = (!hybrid || auto).then_some(tick);
             status = if tracker.failures >= 3 {
                 "Tracking lost · return to the previous view"
             } else {
@@ -537,6 +550,10 @@ fn process(
             }
         }
     }
+    println!(
+        "natural keys/features/flow/recoveries {:?}",
+        tracker.visual_stats()
+    );
     cpu.join().map_err(|_| "rectification worker panic")??;
     let map = worker.and_then(|w| {
         let skipped = w.skipped;
@@ -909,7 +926,22 @@ pub fn stress(root: &Path, path: &Path) -> Result<()> {
     Ok(())
 }
 pub fn audit(root: &Path, path: &Path, hybrid: bool, output: Option<&Path>) -> Result<()> {
+    audit_range(root, path, hybrid, output, None, false)
+}
+pub fn audit_range(
+    root: &Path,
+    path: &Path,
+    hybrid: bool,
+    output: Option<&Path>,
+    gap: Option<std::ops::Range<usize>>,
+    auto: bool,
+) -> Result<()> {
+    if gap.as_ref().is_some_and(|r| r.is_empty()) {
+        return Err("empty blackout".into());
+    }
     let stats = Shared::default();
+    stats.lock().unwrap().blackout = gap;
+    stats.lock().unwrap().auto = auto;
     stats.lock().unwrap().hybrid = hybrid;
     stats.lock().unwrap().far = 550.;
     run(
@@ -1055,6 +1087,7 @@ impl Live {
         {
             let mut s = stats.lock().unwrap();
             s.hybrid = project.hybrid;
+            s.auto = project.auto;
             if rapid || matches!(source, Source::Replay(_)) {
                 s.far = project.far;
             }
@@ -1236,7 +1269,12 @@ impl Live {
                         3..=9 => "Slide sideways 4–6 inches",
                         10..=16 => "Slowly arc around the object",
                         17..=22 => "Move closer, then back",
-                        23..=27 if self.stats.lock().unwrap().hybrid => {
+                        23..=27
+                            if {
+                                let s = self.stats.lock().unwrap();
+                                s.hybrid && !s.auto
+                            } =>
+                        {
                             "Pan to hide a few dots, then return"
                         }
                         23..=27 => "Pan slightly, keep a corner in view, then return",

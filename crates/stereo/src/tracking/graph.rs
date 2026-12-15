@@ -67,7 +67,7 @@ fn solve(initial: &[Pose], edges: &[Edge]) -> Result<Vec<Pose>> {
 pub struct Key {
     pub index: usize,
     pub pose: Pose,
-    points: Vec<V>,
+    pub(super) points: Vec<V>,
     reference: Reference,
 }
 impl Key {
@@ -106,11 +106,23 @@ fn revisit(p: &[Pose], i: usize, j: usize) -> bool {
             .iter()
             .any(|&x| dist(p[i], x) > dist(p[i], p[j]) + 30.)
 }
+/// First register keyframes against the previous fused model, then close loops.
+pub fn refine_model(keys: &mut [Key], poses: &mut [Pose]) -> Result<String> {
+    validate_span(keys, poses)?;
+    let model = super::model::refine(keys, poses)?;
+    let graph = refine(keys, poses, false)?;
+    Ok(format!("{model}\n{graph}"))
+}
 pub fn optimize(keys: &[Key], poses: &mut [Pose]) -> Result<String> {
     refine(keys, poses, false)
 }
 /// Retain the measured map as a trust region, even when the background dominates ICP.
 pub fn refine(keys: &[Key], poses: &mut [Pose], anchored: bool) -> Result<String> {
+    validate_span(keys, poses)?;
+    let p: Vec<_> = keys.iter().map(|k| k.pose).collect();
+    run_graph(keys, poses, anchored, p)
+}
+fn validate_span(keys: &[Key], poses: &[Pose]) -> Result<()> {
     if keys.len() < 3
         || keys.len() > 64
         || keys[0].index != 0
@@ -119,7 +131,9 @@ pub fn refine(keys: &[Key], poses: &mut [Pose], anchored: bool) -> Result<String
     {
         return Err("invalid keyframe span".into());
     }
-    let p: Vec<_> = keys.iter().map(|k| k.pose).collect();
+    Ok(())
+}
+fn run_graph(keys: &[Key], poses: &mut [Pose], anchored: bool, p: Vec<Pose>) -> Result<String> {
     let mut edges = vec![];
     let mut loops = 0;
     let mut pairs = vec![];
@@ -304,7 +318,12 @@ fn geometric_return() {
             scene.iter().map(|p| p - V::z() * z).collect(),
         ));
     }
+    let mut modeled = poses.clone();
     let report = optimize(&keys, &mut poses).unwrap();
+    let tested = refine_model(&mut keys, &mut modeled).unwrap();
+    assert!(tested.contains("model accepted"));
+    assert_eq!(modeled[0], Pose::identity());
+    assert!(dist(modeled[0], modeled[8]) < 0.5);
     println!("{report}");
     assert!(report.contains("applied true"));
     assert_eq!(poses[0], Pose::identity());

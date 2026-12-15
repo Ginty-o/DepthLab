@@ -121,3 +121,7 @@ depthlab-studio-markerless.exe --mesh TAKE.dlfr trial.ply
 python scripts/markerless-report.py trial.csv --reference trial.poses.csv
 python scripts/regress-tracking.py 1200 trial.csv --finish trial.poses.csv
 ```
+
+## E123 - D17.7 through D17.15
+
+Markerless remains the default. Choose Auto to detect stickers opportunistically or Marker assist for a prepared scene. An established marker map can block fusion if measurements conflict. Use a single take in Auto. In offline detail inspection enable trajectory optimization and Refine against earlier surfaces for a markerless project. See [D17](d17.md) for CLI, coverage and recovery limitations.

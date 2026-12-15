@@ -247,3 +247,7 @@ Use the supplied KiCad assembly as a nominal comparison. Do not fit scale, infer
 ## E121 - Markerless IR tracking
 
 Keep surface tracking independent of both sticker detection and factory-board calibration. Use aligned gyro as a weak rotation prior after checking geometry. Never count an inertial extrapolation as a measurement. Prefer a 0.004 relative weight to 0.035 based on E118 replay. Preserve marker assist as a separate opt-in and compare after solving. Track scheduled availability, usable coverage, and pose disagreement separately. Do not advance the accuracy claim on the strength of coverage.
+
+## E123 - D17.7 through D17.15
+
+Retain independent depth validation and all nominal slots even when the active interval overlaps initial illumination settling. Preserve natural tracking as the default and offer Auto explicitly. Keep model refinement opt-in until return errors are measured on independent fixtures.

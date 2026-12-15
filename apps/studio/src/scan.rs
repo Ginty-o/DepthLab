@@ -115,7 +115,7 @@ pub fn reconstruct(
             let Some(p) = pairs.accept(f)? else {
                 return Ok(());
             };
-            if !hybrid && window.start >= 35 {
+            if (!hybrid || project.auto) && window.start >= 35 {
                 zero.observe(rows.len(), p.left.tick, &gyro);
             }
             if !window.contains(&rows.len()) {
@@ -124,7 +124,7 @@ pub fn reconstruct(
             }
             let planes = model.prepare(&p.left.data, &p.right.data)?;
             // Match the live Rapid pose solver. Reserve detailed stereo for fusion.
-            let live_depth = !hybrid && window.start >= 35;
+            let live_depth = (!hybrid || project.auto) && window.start >= 35;
             let pts = if live_depth {
                 if pose_gpu.is_none() {
                     pose_gpu = Some(Preview::with_slopes(true)?);
@@ -138,7 +138,7 @@ pub fn reconstruct(
                 let cloud = rectified(&model, &pts);
                 let t = p.left.tick;
                 let from = last.replace(t);
-                let fix = if hybrid {
+                let fix = if hybrid && (!project.auto || journal.nav.assist.locked()) {
                     let rotation = from.map_or([0.; 3], |start| {
                         if journal.nav.assist.map().is_empty() {
                             gyro_step(&gyro, start, t)
@@ -151,7 +151,7 @@ pub fn reconstruct(
                     tracker.guided(&cloud, None, rotation)
                 } else {
                     let spin = from.and_then(|start| zero.step(&gyro, start, t));
-                    tracker.markerless(&cloud, None, spin)
+                    tracker.natural(&cloud, &planes, model.baseline as f32, spin)
                 };
                 row = fix
                     .as_ref()
@@ -191,8 +191,14 @@ pub fn reconstruct(
                 }
             } else if tracker.accepted > 0 {
                 row = "lost,0,,,,,,,,".into();
-                tracker.update(&[]);
-                last = None;
+                if !hybrid || project.auto {
+                    let spin = last.and_then(|t| zero.step(&gyro, t, p.left.tick));
+                    tracker.missing(spin);
+                    last = Some(p.left.tick);
+                } else {
+                    tracker.update(&[]);
+                    last = None;
+                }
             }
             rows.push((p.left.id, p.left.tick, pts.len(), row));
             Ok(())

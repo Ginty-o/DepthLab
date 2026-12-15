@@ -1,7 +1,7 @@
 //! No images, dot detections or assisted poses. The surface lives in world space.
 use super::*;
 
-fn terrain() -> Vec<V> {
+pub(super) fn terrain() -> Vec<V> {
     (90..226)
         .flat_map(|y| {
             (246..522).map(move |x| {

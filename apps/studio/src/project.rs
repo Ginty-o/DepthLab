@@ -20,6 +20,7 @@ pub struct Project {
     pub far: f32,
     pub gyro: bool,
     pub hybrid: bool,
+    pub auto: bool,
 }
 impl Default for Project {
     fn default() -> Self {
@@ -30,6 +31,7 @@ impl Default for Project {
             far: 550.,
             gyro: true,
             hybrid: false,
+            auto: false,
         }
     }
 }
@@ -46,10 +48,17 @@ impl Project {
         Ok(())
     }
     pub fn save(&self, path: &Path) -> Result<()> {
-        let mut text = format!(
-            "DLPROJECT2 {} {} {} {}\n",
-            self.voxel, self.far, self.gyro, self.hybrid
-        );
+        let mut text = if self.auto {
+            format!(
+                "DLPROJECT3 {} {} {} true true\n",
+                self.voxel, self.far, self.gyro
+            )
+        } else {
+            format!(
+                "DLPROJECT2 {} {} {} {}\n",
+                self.voxel, self.far, self.gyro, self.hybrid
+            )
+        };
         for p in &self.takes {
             if p.parent() != path.parent() {
                 return Err("project and takes must share a directory".into());
@@ -74,9 +83,10 @@ impl Project {
             .ok_or("empty project")?
             .split_whitespace()
             .collect();
-        let (size, far, gyro, hybrid) = match parts[..] {
-            ["DLPROJECT1", s, f, g] => (s, f, g, false),
-            ["DLPROJECT2", s, f, g, h] => (s, f, g, h.parse()?),
+        let (size, far, gyro, hybrid, auto) = match parts[..] {
+            ["DLPROJECT1", s, f, g] => (s, f, g, false, false),
+            ["DLPROJECT2", s, f, g, h] => (s, f, g, h.parse()?, false),
+            ["DLPROJECT3", s, f, g, h, a] => (s, f, g, h.parse()?, a.parse()?),
             _ => return Err("unknown project".into()),
         };
         let mut p = Self {
@@ -86,8 +96,10 @@ impl Project {
             far: far.parse()?,
             gyro: gyro.parse()?,
             hybrid,
+            auto,
         };
-        if !(0.5..=4.).contains(&p.voxel) || !(150. ..=1000.).contains(&p.far) {
+        if (auto && !hybrid) || !(0.5..=4.).contains(&p.voxel) || !(150. ..=1000.).contains(&p.far)
+        {
             return Err("invalid project settings".into());
         }
         for name in lines {
@@ -110,6 +122,7 @@ mod tests {
         let path = std::env::temp_dir().join(format!("depthlab-{}.dlproj", std::process::id()));
         let mut p = Project {
             hybrid: true,
+            auto: true,
             ..Default::default()
         };
         p.add(&path.with_file_name("take one.dlfr")).unwrap();
@@ -117,10 +130,15 @@ mod tests {
         p.save(&path).unwrap();
         let q = Project::load(&path).unwrap();
         assert_eq!(p.takes, q.takes);
-        assert!(q.hybrid);
+        assert!(q.hybrid && q.auto);
         assert!(p.save(&path).is_err());
         std::fs::write(&path, "DLPROJECT1 1 550 true\ntake one.dlfr\n").unwrap();
         assert!(!Project::load(&path).unwrap().hybrid);
+        std::fs::write(&path, "DLPROJECT2 1 550 true true\ntake one.dlfr\n").unwrap();
+        let old = Project::load(&path).unwrap();
+        assert!(old.hybrid && !old.auto);
+        std::fs::write(&path, "DLPROJECT3 1 550 true false true\ntake one.dlfr\n").unwrap();
+        assert!(Project::load(&path).is_err());
         std::fs::remove_file(path).unwrap();
     }
 }
