@@ -86,3 +86,7 @@ The guide can track a partial grid for display. Shared calibration validation re
 ## E89 · [DepthLab Studio](studio.md)
 
 apps/studio owns the desktop UI, capture guard and bounded review cache. Existing SDK owns USB acquisition, native recording and validation. The guide and CLI remain separate.
+
+## E90 · [Stationary stereo](stereo.md)
+
+crates/stereo owns rectification, correspondence, left-camera triangulation and PLY. Studio depth.rs reads native frames independently from the review cache. viewport.rs handles viewing and measurement.

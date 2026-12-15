@@ -139,3 +139,7 @@ Owner requires the full board in every camera. Supersede E87 partial acceptance.
 ## E89 · [DepthLab Studio](studio.md)
 
 Start app development using FAST and skip further calibration trials. Preserve 40 markers per camera. E86 geometry is close enough for development. See the comparison in the linked handoff.
+
+## E90 · [Stationary stereo](stereo.md)
+
+Start with single-pair CPU matching to test geometry offline. Use the verified bounded optical trial for new captures. Keep wireless geometry, motion and surface fusion separate.

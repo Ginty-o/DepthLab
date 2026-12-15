@@ -8,3 +8,6 @@ publish.workspace = true
 depthlab-usb = { path = "../../crates/usb" }
 eframe = { version = "0.37", default-features = false, features = ["glow", "default_fonts", "x11"] }
 zune-jpeg = "0.5.15"
+depthlab-stereo = {path="../../crates/stereo"}
+depthlab-calibration={path="../../crates/calibration"}
+png="0.18.1"

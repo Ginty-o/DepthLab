@@ -17,6 +17,12 @@ pub fn trial(name: &str) -> Result<()> {
     run(light, None, Profile::Reference)
 }
 
+/// Supervised stationary IR capture with the existing monitored optical trial.
+pub fn ir_pair_burst(dir: &std::path::Path) -> Result<()> {
+    std::fs::create_dir(dir)?;
+    run(Light::Infrared, Some(dir), Profile::Reference)
+}
+
 pub fn white_chart(dir: &std::path::Path) -> Result<()> {
     white_at(dir, "3000")
 }

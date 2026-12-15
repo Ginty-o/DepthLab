@@ -377,11 +377,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "depthlab-stereo"
+version = "0.1.0"
+dependencies = [
+ "depthlab-calibration",
+ "nalgebra",
+]
+
+[[package]]
 name = "depthlab-studio"
 version = "0.1.0"
 dependencies = [
+ "depthlab-calibration",
+ "depthlab-stereo",
  "depthlab-usb",
  "eframe",
+ "png",
  "zune-jpeg",
 ]
 

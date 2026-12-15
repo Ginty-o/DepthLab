@@ -1,0 +1,223 @@
+//! CPU depth buffer for inspecting native left-camera coordinates.
+use depthlab_stereo::Point;
+use eframe::egui::*;
+use std::path::Path;
+pub struct Scene {
+    pub points: Vec<Point>,
+    center: Vec3d,
+    span: f32,
+    yaw: f32,
+    pitch: f32,
+    zoom: f32,
+    pan: Vec2,
+    mode: usize,
+    size: usize,
+    clip: f32,
+    perspective: bool,
+    picks: Vec<usize>,
+    ids: Vec<usize>,
+    image: Option<TextureHandle>,
+    dirty: bool,
+    message: String,
+}
+type Vec3d = [f32; 3];
+fn quantiles(points: &[Point], k: usize) -> [f32; 3] {
+    let mut v: Vec<_> = points.iter().map(|p| p.xyz[k]).collect();
+    v.sort_unstable_by(f32::total_cmp);
+    [2, 50, 98].map(|q| v[q * v.len() / 100])
+}
+impl Scene {
+    pub fn new(points: Vec<Point>) -> Self {
+        let q = [0, 1, 2].map(|k| quantiles(&points, k));
+        let span = (q[0][2] - q[0][0]).max((q[1][2] - q[1][0]) * 1.45).max(10.);
+        Self {
+            points,
+            center: q.map(|x| x[1]),
+            span,
+            yaw: 0.18,
+            pitch: -0.12,
+            zoom: 1.,
+            pan: Vec2::ZERO,
+            mode: 0,
+            size: 2,
+            clip: 1000.,
+            perspective: false,
+            picks: vec![],
+            ids: vec![],
+            image: None,
+            dirty: true,
+            message: String::new(),
+        }
+    }
+    fn color(&self, p: Point) -> Color32 {
+        if self.mode == 2 {
+            return Color32::from_gray(p.intensity.saturating_mul(6));
+        }
+        let t = if self.mode == 0 {
+            0.5 + (self.center[2] - p.xyz[2]) / (self.span * 0.45)
+        } else {
+            (p.confidence - 0.72) / 0.28
+        };
+        let stops = [
+            [53., 74., 175.],
+            [35., 163., 217.],
+            [46., 222., 180.],
+            [243., 221., 112.],
+            [251., 133., 77.],
+        ];
+        let f = t.clamp(0., 0.9999) * 4.;
+        let i = f as usize;
+        let shade = 0.69 + 0.31 * ((p.confidence - 0.72) / 0.28);
+        let c = [0, 1, 2]
+            .map(|k| ((stops[i][k] + (stops[i + 1][k] - stops[i][k]) * f.fract()) * shade) as u8);
+        Color32::from_rgb(c[0], c[1], c[2])
+    }
+    pub fn render(&mut self, w: usize, h: usize) -> ColorImage {
+        let mut img = ColorImage::filled([w, h], Color32::from_rgb(9, 16, 24));
+        self.ids = vec![usize::MAX; w * h];
+        let mut zbuf = vec![f32::INFINITY; w * h];
+        let (s, c) = self.yaw.sin_cos();
+        let (a, b) = self.pitch.sin_cos();
+        let scale = (w as f32).min(h as f32 * 1.45) * self.zoom * 0.72 / self.span;
+        for (i, &p) in self.points.iter().enumerate() {
+            if p.xyz[2] > self.clip {
+                continue;
+            }
+            let [x, y, z] = [0, 1, 2].map(|k| p.xyz[k] - self.center[k]);
+            let u = c * x + s * z;
+            let v = c * z - s * x;
+            let depth = a * y + b * v;
+            let f = if self.perspective {
+                scale / (1. + depth / (self.span * 2.)).max(0.25)
+            } else {
+                scale
+            };
+            let px = (w as f32 * 0.5 - u * f + self.pan.x).round() as i32;
+            let py = (h as f32 * 0.5 - (b * y - a * v) * f + self.pan.y).round() as i32;
+            if px < 0 || py < 0 || px as usize + self.size > w || py as usize + self.size > h {
+                continue;
+            }
+            let color = self.color(p);
+            for j in 0..self.size {
+                for k in 0..self.size {
+                    let pos = (py as usize + j) * w + px as usize + k;
+                    if depth < zbuf[pos] {
+                        zbuf[pos] = depth;
+                        self.ids[pos] = i;
+                        img.pixels[pos] = color;
+                    }
+                }
+            }
+        }
+        img
+    }
+    pub fn ui(&mut self, ui: &mut Ui, base: &Path) {
+        ui.horizontal_wrapped(|ui| {
+            for (i, label) in ["Depth", "Match score", "Intensity"].iter().enumerate() {
+                self.dirty |= ui.selectable_value(&mut self.mode, i, *label).changed();
+            }
+            self.dirty |= ui.checkbox(&mut self.perspective, "Perspective").changed();
+            if ui.button("Reset").clicked() {
+                self.yaw = 0.;
+                self.pitch = 0.;
+                self.zoom = 1.;
+                self.pan = Vec2::ZERO;
+                self.clip = 1000.;
+                self.picks.clear();
+                self.dirty = true;
+            }
+            if ui.button("Export full PLY").clicked() {
+                self.message = match depthlab_stereo::export(base, &self.points) {
+                    Ok(()) => format!("Saved {}", base.display()),
+                    Err(e) => e.to_string(),
+                };
+            }
+        });
+        ui.horizontal(|ui| {
+            self.dirty |= ui
+                .add(Slider::new(&mut self.size, 1..=5).text("Point size"))
+                .changed();
+            self.dirty |= ui
+                .add(Slider::new(&mut self.clip, 150.0..=1000.).text("Far clip"))
+                .changed();
+            ui.colored_label(super::MINT, format!("{} points", self.points.len()));
+        });
+        let (rect, response) = ui.allocate_exact_size(
+            vec2(
+                ui.available_width(),
+                (ui.available_height() - 86.).max(100.),
+            ),
+            Sense::click_and_drag(),
+        );
+        let delta = response.drag_delta();
+        if response.dragged_by(PointerButton::Primary) {
+            self.yaw -= delta.x * 0.008;
+            self.pitch = (self.pitch + delta.y * 0.008).clamp(-1.56, 1.56);
+            self.dirty = true;
+        }
+        if response.dragged_by(PointerButton::Secondary) {
+            self.pan += delta;
+            self.dirty = true;
+        }
+        if response.hovered() {
+            let scroll = ui.input(|i| i.smooth_scroll_delta.y);
+            if scroll != 0. {
+                self.zoom = (self.zoom * (scroll * 0.002).exp()).clamp(0.2, 10.);
+                self.dirty = true;
+            }
+        }
+        let [w, h] = [rect.width(), rect.height()].map(|v| v.clamp(1., 2048.) as usize);
+        if self.dirty || self.image.as_ref().is_none_or(|t| t.size() != [w, h]) {
+            let img = self.render(w, h);
+            self.image = Some(ui.ctx().load_texture("depth", img, TextureOptions::NEAREST));
+            self.dirty = false;
+        }
+        ui.painter().image(
+            self.image.as_ref().unwrap().id(),
+            rect,
+            Rect::from_min_max(Pos2::ZERO, pos2(1., 1.)),
+            Color32::WHITE,
+        );
+        if response.clicked()
+            && let Some(pos) = response.interact_pointer_pos()
+        {
+            let xy = (pos - rect.min) / rect.size();
+            let idx = (xy.y * h as f32) as usize * w + (xy.x * w as f32) as usize;
+            if let Some(&i) = self.ids.get(idx)
+                && i != usize::MAX
+            {
+                if self.picks.len() == 2 {
+                    self.picks.clear()
+                }
+                self.picks.push(i);
+            }
+        }
+        let mut marks = vec![];
+        for &pick in &self.picks {
+            if let Some(idx) = self.ids.iter().position(|x| *x == pick) {
+                let pos = rect.min
+                    + rect.size() * vec2((idx % w) as f32 / w as f32, (idx / w) as f32 / h as f32);
+                ui.painter().circle_stroke(pos, 6., (2., Color32::WHITE));
+                marks.push(pos);
+            }
+        }
+        if let [a, b] = marks[..] {
+            ui.painter().line_segment([a, b], (1., Color32::WHITE));
+        }
+        ui.small("Drag to orbit    /    Right-drag to pan    /    Wheel to zoom    /    Click two points to measure");
+        if let [a, b] = self.picks[..] {
+            let d = [0, 1, 2]
+                .map(|k| (self.points[a].xyz[k] - self.points[b].xyz[k]).powi(2))
+                .iter()
+                .sum::<f32>()
+                .sqrt();
+            ui.colored_label(super::MINT, format!("Distance {d:.2} native units"));
+        } else {
+            ui.label(format!(
+                "Median Z {:.1} native units    ·    Single pair    ·    No surface fusion",
+                self.center[2]
+            ));
+        }
+        ui.small(&self.message);
+    }
+}

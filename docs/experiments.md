@@ -466,3 +466,7 @@ Offline workspace tests, Clippy and release build passed. E82 C and E83 B return
 ## E89 · [DepthLab Studio](studio.md)
 
 Replayed six existing recordings in Studio covering DLFR0001 and USB and direct Wi-Fi DLFR0002. Observed camera switching and playback on E81 W2. No scanner operation or firmware changes. Live Studio recording awaits verification.
+
+## E90 · [Stationary stereo](stereo.md)
+
+Used E86 poses for alignment and two independent saved IR bursts for dense reconstruction. Inspected the Studio cloud, reduced periodic depth artifacts, verified blank rejection. Offline checks and reproduction are in the stereo notes.

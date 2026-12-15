@@ -1,5 +1,7 @@
 # DepthLab Studio · Acquisition and review
 
+See [stationary 3D](stereo.md) for the E90 IR snapshot, geometry and exports. The ambient control remains separate.
+
 ## Running the development build
 
 From the DepthLab root on Windows, run the following commands.

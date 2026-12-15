@@ -1,5 +1,7 @@
 mod capture;
+mod depth;
 mod review;
+mod viewport;
 use eframe::egui::*;
 use review::Take;
 use std::{
@@ -30,6 +32,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             )
         }
         return Ok(());
+    }
+    if std::env::args_os().len() > 1 {
+        return depth::cli(&root, &std::env::args().skip(1).collect::<Vec<_>>());
     }
     let options = eframe::NativeOptions {
         viewport: ViewportBuilder::default()
@@ -87,6 +92,9 @@ struct Studio {
     play: Option<Instant>,
     texture: Option<TextureHandle>,
     recording: bool,
+    ir: bool,
+    scene: Option<viewport::Scene>,
+    building: Option<thread::JoinHandle<Result<Vec<depthlab_stereo::Point>, String>>>,
 }
 const MINT: Color32 = Color32::from_rgb(97, 225, 191);
 const MUTED: Color32 = Color32::from_rgb(159, 179, 197);
@@ -96,7 +104,10 @@ impl Studio {
         if self.job.is_some() {
             return;
         }
+        self.scene = None;
         self.recording = path.is_none();
+        let ir = self.ir;
+        self.ir = false;
         self.message = if self.recording {
             "Checking USB, recording and verifying shutdown…"
         } else {
@@ -113,13 +124,31 @@ impl Studio {
         self.job = Some(thread::spawn(move || {
             let file = match path {
                 Some(p) => p,
-                None => capture::usb(&root, seconds).map_err(|e| e.to_string())?,
+                None => capture::usb(&root, seconds, ir).map_err(|e| e.to_string())?,
             };
             let take = Take::open(&file).map_err(|e| e.to_string())?;
             Ok((file, take))
         }));
     }
     fn poll(&mut self, ctx: &Context) {
+        if let Some(task) = &self.building {
+            ctx.request_repaint_after(Duration::from_millis(30));
+            if task.is_finished() {
+                match self
+                    .building
+                    .take()
+                    .unwrap()
+                    .join()
+                    .unwrap_or_else(|_| Err("Stereo worker failed".into()))
+                {
+                    Ok(p) => {
+                        self.scene = Some(viewport::Scene::new(p));
+                        self.message.clear();
+                    }
+                    Err(e) => self.message = e,
+                }
+            }
+        }
         if self.job.is_none() {
             return;
         }
@@ -139,6 +168,20 @@ impl Studio {
         {
             Ok((p, t)) => {
                 self.files = library(&self.root.join("local"));
+                if p.file_stem()
+                    .is_some_and(|s| s.to_string_lossy().starts_with("IR-"))
+                {
+                    self.index = t.cameras[0]
+                        .iter()
+                        .enumerate()
+                        .max_by_key(|(_, v)| {
+                            v.pixels
+                                .windows(2)
+                                .map(|p| u64::from(p[0].abs_diff(p[1])))
+                                .sum::<u64>()
+                        })
+                        .map_or(0, |x| x.0);
+                }
                 self.path = p;
                 self.take = Some(t);
                 self.message.clear();
@@ -187,17 +230,28 @@ impl Studio {
         ui.separator();
         ui.add_space(12.);
         ui.label(RichText::new("USB CAPTURE").strong().color(MUTED));
-        ui.label("Ambient light  /  IMU on");
-        ui.horizontal(|ui| {
-            for s in [3, 5] {
-                ui.selectable_value(&mut self.seconds, s, format!("{s} seconds"));
-            }
-        });
-        ui.add_space(6.);
-        ui.label(format!(
-            "Allow about {} MB. Stops automatically.",
-            self.seconds * 150
-        ));
+        if ui
+            .checkbox(&mut self.ir, "IR snapshot · brief dot pattern")
+            .changed()
+        {
+            self.ready = false;
+            self.seconds = 3;
+        }
+        if self.ir {
+            ui.label("Stationary matte target. Clear light path. Stay behind scanner. No IMU.");
+        } else {
+            ui.label("Ambient light  /  IMU on");
+            ui.horizontal(|ui| {
+                for s in [3, 5] {
+                    ui.selectable_value(&mut self.seconds, s, format!("{s} seconds"));
+                }
+            });
+            ui.add_space(6.);
+            ui.label(format!(
+                "Allow about {} MB. Stops automatically.",
+                self.seconds * 150
+            ));
+        }
         ui.checkbox(
             &mut self.ready,
             "EXStar closed, vents clear, fan audible. I’m monitoring.",
@@ -207,9 +261,13 @@ impl Studio {
             .add_enabled(
                 self.ready,
                 Button::new(
-                    RichText::new("Record USB take")
-                        .strong()
-                        .color(Color32::BLACK),
+                    RichText::new(if self.ir {
+                        "Capture IR burst"
+                    } else {
+                        "Record USB take"
+                    })
+                    .strong()
+                    .color(Color32::BLACK),
                 )
                 .fill(MINT)
                 .min_size(vec2(205., 36.)),
@@ -234,9 +292,46 @@ impl Studio {
             });
             return;
         };
+        if let Some(scene) = &mut self.scene {
+            let back = ui
+                .horizontal(|ui| {
+                    let b = ui.button("Camera review").clicked();
+                    ui.heading(format!("Stereo cloud    /    Pair {}", self.index + 1));
+                    b
+                })
+                .inner;
+            scene.ui(
+                ui,
+                &self
+                    .path
+                    .with_extension(format!("pair-{}.ply", self.index + 1)),
+            );
+            if back {
+                self.scene = None;
+            }
+            return;
+        }
+        if self.building.is_some() {
+            ui.spinner();
+            ui.label("Rectifying stereo and checking matches…");
+            return;
+        }
+        if !self.message.is_empty() {
+            ui.colored_label(Color32::LIGHT_RED, &self.message);
+        }
         ui.horizontal(|ui| {
             ui.heading(self.path.file_stem().unwrap().to_string_lossy().as_ref());
             ui.colored_label(MINT, format!("  {}   /   Camera review", t.source));
+            if t.source != "Wi-Fi" && ui.button("Build 3D from stereo pair").clicked() {
+                self.play = None;
+                self.message.clear();
+                let path = self.path.clone();
+                let root = self.root.clone();
+                let index = self.index;
+                self.building = Some(thread::spawn(move || {
+                    depth::cloud(&root, &path, index).map_err(|e| e.to_string())
+                }));
+            }
         });
         ui.add_space(8.);
         ui.horizontal(|ui| {
@@ -365,7 +460,7 @@ impl eframe::App for Studio {
                     ui.label(RichText::new("DEPTHLAB").size(22.).strong().color(MINT));
                     ui.label(RichText::new("Studio").size(22.));
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        ui.colored_label(MUTED, "EINSTAR 2    /    Acquisition    ·    01");
+                        ui.colored_label(MUTED, "EINSTAR 2    /    Stereo    ·    02");
                     });
                 });
                 ui.add_space(8.);
@@ -378,7 +473,10 @@ impl eframe::App for Studio {
                             ui.set_min_height(ui.available_height() - 4.);
                             ui.vertical(|ui| {
                                 ui.set_width(214.);
-                                ui.add_enabled_ui(self.job.is_none(), |ui| self.sidebar(ui));
+                                ui.add_enabled_ui(
+                                    self.job.is_none() && self.building.is_none(),
+                                    |ui| self.sidebar(ui),
+                                );
                             });
                         });
                     ui.add_space(5.);

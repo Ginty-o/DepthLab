@@ -1,6 +1,10 @@
 # Handoff · 2026-12-15
 
-## Current handoff • E89
+## Current handoff • E90
+
+[Single-pair stereo](stereo.md) works on saved IR data. Verify a supervised stationary USB scan before moving to tracking. No laser, Wi-Fi geometry or firmware changes.
+
+## Previous handoff • E89
 
 [Studio](studio.md) starts the desktop app. Offline session review works. New Studio USB recording awaits live verification. Next build native single-pair stereo geometry.
 

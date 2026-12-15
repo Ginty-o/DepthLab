@@ -5,7 +5,7 @@ use std::{
     process::Command,
     time::{SystemTime, UNIX_EPOCH},
 };
-pub fn usb(root: &Path, seconds: u64) -> Result<PathBuf> {
+pub fn usb(root: &Path, seconds: u64, ir: bool) -> Result<PathBuf> {
     if !matches!(seconds, 3 | 5) {
         return Err("Choose 3 or 5 seconds".into());
     }
@@ -25,6 +25,18 @@ pub fn usb(root: &Path, seconds: u64) -> Result<PathBuf> {
         return Err(String::from_utf8_lossy(&output.stderr).to_string().into());
     }
     let stamp = SystemTime::now().duration_since(UNIX_EPOCH)?.as_millis();
+    if ir {
+        #[cfg(windows)]
+        {
+            let dir = root.join("local").join(format!("IR-{stamp}"));
+            depthlab_usb::optics::ir_pair_burst(&dir)?;
+            let dest = dir.with_extension("dlfr");
+            depthlab_usb::recording::import(std::fs::File::open(dir.join("ep83.bin"))?, &dest)?;
+            return Ok(dest);
+        }
+        #[cfg(not(windows))]
+        return Err("IR capture requires Windows".into());
+    }
     let dest = root.join("local").join(format!("take-{stamp}.dlfr"));
     session::record(session::Link::Usb, seconds, &dest)?.verify()?;
     Ok(dest)
@@ -35,6 +47,6 @@ mod tests {
     use super::*;
     #[test]
     fn unsupported_duration_never_opens_device() {
-        assert!(usb(Path::new("."), 6).is_err());
+        assert!(usb(Path::new("."), 6, false).is_err());
     }
 }
