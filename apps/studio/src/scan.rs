@@ -44,6 +44,11 @@ pub fn reconstruct(
     for suffix in [
         "ply",
         "poses.csv",
+        "geometry.csv",
+        "poses.landmarks.csv",
+        "poses.tracking.csv",
+        "consistent.ply",
+        "consistent.png",
         "png",
         "largest.ply",
         "largest.png",
@@ -60,6 +65,7 @@ pub fn reconstruct(
     let mut map = Volume::new(project.voxel)?;
     let mut all = vec![];
     let mut hybrid = false;
+    let mut journal = super::trajectory::Journal::default();
     let mut constraints = std::collections::HashMap::new();
     for (part, path) in project.takes.iter().enumerate() {
         tracker.new_take();
@@ -111,27 +117,53 @@ pub fn reconstruct(
                 rows.push((p.left.id, p.left.tick, 0, "control,0,,,,,,,,".to_string()));
                 return Ok(());
             }
-            let pts = gpu.compute(&model, &p.left.data, &p.right.data)?;
+            let planes = model.prepare(&p.left.data, &p.right.data)?;
+            let pts = gpu.borrowed(&model, &planes)?;
             let mut row = "weak,0,,,,,,,,".to_string();
             if pts.len() >= 4000 {
                 let cloud = rectified(&model, &pts);
-                let rotation = last.map_or([0.; 3], |start| gyro_step(&gyro, start, p.left.tick));
-                last = Some(p.left.tick);
-                if let Some(fix) = tracker.guided(&cloud, Some(&map), rotation) {
-                    if hybrid {
-                        constraints.insert(p.left.tick, tracker.constraint().0);
+                let t = p.left.tick;
+                let rotation = last.map_or([0.; 3], |start| {
+                    if hybrid && !journal.nav.assist.map().is_empty() {
+                        depthlab_stereo::hybrid::rotation(&gyro, start, t)
+                            .map(Into::into)
+                            .unwrap_or_default()
+                    } else {
+                        gyro_step(&gyro, start, t)
                     }
+                });
+                last = Some(t);
+                let fix = tracker.guided(&cloud, (!hybrid).then_some(&map), rotation);
+                row = fix
+                    .as_ref()
+                    .map_or_else(|| "lost,0,,,,,,,,".into(), super::trajectory::row);
+                if hybrid {
+                    constraints.insert(t, tracker.constraint().0);
+                    let sample = depthlab_stereo::hybrid::bridge::Sample {
+                        tick: t,
+                        geo: fix.as_ref().map(|f| (f.pose, f.rms)),
+                        anchor: None,
+                        dots: depthlab_stereo::markers::rapid(&model, &p.left.data, &p.right.data),
+                        extra: depthlab_stereo::markers::oblique(
+                            &model,
+                            &p.left.data,
+                            &p.right.data,
+                        ),
+                    };
+                    let (n, g) = (sample.dots.len(), fix.is_some());
+                    let (accepted, e) = journal.nav.step(
+                        &mut tracker,
+                        &cloud,
+                        sample,
+                        &gyro,
+                        fix,
+                        (&planes, model.baseline as f32),
+                    );
+                    journal.record(t, n, g, e, accepted);
+                } else if let Some(fix) = fix {
                     let filtered: Vec<_> =
                         cloud.into_iter().filter(|p| p.z <= project.far).collect();
                     map.integrate(fix.pose, &filtered)?;
-                    let t = fix.pose.translation.vector;
-                    let q = fix.pose.rotation.quaternion();
-                    row = format!(
-                        "ok,{},{},{},{},{},{},{},{},{}",
-                        fix.support, fix.rms, t.x, t.y, t.z, q.i, q.j, q.k, q.w
-                    );
-                } else {
-                    row = "lost,0,,,,,,,,".into()
                 }
             } else if tracker.accepted > 0 {
                 row = "lost,0,,,,,,,,".into();
@@ -214,7 +246,7 @@ pub fn reconstruct(
     drop(csv);
     if hybrid {
         let take = &project.takes[0];
-        super::hybrid::run(root, take, Some(&raw), &poses, project.gyro, false)?;
+        journal.save(&raw, &poses)?;
         let recovered = out.with_extension("recovered.csv");
         let anchors = std::fs::read_to_string(&poses)?;
         let text = if project.gyro
@@ -229,7 +261,7 @@ pub fn reconstruct(
         } else {
             anchors
         };
-        if text != std::fs::read_to_string(&raw)? {
+        {
             let (rebuilt, accepted) = reintegrate(
                 take,
                 &text,
@@ -237,7 +269,7 @@ pub fn reconstruct(
                 &mut gpu,
                 project.voxel,
                 project.far,
-                false,
+                true,
             )?;
             map = rebuilt;
             if accepted > total {
@@ -245,7 +277,7 @@ pub fn reconstruct(
             }
             tracker.lost = text
                 .lines()
-                .filter(|r| r.split(',').nth(3) == Some("lost"))
+                .filter(|r| matches!(r.split(',').nth(3), Some("lost" | "weak")))
                 .count();
             tracker.accepted = accepted;
         }
@@ -258,6 +290,16 @@ pub fn reconstruct(
         tracker.offset_recoveries,
         tracker.bridged
     );
+    if hybrid {
+        let clean = map.mesh(&model);
+        if !clean.faces.is_empty() {
+            clean.save(&out.with_extension("consistent.ply"))?;
+            let mut scene = render(clean);
+            scene.scanner_view(model.view(depthlab_stereo::tracking::Pose::identity()));
+            super::depth::save_image(&mut scene, &out.with_extension("consistent.png"))?;
+        }
+        map.include_all_views();
+    }
     let mesh = map.mesh(&model);
     let msg = format!(
         "{} tracked / {} lost / {} excluded · {} triangles · {}",

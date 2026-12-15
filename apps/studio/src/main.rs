@@ -13,6 +13,7 @@ mod project;
 mod recover;
 mod review;
 mod scan;
+mod trajectory;
 mod viewport;
 use eframe::egui::*;
 use review::Take;

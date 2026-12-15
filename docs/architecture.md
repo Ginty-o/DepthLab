@@ -153,3 +153,7 @@ The stereo bridge owns correspondence, relative gyro and geometry checks and bou
 ## E116 · D13.11 physical evaluation
 
 Studio buffers per-frame live pose, match count, conflict and short-recovery indicators alongside timing. Extended CSV is written after acquisition. scripts/score-tracking.py uses the no-preview 30-second RapidFill schedule and validates IDs and ticks across stages.
+
+## D14 · Measured pose feedback
+
+Studio live.rs and single-take scan.rs call stereo/hybrid::navigate::Navigator with borrowed rectified planes. It owns Assist and a temporal stereo patch bank. Accepted observations feed Tracker::anchor. Studio trajectory.rs journals the depth solution before correction and separately publishes the measured trajectory. Visibility checks use separated depth images only during offline mesh extraction. See d14.md for thresholds and evidence boundaries.

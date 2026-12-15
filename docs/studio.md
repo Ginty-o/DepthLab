@@ -92,3 +92,7 @@ See [Test B](hybrid.md#e112--test-b) for offline marker-only and matched-pose me
 ## E115 · D13 replay and recovery
 
 [Recovery and optional mesh commands](recovery.md) describe the live fallback, single-take automatic Finish and offline alternatives. New hardware validation is pending.
+
+## D14 · Replay and Finish
+
+With Marker assist enabled on one USB RapidFill take, Finish now produces a measured trajectory, landmarks, a decision trace and an optional .consistent.ply and .consistent.png beside the full output. Use the filtered mesh for inspection of floating foreground, and compare the original for thin parts. The live surface remains a preview. Run --score TAKE.dlfr NEW.csv for a paced replay with a new trace. See d14.md for the regression commands. Existing --hybrid remains a separate offline experiment.

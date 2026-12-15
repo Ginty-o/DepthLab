@@ -227,3 +227,7 @@ Preserve initial marker decisions and make bracketed recovery auditable. Live re
 ## E116 · D13.11 physical evaluation
 
 Owner accepts current startup time and prioritizes 99.9% live tracking. Measure scheduled mapping slots, longest gap and accepted pose quality separately. Keep the physical failure as a regression. Investigate geometry relocalization from verified marker poses, reciprocal marker matching, and temporal rejection of spurious foreground depth before repeating a physical sweep.
+
+## E117 · Keep acquisition failures visible
+
+Use every scheduled slot to judge continuity, and score measured-pose coverage separately on usable frames. Return verified marker corrections to the surface tracker. Do not use an IMU-only or interpolated pose to improve the score. Preserve unfiltered meshes alongside multi-view exports because rejection costs real coverage. Keep the gyro timing unchanged until a common offset is demonstrated.

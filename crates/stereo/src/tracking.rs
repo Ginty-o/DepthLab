@@ -380,8 +380,17 @@ impl Tracker {
             f.pose = p;
             return Some(f);
         }
-        if self.accepted == 0 || self.failures == 0 {
+        if self.failures == 0 {
             return None;
+        }
+        if self.accepted == 0 {
+            if estimate.count < 6
+                || p.translation.vector.norm() > 0.001
+                || p.rotation.angle() > 0.001
+            {
+                return None;
+            }
+            self.origin = Some(std::sync::Arc::new(Reference::new(cloud, p)));
         }
         if let Some(old) = self.reference.replace(Reference::new(cloud, p)) {
             if self.bank.len() == 6 {

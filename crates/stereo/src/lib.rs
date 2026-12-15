@@ -12,6 +12,7 @@ pub mod native;
 mod phase_test;
 mod tabletop;
 pub mod tracking;
+mod visibility;
 pub mod volume;
 use depthlab_calibration::{Result, Rig, rotation, translation};
 use nalgebra::{Matrix3, Vector3};

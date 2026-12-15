@@ -3,6 +3,10 @@
 mod assist;
 #[path = "bridge.rs"]
 pub mod bridge;
+#[path = "navigate.rs"]
+pub mod navigate;
+#[path = "patches.rs"]
+mod patches;
 use crate::{markers, tracking::Pose};
 pub use assist::Assist;
 use nalgebra::Vector3;
@@ -61,6 +65,7 @@ pub struct Estimate {
     pub measured: Option<Pose>,
     pub prediction: Option<Pose>,
     pub used_gyro: bool,
+    pub visual: bool,
     pub count: usize,
     pub rms: f32,
     pub conflict: bool,

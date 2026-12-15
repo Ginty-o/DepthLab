@@ -1,7 +1,7 @@
 //! Reusable DX12 preview buffers. Only the processing worker waits on the GPU.
 use super::{H, Model, Point, Result, W};
 use wgpu::*;
-pub struct Rectified(Vec<f32>, Vec<f32>);
+pub struct Rectified(pub(crate) Vec<f32>, pub(crate) Vec<f32>);
 impl Model {
     pub fn prepare(&self, l: &[u8], r: &[u8]) -> Result<Rectified> {
         let (l, r) = self.rectified(l, r)?;
@@ -95,11 +95,14 @@ impl Preview {
     pub fn compute(&mut self, m: &Model, left: &[u8], right: &[u8]) -> Result<Vec<Point>> {
         self.prepared(m, m.prepare(left, right)?)
     }
-    pub fn prepared(&mut self, m: &Model, Rectified(l, r): Rectified) -> Result<Vec<Point>> {
+    pub fn prepared(&mut self, m: &Model, planes: Rectified) -> Result<Vec<Point>> {
+        self.borrowed(m, &planes)
+    }
+    pub fn borrowed(&mut self, m: &Model, Rectified(l, r): &Rectified) -> Result<Vec<Point>> {
         self.queue
-            .write_buffer(&self.input, 0, bytemuck::cast_slice(&l));
+            .write_buffer(&self.input, 0, bytemuck::cast_slice(l));
         self.queue
-            .write_buffer(&self.input, BYTES / 2, bytemuck::cast_slice(&r));
+            .write_buffer(&self.input, BYTES / 2, bytemuck::cast_slice(r));
         let mut enc = self.device.create_command_encoder(&Default::default());
         {
             let mut p = enc.begin_compute_pass(&Default::default());

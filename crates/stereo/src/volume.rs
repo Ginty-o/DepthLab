@@ -33,6 +33,7 @@ pub struct Volume {
     blocks: HashMap<Key, Box<[Sample; 512]>>,
     size: f32,
     frames: u32,
+    views: crate::visibility::Views,
     eyes: Option<Vec<V>>,
 }
 impl Volume {
@@ -44,6 +45,7 @@ impl Volume {
             blocks: HashMap::new(),
             size,
             frames: 0,
+            views: Default::default(),
             eyes: None,
         })
     }
@@ -51,6 +53,10 @@ impl Volume {
     pub fn require_baseline(&mut self) {
         assert_eq!(self.frames, 0);
         self.eyes = Some(vec![]);
+    }
+    pub fn include_all_views(&mut self) {
+        self.eyes = None;
+        self.views = Default::default();
     }
     fn get(&self, k: Key) -> Option<f32> {
         let (b, i) = address(k);
@@ -67,6 +73,7 @@ impl Volume {
                 return Err("camera limit".into());
             }
             eyes.push(pose.translation.vector);
+            self.views.add(pose, points);
         }
         self.frames += 1;
         let z = pose * V::z();
@@ -142,6 +149,7 @@ impl Volume {
             size,
             blocks: HashMap::new(),
             frames: 2,
+            views: Default::default(),
             eyes: None,
         }
     }
@@ -241,6 +249,9 @@ impl Volume {
     }
     pub fn mesh(&self, model: &Model) -> Mesh {
         let mut mesh = self.extract();
+        if self.eyes.is_some() {
+            mesh = self.views.filter(mesh)
+        }
         let r = model.axes.cast::<f32>();
         for v in &mut mesh.vertices {
             *v = r * *v

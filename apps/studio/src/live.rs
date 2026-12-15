@@ -37,6 +37,7 @@ pub(crate) struct Plane {
     pub data: Vec<u8>,
 }
 pub(crate) struct Pair {
+    ordinal: usize,
     pub left: Plane,
     pub right: Plane,
     at: Instant,
@@ -89,6 +90,7 @@ impl Pairer {
             self.previous = Some((l.id, l.tick));
             self.count += 1;
             return Ok(Some(Pair {
+                ordinal: self.count - 1,
                 left: self.sides[0].take().unwrap(),
                 right: self.sides[1].take().unwrap(),
                 at: Instant::now(),
@@ -173,7 +175,7 @@ fn process(
             let dots = hybrid.then(|| {
                 depthlab_stereo::markers::rapid(&model, &pair.left.data, &pair.right.data)
             });
-            let secondary = dots.as_ref().filter(|d| d.len() < 5).map(|_| {
+            let secondary = dots.as_ref().map(|_| {
                 depthlab_stereo::markers::oblique(&model, &pair.left.data, &pair.right.data)
             });
             let planes = model
@@ -181,6 +183,7 @@ fn process(
                 .map_err(|e| e.to_string())?;
             if tx
                 .send((
+                    pair.ordinal,
                     pair.at,
                     pair.left.id,
                     pair.left.tick,
@@ -223,13 +226,13 @@ fn process(
     let mut first = None;
     let mut stable = 0;
     let mut misses = 0usize;
-    let mut assist = depthlab_stereo::hybrid::Assist::default();
+    let mut nav = depthlab_stereo::hybrid::navigate::Navigator::default();
     let mut accepted = tracker.accepted;
     let mut lost = tracker.lost;
-    let mut recent = depthlab_stereo::hybrid::bridge::Recent::default();
-    for (at, id, tick, planes, mut dots, secondary) in prepared {
+
+    for (ordinal, at, id, tick, planes, dots, secondary) in prepared {
         let mut estimate = depthlab_stereo::hybrid::Estimate::default();
-        let pts = gpu.prepared(&m, planes)?;
+        let pts = gpu.borrowed(&m, &planes)?;
         control.processed();
         // The first packet can precede exposure settling. Never use it for view fit.
         let median = if first.is_some() && pts.len() >= 200 {
@@ -244,7 +247,7 @@ fn process(
             || control.active_ir.load(std::sync::atomic::Ordering::Acquire)
             || (control.stage.load(std::sync::atomic::Ordering::Acquire) == 0 && {
                 let s = stats.lock().unwrap();
-                (s.replay_start..s.replay_end).contains(&s.frames)
+                (s.replay_start..s.replay_end).contains(&ordinal)
             });
         let preview = lit
             && control
@@ -260,7 +263,7 @@ fn process(
             let cloud = depthlab_stereo::tracking::rectified(&m, &pts);
             let gyro = control.recent_motion();
             let hint = previous.map_or([0.; 3], |t| {
-                if hybrid && !assist.map().is_empty() {
+                if hybrid && !nav.assist.map().is_empty() {
                     depthlab_stereo::hybrid::rotation(&gyro, t, tick)
                         .map(Into::into)
                         .unwrap_or_default()
@@ -271,53 +274,21 @@ fn process(
             previous = Some(tick);
             let mut fix = tracker.guided(&cloud, None, hint);
             if hybrid {
-                if let Some(extra) = &secondary
-                    && assist.locked()
-                    && extra.len() >= 5
-                {
-                    let mut trial = assist.clone();
-                    let candidate = trial.update(
-                        tick,
-                        extra,
-                        fix.as_ref().map(|f| (f.pose, f.rms)),
-                        &gyro,
-                        tracker.constraint().0,
-                    );
-                    if candidate.count >= 5
-                        && candidate.rms < 0.4
-                        && trial.map().len() == assist.map().len()
-                    {
-                        dots = Some(extra.clone());
-                    }
-                }
-                estimate = assist.update(
+                let sample = depthlab_stereo::hybrid::bridge::Sample {
                     tick,
-                    dots.as_deref().unwrap_or_default(),
-                    fix.as_ref().map(|f| (f.pose, f.rms)),
+                    geo: fix.as_ref().map(|f| (f.pose, f.rms)),
+                    anchor: None,
+                    dots: dots.clone().unwrap_or_default(),
+                    extra: secondary.unwrap_or_default(),
+                };
+                (fix, estimate) = nav.step(
+                    &mut tracker,
+                    &cloud,
+                    sample,
                     &gyro,
-                    tracker.constraint().0,
+                    fix,
+                    (&planes, m.baseline as f32),
                 );
-                if assist.locked() {
-                    let sample = depthlab_stereo::hybrid::bridge::Sample {
-                        tick,
-                        geo: fix.as_ref().map(|f| (f.pose, f.rms)),
-                        anchor: None,
-                        dots: dots.clone().unwrap_or_default(),
-                        extra: secondary.unwrap_or_default(),
-                    };
-                    recent.apply(assist.map(), &sample, &gyro, &mut estimate);
-                }
-                fix = estimate.measured.and_then(|pose| {
-                    if estimate.count > 0 {
-                        Some(depthlab_stereo::tracking::Fix {
-                            pose,
-                            support: estimate.count,
-                            rms: estimate.rms,
-                        })
-                    } else {
-                        fix
-                    }
-                });
             }
             status = match fix {
                 Some(f) => {
@@ -365,7 +336,9 @@ fn process(
             tracker.update(&[]);
             lost += 1;
             if hybrid {
-                estimate = assist.update(tick, &[], None, &control.recent_motion(), 0.);
+                estimate = nav
+                    .assist
+                    .update(tick, &[], None, &control.recent_motion(), 0.);
             }
             stable = 0;
             previous = None;
@@ -422,6 +395,10 @@ fn process(
                 "paused · uncertain".to_owned()
             } else if estimate.measured.is_some() && estimate.obs.is_none() && estimate.count >= 3 {
                 format!("{} mapped · short recovery", estimate.count)
+            } else if estimate.count == 2 && pose.is_some() {
+                "Depth + gyro · 2 corroborating markers".into()
+            } else if estimate.count >= 3 && estimate.recovered && pose.is_some() {
+                format!("{} mapped · recovery", estimate.count)
             } else if estimate.conflict {
                 format!("{} matched · pose conflict", estimate.count)
             } else if estimate.count >= 5 {
@@ -506,8 +483,9 @@ fn process(
             pose,
             matches: estimate.count,
             conflict: estimate.conflict,
-            short: estimate.count >= 3 && estimate.obs.is_none() && pose.is_some(),
+            short: estimate.recovered && (2..5).contains(&estimate.count) && pose.is_some(),
             gyro: estimate.used_gyro,
+            visual: estimate.visual,
         });
         s.last_ms = ms;
         s.peak_ms = s.peak_ms.max(ms);
@@ -590,7 +568,8 @@ fn run(
         s.replay_start = report.mapping_start() as usize;
         s.replay_end = report.mapping_end() as usize;
     }
-    let (tx, rx) = mpsc::sync_channel(3);
+    // Eight raw pairs cover a 200 ms scheduling burst at 40 Hz. Never block USB.
+    let (tx, rx) = mpsc::sync_channel(8);
     let (ready, wait) = mpsc::channel();
     let control = c.clone();
     let worker_stats = stats.clone();
@@ -792,6 +771,7 @@ pub fn rate_test(root: &Path, path: &Path, start: usize) -> Result<()> {
             p.enqueue(
                 &tx,
                 Pair {
+                    ordinal: 0,
                     at: Instant::now(),
                     left: plane(l),
                     right: plane(r),
@@ -872,6 +852,7 @@ pub fn stress(root: &Path, path: &Path) -> Result<()> {
         pairs.enqueue(
             &tx,
             Pair {
+                ordinal: i as usize,
                 left,
                 right,
                 at: Instant::now(),
@@ -896,7 +877,7 @@ pub fn stress(root: &Path, path: &Path) -> Result<()> {
     }
     Ok(())
 }
-pub fn audit(root: &Path, path: &Path, hybrid: bool) -> Result<()> {
+pub fn audit(root: &Path, path: &Path, hybrid: bool, output: Option<&Path>) -> Result<()> {
     let stats = Shared::default();
     stats.lock().unwrap().hybrid = hybrid;
     stats.lock().unwrap().far = 550.;
@@ -908,6 +889,9 @@ pub fn audit(root: &Path, path: &Path, hybrid: bool) -> Result<()> {
         None,
     )?;
     let s = stats.lock().unwrap();
+    if let Some(path) = output {
+        write_trace(&s, path)?;
+    }
     if let Some(mut scene) = s.fusion.lock().unwrap().surface.take()
         && let Some(view) = s.view
     {
@@ -942,13 +926,14 @@ struct LiveSample {
     conflict: bool,
     short: bool,
     gyro: bool,
+    visual: bool,
 }
 fn write_trace(stats: &Stats, path: &Path) -> Result<()> {
     use std::io::Write;
     let mut out = std::io::BufWriter::new(std::fs::File::create_new(path)?);
     writeln!(
         out,
-        "id,tick,points,median_z,processing_ms,active,matches,conflict,short,gyro,tx,ty,tz,qx,qy,qz,qw"
+        "id,tick,points,median_z,processing_ms,active,matches,conflict,short,gyro,tx,ty,tz,qx,qy,qz,qw,visual"
     )?;
     for ((&(id, tick, n, z), ms), f) in stats.trace.iter().zip(&stats.times).zip(&stats.live_trace)
     {
@@ -962,11 +947,11 @@ fn write_trace(stats: &Stats, path: &Path) -> Result<()> {
             let q = p.rotation.quaternion();
             writeln!(
                 out,
-                "{},{},{},{},{},{},{}",
-                t.x, t.y, t.z, q.i, q.j, q.k, q.w
+                "{},{},{},{},{},{},{},{}",
+                t.x, t.y, t.z, q.i, q.j, q.k, q.w, f.visual
             )?;
         } else {
-            writeln!(out, ",,,,,,")?;
+            writeln!(out, ",,,,,,,false")?;
         }
     }
     out.flush()?;
@@ -1455,6 +1440,7 @@ mod tests {
             data: vec![],
         };
         let pair = || Pair {
+            ordinal: 0,
             left: side(),
             right: side(),
             at: Instant::now(),
@@ -1479,7 +1465,7 @@ mod tests {
         assert!(p.accept(frame(0, 7, 10)).unwrap().is_none());
         assert!(p.accept(frame(1, 7, 11)).unwrap().is_none());
         assert!(p.accept(frame(0, 8, 11)).unwrap().is_none());
-        assert!(p.accept(frame(1, 8, 11)).unwrap().is_some());
+        assert_eq!(p.accept(frame(1, 8, 11)).unwrap().unwrap().ordinal, 0);
         assert_eq!(p.unpaired, 2);
         p.accept(frame(0, 10, 1011)).unwrap();
         assert!(p.accept(frame(1, 10, 1011)).unwrap().is_some());

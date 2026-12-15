@@ -1,6 +1,10 @@
 # Handoff · 2026-12-15
 
-## Current handoff - E116
+## Current handoff - E117
+
+D14.1–10 replay and synthetic implementation. Read docs/d14.md and experiments E117 before changing tracking or scoring. No hardware used. Both paths covered 2876 usable frames out of 2880 nominal slots. Two full-length tapes still fail 99.9% from acquisition losses. Test B passed. The auxiliary visibility export greatly cuts the right foreground at a cost to real surface coverage. Local comparison in local/D14-comparison.html. Existing Studio instance held the standard executable, so launch target/release/depthlab-studio-d14-final.exe for this version. Next milestone is a supervised unseen D14.11 sweep, including capture edge timing and an independent return check. Do not assume pose truth from replay acceptance.
+
+## Previous handoff - E116
 
 D13.11 physical failed the owner's 99.9% goal. 759/1200 live, 798/1200 Finish. See E116 in experiments.md, local/D13-11-report.html and scripts/score-tracking.py. Prioritize loss at 7.925 s and geometry collapse at 12.275 s on preview-1797364548804. Keep E114 and Test B as cross-checks. No startup changes requested. USB idle at handoff.
 
