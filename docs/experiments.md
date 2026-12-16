@@ -702,3 +702,7 @@ See [D19](d19.md) for E91 repeatability, E118 per-view registration, E122 and E1
 ## E129 - D22 drift and accuracy
 
 [D22](d22.md) records native trajectory optimization, two detector families, five-fold validation, reversible snapshots, simulated motion and paired step checks, full-resolution stereo and two CAD variants. No hardware access. The six-take suite measures availability separately from alignment. Formatting, strict Clippy, 176 default workspace tests, six explicit release stereo tests and release build passed. The D22 comparison viewer passed Node syntax checking.
+
+## E130 - Physical validation and replay
+
+Stationary and guided USB checks, offline replay, six color exposures per stationary pose, 162 held-out links and mesh comparison in [D22.11](d22-11.md). Segment wrapper reproduced the independent fit table byte-for-byte. Injected interior gap, wrong tick and nonzero lost boundary were rejected. Repeated edge sensitivity tests. No Rust changes or workspace rebuild.

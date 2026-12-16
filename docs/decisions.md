@@ -275,3 +275,7 @@ Keep sparse recovery and detailed retry as explicit replay experiments. Weak-dep
 ## E129 - D22 drift and accuracy
 
 Adopt gated same-pair stereo retries for markerless Rapid. Keep sparse recovery opt-in and the corrected preview reversible. Never silently promote its poses to Finish. Retain the existing subpixel matcher and finish defaults. Hold out whole view pairs from both detectors because same-edge data overlapped. A matched physical reference is still required for absolute accuracy. See [D22](d22.md).
+
+## E130 - Physical validation and replay
+
+Keep live and replay availability separate. Permit an offline diagnostic fit only on one uninterrupted measured span verified against Finish, preserving empty boundaries and the original project. Do not calibrate from silhouette bias or interpret roughness as accuracy. See [D22.11](d22-11.md).

@@ -1,6 +1,10 @@
 # Handoff · 2026-12-15
 
-## Current handoff - E129
+## Current handoff - E130
+
+[D22.11](d22-11.md) physical checks complete. USB idle. Live B 821/1200, offline 1198/1200. Profile the queue with simultaneous recording and rendering before new hardware trials. Separate corrected mesh local/hand22fit.ply still has holes. Frame calipers 71.65 mm horizontal and 72.00 mm vertical. No scale change.
+
+## Previous handoff - E129
 
 [D22](d22.md) offline. Use target/release/depthlab-studio-d22g.exe and local/D22-Comparison.html. Experimental sparse recovery is opt-in. Final paced replay 6472/6480, no usable losses. Mixed offline closure improved 186/186 held-out revisits but median residuals are 0.45–0.61 mm. Native snapshots remain advisory. No scanner operations. Next use an independently measured step and repeatable return, then matched unscaled EXStar PLY crops. No physical accuracy claim.
 
