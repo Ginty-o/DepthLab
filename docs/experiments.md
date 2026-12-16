@@ -746,3 +746,7 @@ Offline pose fits, point modes, stereo rescoring and metrology. 38 selected view
 ## E140 - [D30](d30.md)
 
 Offline 239 observations plus 39 oblique depth patches from overlapping data. Supported coverage 92.57%, illustrative 97.62%. DX12 raw winner agreement 99.648%. Physical accuracy unverified. D25/D28/D29/D30 synthetic checks passed, 86 Rust tests passed, 9 ignored, fmt and clippy clean.
+
+## E141 - [D31](d31.md)
+
+Four brief ambient USB checks. A/B clipped and C occluded. D passed all 120 sites and USB returned idle. Stationary two-window median rigid difference .01834 mm. Stereo bundle, continuous DX12 interpolation, split sampling and weighted fusion evaluated. 183 Rust tests passed, 10 ignored. D25 and D28 through D31 synthetic checks passed.

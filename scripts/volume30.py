@@ -62,10 +62,10 @@ def export(out, v, f, label="D30 multi-view volume mm"):
         np.savetxt(file, f, fmt="3 %d %d %d")
 
 
-def main(prefix, pitch):
+def main(prefix, pitch, *, surface=None, confidence=None):
     start = time.perf_counter()
     side = np.load("local/side30.npz")
-    z = np.load("local/mix30fine.npz")["z"]
+    z = np.load("local/mix30fine.npz")["z"] if surface is None else surface
     step = round(pitch / 0.1)
     if step not in (1, 2) or abs(step * 0.1 - pitch) > 1e-6:
         raise ValueError("pitch must be .1 or .2")
@@ -89,7 +89,8 @@ def main(prefix, pitch):
     s, count, sq, oblique = state
     delta = z[j, i] - coords[2]
     front = np.isfinite(delta) & (abs(delta) < 0.48)
-    prior = np.where(front, 12.0, 0.0).astype("f")
+    strength = 12.0 if confidence is None else confidence[::step, ::step][j, i]
+    prior = np.where(front, strength, 0.0).astype("f")
     mean = s / np.maximum(1, count)
     stable = (count >= 3) & ((sq / np.maximum(1, count) - mean**2) < 0.07)
     f = (np.where(stable, s, 0) + prior * np.nan_to_num(delta)) / np.maximum(

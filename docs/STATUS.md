@@ -1,6 +1,10 @@
 # Handoff · 2026-12-16
 
-## Current handoff - E140
+## Current handoff - E141
+
+[D31.1 through 10](d31.md) complete. Fresh check31d has 40/40 per camera, USB idle. Keep FAST and Studio defaults. Inspect local/final31.png. D31.11 needs independent physical step heights and repeat measurements. Existing board is a repeatability target.
+
+## Previous handoff - E140
 
 [D30.1 through 13](d30.md) offline experiments and Rust GPU benchmark. Inspect local/final30.png, edge30.ply and display-only implicit30.ply. No live changes. Fine detail and physical 0.05 mm accuracy remain open. D30.14 independent validation needs physical setup.
 

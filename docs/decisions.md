@@ -319,3 +319,7 @@ Retain verified-view filtering and selective updates for experiments. Reject pro
 ## E140 - [D30](d30.md)
 
 Keep inferred transitions display-only. Denser volumes improved some coverage but hurt small-component heights. Preserve existing Studio defaults and validate GPU costs through full reconstruction before promotion.
+
+## E141 - [D31](d31.md)
+
+Keep FAST and existing Studio defaults. Shared site offsets repeat across sessions but cannot certify board geometry. Nominal span validation rejected the new rig. Additional sampling and weighted fusion did not improve detail and median agreement together.
