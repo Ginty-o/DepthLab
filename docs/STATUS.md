@@ -1,6 +1,10 @@
 # Handoff · 2026-12-16
 
-## Current handoff - E142
+## Current handoff - E144
+
+[D32 optics](d32.md) and [D33 offline HDR](d33.md). Last IR burst off acknowledged, USB idle and quiet. Private plane32a–d captures, meta33a and meta33fixed CSVs and Exposure33.html under local/. Use the empirical pattern only when supported by local stereo at similar depths. Keep Studio, FAST and exposure defaults unchanged. Next physical work would require a separate approved multi-exposure test. No live alternation validated.
+
+## Previous handoff - E142
 
 [Exposure, stereo evidence and research](reconstruction-research.md). Inspect local/Exposure142.html for 26/12 pair disagreement. Keep compression deferred and prioritize arbitrary objects. Next offline tests should isolate geometry-aware view selection, systematic disparity bias and pose revision. Test matched IR exposure bursts before live alternation. The 2× physical accuracy goal requires paired measured objects. No live changes.
 

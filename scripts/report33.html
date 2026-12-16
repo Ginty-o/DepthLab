@@ -1,0 +1,56 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>DepthLab · D33 exposure comparison</title>
+<style>
+*{box-sizing:border-box}
+body{font:16px/1.5 system-ui,sans-serif;background:#101b25;color:#eff5fc;max-width:1260px;margin:0 auto;padding:2.3vw 4vw}
+small{color:#7de4d8;font-weight:600;letter-spacing:.1em}
+h1{font-size:clamp(26px,3vw,42px);letter-spacing:-.04em;margin:.2em 0}
+p{color:#bed0df;max-width:97ch;margin:.4em 0 .9em}
+nav{padding:14px 0;display:flex;gap:1em;align-items:center;flex-wrap:wrap;border-block:1px solid #405564}
+input{accent-color:#6bddce;width:200px}
+span{display:inline-block}
+i{display:inline-block;width:13px;height:13px;border-radius:3px;margin-right:6px}
+section{display:grid;grid-template-columns:1fr 1fr;gap:1em 2em;margin:1em 0}
+canvas{width:100%;display:block;image-rendering:pixelated}
+header,footer{display:flex;justify-content:space-between}
+header{font-weight:650;margin-bottom:7px}
+footer{font-size:14px;color:#afc4d9}
+figure{margin:0}
+output,b{font-variant-numeric:tabular-nums;color:#77e1cf}
+@media(max-width:770px){section{grid-template-columns:1fr}}
+</style>
+<small>DEPTHLAB &nbsp;/&nbsp; D33 &nbsp;/&nbsp; SIMULATED GEOMETRY</small>
+<h1>Which surfaces survive the exposure?</h1>
+<p>All four reconstructions use the same 12 moving views at 315 mm and the same depth solver. The simulated object has a dark left side, a bright right side and three raised steps. The IR patterns come from the measured planes.</p>
+<nav><label for="t">Depth tolerance &nbsp;<b id="v"></b> mm</label>
+<input id="t" min="1" max="50" type="range" value="5">
+<span><i style="background:#65d5bf"></i>Within tolerance</span>
+<span><i style="background:#ff9468"></i>Outside</span>
+<span><i style="background:#314458"></i>Missing</span></nav>
+<section></section>
+<p>Rates include missing cells as failures. Edge regions extend three cells from changes in height. Each cell spans 0.25 mm. The simulation assumes known camera poses and ideal exposure timing. It does not establish accuracy on a physical part.</p>
+<script>
+const data=new Float32Array(Uint8Array.from(atob('@DATA@'),c=>c.charCodeAt(0)).buffer);
+const area=192*80,range=document.getElementById('t');
+const panels=['Short · 650','Reference · 2000','Long · 4000','Mixed · 650 / 2000 / 4000 / 2000'].map((name,k)=>{
+ const f=document.createElement('figure');
+ f.innerHTML='<header>'+name+'<output></output></header><canvas width="192" height="80" aria-label="'+name+'"></canvas><footer><span>Dark</span><span>Medium</span><span>Bright</span></footer>';
+ document.querySelector('section').append(f);
+ const ctx=f.querySelector('canvas').getContext('2d'),frame=ctx.createImageData(192,80);
+ return limit=>{
+  let pass=[0,0],count=[0,0];
+  for(let i=0;i<area;i++){
+   const e=data[i],z=data[(k+1)*area+i],good=z<=limit;
+   count[e]++;pass[e]+=Number(good);
+   frame.data.set(!Number.isFinite(z)?[49,68,88,255]:good?[101,213,191,255]:[255,148,104,255],i*4);
+  }
+  ctx.putImageData(frame,0,0);
+  const pct=i=>(100*pass[i]/count[i]).toFixed(1)+'%';
+  f.querySelector('output').textContent=pct(0)+' flat · '+pct(1)+' edges';
+ };
+});
+function update(){const m=range.value/100;document.getElementById('v').textContent=m.toFixed(2);panels.forEach(draw=>draw(m))}
+range.addEventListener('input',update);update();
+</script></html>

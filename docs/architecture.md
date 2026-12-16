@@ -229,3 +229,11 @@ Offline D30 Python experiments feed a standalone Rust DX12 scorer in crates/ster
 ## E141 - [D31](d31.md)
 
 Host-only offline D31 experiments consume full three-camera CSV observations and saved ray caches. The DX12 example uses the last three reserved frame parameters as optional pitch and XY origin. Zero pitch retains D30 lookup rounding. The CPU alternates pose updates with GPU scoring. No live or calibration file format changes.
+
+## E143 - [D32](d32.md)
+
+apps/cli exposes the existing fixed monitored optics::ir_pair_burst through an explicit flag. scripts/plane32.py validates paired native images, rays32 and pattern32 model angular structure, optical32 measures signal and phase, match32 and transfer32 evaluate replay. No new device protocol.
+
+## E144 - [D33](d33.md)
+
+Offline modules separate exposure metadata inference (timing33), synthetic image formation (scene33), weighted world-coordinate stereo fusion (hdr33), fixed replay (replay33), comparison and local reporting (bench33 and report33). No change to the session format or Studio.

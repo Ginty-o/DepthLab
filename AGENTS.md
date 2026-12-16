@@ -70,3 +70,7 @@ Read docs/sessions.md before record-sensors. Follow the USB or direct AP guard a
 ## E82 • Camera geometry
 
 Read docs/board.md for C1/C2. The Rust board command runs offline on stationary raw USB images. Preserve marker ID conventions, native coordinates and profile generations. Use existing fixtures before asking for a board. No writes to vendor files or calibration.
+
+## E143–144 · Reference planes and HDR
+
+Read docs/d32.md before the supervised usb --ir-pulse-plane --monitor-fan trial. It uses the fixed Studio IR burst. Guard with Assert-DepthLabLink, obtain operator readiness for a clear matte target, use a fresh private directory and verify shutdown. D33 is offline only. Its schedule predictions do not command hardware. See docs/d33.md.

@@ -754,3 +754,11 @@ Four brief ambient USB checks. A/B clipped and C occluded. D passed all 120 site
 ## E142 - [Active stereo research](reconstruction-research.md)
 
 Replayed E130 stationary raw recordings and E141 splits. Among 293,414 shared sites, 11.19% differ by over 0.5 mm. The first split’s exposure flags separate 19.49% from 10.32% large disagreements. Verified independent labels, shifted proxy, synthetic edge and threshold controls, and the offline HTML view. Rust workspace tests passed 183 with 10 ignored. Formatting, Clippy, release build and Ruff passed. No device access.
+
+## E143 - [D32](d32.md)
+
+Four guarded SuperSpeed IR bursts, 238 matched pairs, 28 lit, one excluded terminal mono0, idle and quiet after each. Fitted and tested two angular layers, real estimated ranges 275–414 mm. On D, 9 px stereo-only and locally gated pattern checks gave 230 and 279 of 288 within one disparity pixel of the same-take plane. Fails to generalize to 180 mm. No device writes to calibration.
+
+## E144 - [D33](d33.md)
+
+Two archived ambient timing tests, four fixed IR replays and equal-budget simulations. At simulated 315 mm moving, 79.83% of flat sites within 0.05 mm mixed vs 53.21% best fixed. Only 16.08% of edges met that threshold. No live HDR. Seven deterministic tests passed, 183 Rust tests passed and 10 ignored. Formatting, Clippy, release build and Ruff verified.

@@ -327,3 +327,11 @@ Keep FAST and existing Studio defaults. Shared site offsets repeat across sessio
 ## E142 - [Active stereo research](reconstruction-research.md)
 
 Evaluate geometric consistency and effective exposure before increasing mesh density. Test a confidence model before allowing learned surface corrections. Keep vendor meshes and design files evaluation-only and unsupported fill separate. Use independent physical dimensions and coverage to assess the proposed factor of two. Keep camera, Studio and recording defaults.
+
+## E143 - [D32](d32.md)
+
+Treat apparent projector centers as a local empirical model. A distant background can incorrectly enable the prior for an unrelated nearby object. Require neighboring confident anchors of comparable disparity. Keep phase correction off and FAST unchanged.
+
+## E144 - [D33](d33.md)
+
+Preserve original captures with separate inferred metadata. Exposure timing depends on mode and texture cadence changed in older logs. Keep the scheduler offline until transitions are verified and compare matched fixed exposures first.
