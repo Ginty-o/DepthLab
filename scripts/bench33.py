@@ -8,8 +8,11 @@ from hdr33 import fuse, recommend
 from scene33 import optics, scene, surface
 
 
-def evaluate(rig, seed, distance, moving=True):
-    poses = [scene(rig, i, 2000, seed, distance, moving) for i in range(12)]
+def evaluate(rig, seed, distance, moving=True, fixed_pulse=False):
+    poses = [
+        scene(rig, i, 2000, seed, distance, moving, fixed_pulse=fixed_pulse)
+        for i in range(12)
+    ]
     plan = recommend(poses[0].images, 2000, 0.4, True)
     print("seed", seed, "distance", distance, "motion", moving, "plan", plan)
     y, x = np.mgrid[-10:10:0.25, -24:24:0.25].astype("f")
@@ -61,7 +64,15 @@ def evaluate(rig, seed, distance, moving=True):
         frames = [
             poses[i]
             if raw[i % len(raw)] == 2000
-            else scene(rig, i, raw[i % len(raw)], seed, distance, moving)
+            else scene(
+                rig,
+                i,
+                raw[i % len(raw)],
+                seed,
+                distance,
+                moving,
+                fixed_pulse=fixed_pulse,
+            )
             for i in range(12)
         ]
         depths = np.arange(-2.1, 0.81, 0.1, dtype="f")

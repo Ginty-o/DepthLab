@@ -117,3 +117,7 @@ USB SuperSpeed, no EXStar process found. Operator confirmed readiness, clear ven
 ## E106 - Static grids
 
 Four supervised ambient USB record-sensors usb 3 --monitor-fan runs on SuperSpeed, with vendor guard. Sticker sheet, factory portrait, factory landscape and shifted landscape. Each verified 59 stereo pairs, 59 texture, 15 cooling reports and no sequence or timing gaps. Peak CPU at most 38 C, fan target 102, actual field 255 unknown. Channel 0 idle and both inputs quiet for one second after each run. No built-in illumination or calibration writes.
+
+## E145 - [D33 physical](d33-physical.md)
+
+Three fixed camera exposures and two four-second 40 Hz IR-only trials, first still and then moving. Vendor guard passed. All five returned to ambient with off ACK and quiet USB. Peak CPU 41 °C. No reported fan blockage, actual_raw 255 unresolved. Both eyes show a brightness step at a reproducible lag, separate texture interval changes. No direct exposure readback or emitter level changes.

@@ -154,6 +154,18 @@ pub(crate) fn camera_probe(p: crate::camera::Profile, load: Option<u64>) -> Resu
 pub(crate) fn optical_probe(light: Light, profile: crate::camera::Profile) -> Result<Burst> {
     run(None, light, false, profile, Some(3), None, None)
 }
+pub(crate) fn timing_probe(control: &crate::sdk::DepthControl, sink: Raw<'_>) -> Result<()> {
+    run(
+        None,
+        Light::Infrared,
+        false,
+        Default::default(),
+        Some(6),
+        Some(crate::steps::Plan::RapidTiming),
+        Some(Tap::Depth(sink, control, None, false)),
+    )
+    .map(|_| ())
+}
 pub(crate) fn steps(plan: crate::steps::Plan) -> Result<Burst> {
     run(
         None,
@@ -488,6 +500,7 @@ fn run(
     let mut ui_tick = 0;
     let mut ui_seen = Instant::now();
     let mut onset: Option<Duration> = None;
+    let mut bracket = crate::optics::Bracket::default();
     let mut ended = false;
     let mut t = Instant::now();
     let mut lighting = match profile {
@@ -739,6 +752,21 @@ fn run(
                 }
             }
         }
+        if plan == Some(Plan::RapidTiming)
+            && !ended
+            && let Some(start) = onset
+        {
+            let n = stream.as_ref().ok_or("Expected rapid stream")?.pairs();
+            if let Some(value) = bracket.next(n, t.elapsed().saturating_sub(start))? {
+                let request = t.elapsed();
+                send(&h, &crate::camera::report(18, 8, value))?;
+                println!(
+                    "bracket pairs={n} request_us={} ack_us={} value={value}",
+                    request.as_micros(),
+                    t.elapsed().as_micros()
+                );
+            }
+        }
         if let Some(trial) = &mut lighting {
             trial.advance(&mut ae, t.elapsed().as_millis())?;
         }
@@ -956,6 +984,9 @@ fn run(
         }
         if optical && !ended {
             return Err("Missed optical window".into());
+        }
+        if plan == Some(Plan::RapidTiming) && !bracket.complete() {
+            return Err("Incomplete exposure schedule".into());
         }
         if !crate::stream::window_complete(elapsed, seconds, drain_until) {
             return Err("Early buffer limit".into());

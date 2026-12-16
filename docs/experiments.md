@@ -762,3 +762,7 @@ Four guarded SuperSpeed IR bursts, 238 matched pairs, 28 lit, one excluded termi
 ## E144 - [D33](d33.md)
 
 Two archived ambient timing tests, four fixed IR replays and equal-budget simulations. At simulated 315 mm moving, 79.83% of flat sites within 0.05 mm mixed vs 53.21% best fixed. Only 16.08% of edges met that threshold. No live HDR. Seven deterministic tests passed, 183 Rust tests passed and 10 ignored. Formatting, Clippy, release build and Ruff verified.
+
+## E145 - [D33 physical](d33-physical.md)
+
+SuperSpeed, EXStar and services absent. Short, reference and long camera settings each returned 59 matched pairs and seven lit. Stationary then moving 40 Hz returned 239 complete pairs each. All 16 changes visible in both eyes at requested completed count + 2 zero-based. Stationary full crop repeat within 0.05 mm was 40.83% short vs 38.78% mixed. No independent dimension proof. Every run ended idle and quiet.

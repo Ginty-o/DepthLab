@@ -1,4 +1,7 @@
-//! Fixed, monitored three-second session. One brief pulse between ambient controls.
+//! Supervised optical probes with ambient controls. The separate rapid
+//! timing experiment is isolated from the fixed three-second sessions.
+#[path = "optics_timing.rs"]
+mod rapid;
 use crate::{
     Result,
     button::open_hid,
@@ -8,6 +11,8 @@ use crate::{
     planes::planes,
     readiness,
 };
+pub(crate) use rapid::Bracket;
+pub use rapid::timing;
 pub fn trial(name: &str) -> Result<()> {
     let light = match name {
         "texture" => Light::Texture,
@@ -19,8 +24,37 @@ pub fn trial(name: &str) -> Result<()> {
 
 /// Supervised stationary IR capture with the existing monitored optical trial.
 pub fn ir_pair_burst(dir: &std::path::Path) -> Result<()> {
+    ir_at(dir, "2000")
+}
+
+fn ir_profile(value: &str) -> Result<Profile> {
+    match value {
+        "650" => Ok(Profile::ShortMono),
+        "2000" => Ok(Profile::Reference),
+        "4000" => Ok(Profile::LongMono),
+        _ => Err("Expected mono exposure 650, 2000 or 4000".into()),
+    }
+}
+
+#[test]
+fn fixed_mono_profiles() {
+    for v in [650, 2000, 4000] {
+        assert_eq!(
+            ir_profile(&v.to_string()).unwrap().settings(),
+            (v, 400, 3000)
+        );
+    }
+    for v in ["0", "-1", "8000", "auto"] {
+        assert!(ir_profile(v).is_err());
+    }
+}
+
+/// One monitored IR pulse. Vary camera integration only, never emitter power.
+pub fn ir_at(dir: &std::path::Path, value: &str) -> Result<()> {
+    let profile = ir_profile(value)?;
     std::fs::create_dir(dir)?;
-    run(Light::Infrared, Some(dir), Profile::Reference)
+    println!("mono_exposure_request={value} gain=400");
+    run(Light::Infrared, Some(dir), profile)
 }
 
 pub fn white_chart(dir: &std::path::Path) -> Result<()> {

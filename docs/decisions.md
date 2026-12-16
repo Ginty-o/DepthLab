@@ -335,3 +335,7 @@ Treat apparent projector centers as a local empirical model. A distant backgroun
 ## E144 - [D33](d33.md)
 
 Preserve original captures with separate inferred metadata. Exposure timing depends on mode and texture cadence changed in older logs. Keep the scheduler offline until transitions are verified and compare matched fixed exposures first.
+
+## E145 - [D33 physical](d33-physical.md)
+
+Use camera exposure changes only for explicit tests. The projected IR increment was almost constant while ambient light varied. No benefit demonstrated for routine bracketing. Keep Studio fixed and the original simulation reproducible. Check actual texture timing separately.

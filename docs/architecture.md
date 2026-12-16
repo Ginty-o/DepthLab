@@ -237,3 +237,7 @@ apps/cli exposes the existing fixed monitored optics::ir_pair_burst through an e
 ## E144 - [D33](d33.md)
 
 Offline modules separate exposure metadata inference (timing33), synthetic image formation (scene33), weighted world-coordinate stereo fusion (hdr33), fixed replay (replay33), comparison and local reporting (bench33 and report33). No change to the session format or Studio.
+
+## E145 - [D33 physical](d33-physical.md)
+
+The CLI selects a fixed monitored IR profile or a separate rapid timing probe in crates/usb. The probe uses the existing timed stream, cooling, optical and stop guards. The consumer retains whole packets with bounded memory and logs the completed pair count. physical33 infers response after capture. motion33 estimates poses from a supporting plane and texture.

@@ -23,6 +23,8 @@ pub(crate) enum Plan {
     Reset,
     Short,
     Fast,
+    // Only wired into the supervised rapid IR probe, never the ambient CLI.
+    RapidTiming,
     Split,
     SplitReset,
     Bracket,

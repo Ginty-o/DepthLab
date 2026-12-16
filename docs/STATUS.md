@@ -1,6 +1,10 @@
 # Handoff · 2026-12-16
 
-## Current handoff - E144
+## Current handoff - E145
+
+[D33 physical](d33-physical.md) completed. Three fixed pulses and two four-second IR tests verified shutdown, idle and quiet. The last one was moving. Both showed eight concurrent stereo changes at the same pair offset. Fixed projector response invalidates the large HDR gain predicted in E144. Keep Studio settings unchanged. Private inputs under local/hdr33a, b, c, t and m with adjacent logs. No new hardware required for replay.
+
+## Previous handoff - E144
 
 [D32 optics](d32.md) and [D33 offline HDR](d33.md). Last IR burst off acknowledged, USB idle and quiet. Private plane32a–d captures, meta33a and meta33fixed CSVs and Exposure33.html under local/. Use the empirical pattern only when supported by local stereo at similar depths. Keep Studio, FAST and exposure defaults unchanged. Next physical work would require a separate approved multi-exposure test. No live alternation validated.
 

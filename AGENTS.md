@@ -73,4 +73,8 @@ Read docs/board.md for C1/C2. The Rust board command runs offline on stationary 
 
 ## E143–144 · Reference planes and HDR
 
-Read docs/d32.md before the supervised usb --ir-pulse-plane --monitor-fan trial. It uses the fixed Studio IR burst. Guard with Assert-DepthLabLink, obtain operator readiness for a clear matte target, use a fresh private directory and verify shutdown. D33 is offline only. Its schedule predictions do not command hardware. See docs/d33.md.
+Read docs/d32.md before the supervised usb --ir-pulse-plane --monitor-fan trial. It uses the fixed Studio IR burst. Guard with Assert-DepthLabLink, obtain operator readiness for a clear matte target, use a fresh private directory and verify shutdown. The E144 schedule predictions in docs/d33.md do not command hardware.
+
+## E145 · Supervised D33 experiments
+
+Read docs/d33-physical.md first. The optional 650, 2000 or 4000 argument to --ir-pulse-plane changes camera exposure only. The separate --ir-timing trial emits IR for four seconds at 40 Hz and requests eight exposure changes. It requires explicit operator readiness, vendor guard, SuperSpeed, cooling monitoring, shutdown and idle verification. Do not batch active tests. Treat the logged exposure as a request until image evidence verifies it.

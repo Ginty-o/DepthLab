@@ -24,7 +24,15 @@ def surface(x, y):
 
 
 def scene(
-    rig, k, raw, seed=0, distance=315, moving=True, glare=True, pattern_strength=1.0
+    rig,
+    k,
+    raw,
+    seed=0,
+    distance=315,
+    moving=True,
+    glare=True,
+    pattern_strength=1.0,
+    fixed_pulse=False,
 ):
     rng = np.random.default_rng(seed * 100 + k)
     # Same pose at a given index across acquisition strategies.
@@ -64,7 +72,9 @@ def scene(
             spec = 220 * np.exp(
                 -((x - 11 - 1.2 * np.sin(t) - j * 2) ** 2 + (y + 2) ** 2) / 5.0
             )
-        signal = (raw / 2000) * (
+        # E145 measured a nearly invariant additive projector response.
+        # Retain E144's proportional hypothesis for reproduction only.
+        signal = (1 if fixed_pulse else raw / 2000) * (
             pattern_strength
             * np.maximum(0.12, 1 + 0.46 * dots)
             * albedo
@@ -72,6 +82,8 @@ def scene(
             * (315 / z) ** 2
             + spec
         )
+        if fixed_pulse:
+            signal += (raw / 2000) * 2.7 * np.minimum(albedo, 2)
         # Angular maps already include the measured spot response.
         signal = cv2.GaussianBlur(signal, (5, 5), 0.45)
         im = 1 + signal + rng.standard_normal(z.shape) * np.sqrt(0.45 + 0.12 * signal)

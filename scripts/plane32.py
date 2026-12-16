@@ -8,7 +8,7 @@ import numpy as np
 from rig31 import fast, matrix, rect
 
 
-def frames(name):
+def frames(name, period=500):
     root = Path("local")
     raw = np.memmap(root / name / "ep83.bin", dtype="u1", mode="r")
     by_eye = [[], []]
@@ -39,7 +39,7 @@ def frames(name):
     for eye in by_eye:
         ids = np.asarray([x[:2] for x in eye])
         if np.any(np.diff(ids[:, 0]) % 2**32 != 1) or np.any(
-            abs(np.diff(ids[:, 1]) % 2**32 - 500) > 1
+            abs(np.diff(ids[:, 1]) % 2**32 - period) > 1
         ):
             raise ValueError("timing")
     if len(a) != len(b):
