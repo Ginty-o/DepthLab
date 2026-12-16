@@ -60,8 +60,8 @@ def render(file, label):
 
 
 if __name__ == '__main__':
-    raw, optimized, photo, out = map(Path,sys.argv[1:])
-    panels = [render(raw,'Standard finish'),render(optimized,'HQ   /   Geometry'),
-              render(photo,'HQ   /   Single color exposure')]
+    raw, optimized, photo, out = map(Path,sys.argv[1:5])
+    labels = sys.argv[5:] or ['Standard finish','HQ   /   Geometry','HQ   /   Single color exposure']
+    panels = [render(file,label) for file,label in zip([raw,optimized,photo],labels,strict=True)]
     if out.exists() or out.suffix != '.png' or not cv2.imwrite(str(out),np.hstack(panels)):
         raise ValueError('choose a fresh PNG')

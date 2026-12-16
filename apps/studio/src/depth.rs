@@ -69,6 +69,7 @@ pub fn planes(path: &Path, index: usize) -> Result<(Vec<u8>, Vec<u8>)> {
 }
 pub fn cli(root: &Path, args: &[String]) -> Result<()> {
     match args {
+ [arg,take,poses,path,stride] if arg=="--rays"=>crate::rays::export(root,take,poses,path,stride.parse()?)?,
  [arg,tail @ ..] if matches!(arg.as_str(),"--oriented"|"--oriented-detail"|"--oriented-rescue")=>crate::archive::run(root,tail,arg)?,
  [arg,take,out] if matches!(arg.as_str(),"--pressure"|"--pressure-burst"|"--pressure-recorded")=>crate::live::pressure::pressure(root,Path::new(take),Path::new(out),arg)?,
  [arg,take,trace,links,out] if arg=="--close-inertial"=>crate::closure::run(Some(Path::new(take)),Path::new(trace),Path::new(links),Path::new(out))?,
@@ -87,7 +88,7 @@ pub fn cli(root: &Path, args: &[String]) -> Result<()> {
  [arg,tail @ ..] if arg=="--photo-stack"=>crate::photo_stack::run(root,tail)?,
  [arg] if arg=="--local-bench"=>depthlab_stereo::detail_bench::run_mode(true)?,
  [arg] if arg=="--detail-bench"=>depthlab_stereo::detail_bench::run()?,
- [arg,tail @ ..] if matches!(arg.as_str(),"--fine"|"--refine"|"--relief"|"--hq")=>crate::fine::run(root,tail,arg!="--fine",arg=="--relief",arg=="--hq")?,
+ [arg,tail @ ..] if matches!(arg.as_str(),"--fine"|"--refine"|"--relief"|"--hq"|"--dual"|"--dual-fixed")=>crate::fine::run(root,tail,arg)?,
  [arg,path,index,out] if arg=="--texture-view"=>{
      let take = crate::review::Take::open(Path::new(path))?;
      let frame=take.cameras[2].get(index.parse::<usize>()?).ok_or("texture index out of range")?;

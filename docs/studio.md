@@ -157,3 +157,7 @@ Rapid sidecars and headless pressure, recorded timing, burst and oriented PLY co
 ## D24 offline HQ
 
 [HQ workflow and benchmarks](d24.md). From single-take Finish pick two corners, then Fine crop and Experimental HQ. Leave shallow relief off for depth layers. The measured PLY stays separate from smoothing and optional projected color.
+
+## E136 · Sparse dual contouring
+
+For a saved single take choose Fine crop, Experimental HQ and Sparse dual contouring. Use native axes and a small region. Start at 0.20 mm and stride 12 for a quick check, then stride 2. The budget estimates sparse field storage only. Rebuild with a fresh file name. Review Surface support and Open edges before using the mesh. The smooth and photo files are separate derivatives. Leave sparse mode unchecked for the previous HQ method. See [E136](d25-27.md).

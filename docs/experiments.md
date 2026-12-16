@@ -726,3 +726,7 @@ E130 B paced, burst and actual host timing replay with concurrent disk mirror an
 ## E135 - D24 offline HQ
 
 [D24 experiments and reproduction](d24.md) with the D23 take, STEP, EXStar cache and synthetic geometry. Workspace tests, clippy, fmt, release build, nine explicit GPU tests and CLI replay passed. Windows held the running executable during a build. Rebuilt after replay and verified final binary on v24check, 100 views, 124876 vertices, 236960 faces. No GUI interaction, no hardware or vendor changes.
+
+## E136 · Offline stereo sweeps, laser evidence and sparse meshing
+
+See [D25–27](d25-27.md) for replay, ablations, synthetic checks and quantitative comparison. At matching 600 views sparse projected triangle coverage improved 71.60% to 78.23% with more tears and substrate outliers. The .10 mm sweep was less repeatable. No scanner operation. Workspace tests 182 passed plus nine release GPU checks. Studio built and CLI exercised, GUI controls not tested interactively.

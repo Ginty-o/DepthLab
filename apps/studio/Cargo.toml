@@ -5,6 +5,7 @@ edition.workspace = true
 publish.workspace = true
 
 [dependencies]
+depthlab-reconstruction={path="../../crates/reconstruction"}
 depthlab-usb = { path = "../../crates/usb" }
 eframe = { version = "0.37", default-features = false, features = ["glow", "default_fonts", "x11"] }
 zune-jpeg = "0.5.15"

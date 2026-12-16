@@ -1,6 +1,10 @@
 # Handoff · 2026-12-15
 
-## Current handoff - E135
+## Current handoff - E136
+
+[D25, D26 and D27.1–4](d25-27.md). Offline only. local/compare-final26.png shows the same 600 views. Keep HQ selected for geometry. Sparse dual contouring is experimental due to boundary length and excess relief. Next isolate secondary returns using held-out rays. Laser tables and headers unverified against physical exposures. No device actions needed to continue offline.
+
+## Previous handoff - E135
 
 [D24 HQ](d24.md). Experimental single-take Fine crop option built. local/v24all.ply and local/panel24all.png show 1199 optimized views. Improved large shield, remaining gaps, low component heights and worst-case drift. No absolute .05 mm claim. No hardware operations. See d24.md for next steps.
 

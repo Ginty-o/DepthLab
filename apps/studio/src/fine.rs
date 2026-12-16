@@ -51,13 +51,18 @@ pub(super) fn texture_ids(csv: &str) -> Vec<u32> {
         .collect()
 }
 pub struct Settings {
+    pub dual: Option<bool>,
     pub hq: bool,
     pub stride: usize,
     pub plane: Option<[f32; 6]>,
     pub relief: bool,
     pub photo: Option<u32>,
 }
-pub fn run(root: &Path, args: &[String], adaptive: bool, relief: bool, hq: bool) -> Result<()> {
+pub fn run(root: &Path, args: &[String], mode: &str) -> Result<()> {
+    let dual = mode.starts_with("--dual").then_some(mode == "--dual");
+    let hq = dual.is_some() || mode == "--hq";
+    let adaptive = mode != "--fine";
+    let relief = mode == "--relief";
     let (args, photo) = match args {
         [head @ .., key, id] if key == "--photo" && (relief || hq) => (head, Some(id.parse()?)),
         _ => (args, None),
@@ -109,6 +114,7 @@ pub fn run(root: &Path, args: &[String], adaptive: bool, relief: bool, hq: bool)
         Path::new(out),
         region,
         Settings {
+            dual,
             hq,
             stride,
             plane,
@@ -129,17 +135,33 @@ pub fn build(
     progress: &std::sync::atomic::AtomicUsize,
 ) -> Result<super::viewport::Scene> {
     let Settings {
+        dual,
         hq,
         stride,
         plane,
         relief,
         photo,
     } = settings;
-    let dims = region.shape()?;
+    if dual.is_some() && (plane.is_some() || relief) {
+        return Err("dual requires a native XYZ box without relief".into());
+    }
+    let dims = region.dimensions(dual.is_none())?;
+    let mut grid = depthlab_stereo::oriented::Grid::default();
+    let mut sparse = dual
+        .map(|_| depthlab_reconstruction::Field::new(region.pitch, region.budget_mib))
+        .transpose()?;
     if out.extension().is_none_or(|x| x != "ply")
-        || ["ply", "png", "fine.txt", "photo.ply", "smooth.ply"]
-            .iter()
-            .any(|s| out.with_extension(s).exists())
+        || [
+            "ply",
+            "png",
+            "fine.txt",
+            "photo.ply",
+            "smooth.ply",
+            "support.png",
+            "open.png",
+        ]
+        .iter()
+        .any(|s| out.with_extension(s).exists())
     {
         return Err("choose a new PLY stem".into());
     }
@@ -157,7 +179,20 @@ pub fn build(
         return Err("choose an accepted texture ID within 2.5 ms of stereo".into());
     }
     let model = super::depth::model(root)?;
-    let mut native = Native::new(&model, region)?;
+    let mut native = Native::new(
+        &model,
+        if dual.is_some() {
+            Region {
+                min: [0.; 3],
+                max: [4.; 3],
+                pitch: 1.,
+                budget_mib: 1,
+                adaptive: false,
+            }
+        } else {
+            region
+        },
+    )?;
     if hq {
         native.use_layers()?;
     }
@@ -190,9 +225,29 @@ pub fn build(
                 if (accepted - 1).is_multiple_of(stride) {
                     let coarse = native.add(&model, &p.left.data, &p.right.data, pose)?;
                     progress.store(native.frames, std::sync::atomic::Ordering::Relaxed);
-                    if native.frames == 1 || native.frames.is_multiple_of(50) {
+                    let log = native.frames == 1 || native.frames.is_multiple_of(50);
+                    if log || sparse.is_some() {
                         let (cloud, sigma) =
                             native.inspect_crop(&model, Some((pose, region)), &mut audit)?;
+                        if let Some(field) = sparse.as_mut() {
+                            let eye = model.native_eye(pose);
+                            let mut points = grid
+                                .observations(&model, pose, &cloud, region.min, region.max)
+                                .into_iter()
+                                .filter_map(|o| {
+                                    depthlab_reconstruction::Surfel::from_ray(
+                                        eye,
+                                        o.xyz,
+                                        o.normal,
+                                        o.confidence,
+                                    )
+                                })
+                                .collect::<Vec<_>>();
+                            field.integrate(model.native_eye(pose), &mut points)?;
+                        }
+                        if !log {
+                            return Ok(());
+                        }
                         let line = format!(
                             "view {} pair {} coarse {coarse} native {} depth_noise_proxy_p10_50_90 {sigma:.4?}\n",
                             native.frames,
@@ -215,7 +270,24 @@ pub fn build(
         "middle-slice probes [out, no seed, no left match, no right match, disagreement, local reject, supported] {audit:?}\n"
     );
     let count = native.frames;
-    let (mesh, stats) = native.surface(relief)?;
+    let mut support = None;
+    let (mesh, stats) = if let Some(field) = sparse {
+        let o = field.extract(dual.unwrap_or(false))?;
+        let stats = format!(
+            "sparse nodes {} competing {} coarsened {}\n",
+            o.nodes, o.competing, o.coarsened
+        );
+        support = Some(o.confidence);
+        (
+            depthlab_stereo::tracking::Mesh {
+                vertices: o.vertices,
+                faces: o.faces,
+            },
+            stats,
+        )
+    } else {
+        native.surface(relief)?
+    };
     info += &stats;
     info += &format!(
         "{count}/{accepted} views, {} vertices, {} triangles, {:.2}s\n",
@@ -251,6 +323,13 @@ pub fn build(
     }
     mesh.save(out)?;
     let mut scene = super::scan::render(mesh);
+    if let Some(values) = support {
+        scene.set_support(&values);
+        super::depth::save_image(&mut scene, &out.with_extension("support.png"))?;
+        scene.show_open();
+        super::depth::save_image(&mut scene, &out.with_extension("open.png"))?;
+        scene.reset_mode();
+    }
     if let Some([x, y, z, ..]) = plane {
         let r = region
             .min

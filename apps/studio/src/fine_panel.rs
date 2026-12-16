@@ -24,6 +24,7 @@ pub struct Panel {
     model: bool,
     colors: Vec<u32>,
     color_id: u32,
+    dual: bool,
     hq: bool,
     relief: bool,
     stride: usize,
@@ -57,6 +58,7 @@ impl Panel {
             optimize: false,
             model: false,
             color_id: 0,
+            dual: false,
             hq: false,
             relief: false,
             stride: 1,
@@ -75,6 +77,7 @@ impl Panel {
                                 s.contains("geometric edges")
                                     || s.contains("near-surface voxels")
                                     || s.contains("color pins")
+                                    || s.contains("sparse nodes")
                             }) {
                                 self.summary.push_str(line);
                                 self.summary.push('\n');
@@ -147,10 +150,19 @@ impl Panel {
                     "Experimental for markerless takes. Checks held-out depth before loop closure.",
                 );
         }
-        ui.checkbox(
-            &mut self.relief,
-            "Shallow relief · one surface per XY column",
-        );
+        if self.hq {
+            ui.checkbox(&mut self.dual, "Sparse dual contouring");
+        }
+        let dual = self.hq && self.dual;
+        if dual {
+            self.relief = false;
+            ui.small("Blue indicates weak support. Open edges highlights boundaries and overused edges in orange.");
+        } else {
+            ui.checkbox(
+                &mut self.relief,
+                "Shallow relief · one surface per XY column",
+            );
+        }
         if self.hq {
             self.region.adaptive = true;
             ui.small("Includes subpixel fusion. Saves measured and smoothed copies.");
@@ -180,7 +192,7 @@ impl Panel {
         ui.add(Slider::new(&mut self.stride, 1..=12).text("Use every Nth accepted view"));
         ui.small("Smaller voxels cost memory. Pitch does not guarantee accuracy.");
         ui.add(Slider::new(&mut self.region.budget_mib, 64..=1024).text("Volume limit (MiB)"));
-        match self.region.shape() {
+        match self.region.dimensions(!dual) {
             Err(e) => {
                 ui.colored_label(Color32::YELLOW, e.to_string());
             }
@@ -188,9 +200,13 @@ impl Panel {
                 let mib = (dims.map(u64::from).iter().product::<u64>()
                     * self.region.bytes_per_voxel())
                 .div_ceil(1048576);
-                ui.label(format!(
-                    "{dims:?} · {mib} MiB plus stereo buffers and extraction"
-                ));
+                if dual {
+                    ui.label(format!("{dims:?} · sparse node budget plus extraction"));
+                } else {
+                    ui.label(format!(
+                        "{dims:?} · {mib} MiB plus stereo buffers and extraction"
+                    ));
+                }
                 if ui.button("Rebuild and save PLY").clicked() {
                     let time = std::time::SystemTime::now()
                         .duration_since(std::time::UNIX_EPOCH)
@@ -211,6 +227,7 @@ impl Panel {
                     let optimize = self.optimize;
                     let model = self.model && !poses.to_string_lossy().ends_with(".recovered.csv");
                     let settings = super::fine::Settings {
+                        dual: dual.then_some(true),
                         hq: self.hq,
                         stride: self.stride,
                         plane: None,

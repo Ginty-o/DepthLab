@@ -19,6 +19,9 @@ impl Region {
         if self.adaptive { 16 } else { 8 }
     }
     pub fn shape(self) -> Result<[u32; 3]> {
+        self.dimensions(true)
+    }
+    pub fn dimensions(self, dense: bool) -> Result<[u32; 3]> {
         if !(0.05..=2.).contains(&self.pitch) || !(1..=1024).contains(&self.budget_mib) {
             return Err("pitch must be 0.05..2 and volume budget 1..1024 MiB".into());
         }
@@ -36,7 +39,7 @@ impl Region {
             *d += 1;
         }
         let bytes = dims.iter().map(|&n| n as u64).product::<u64>() * self.bytes_per_voxel();
-        if bytes > self.budget_mib as u64 * 1048576 {
+        if dense && bytes > self.budget_mib as u64 * 1048576 {
             return Err(format!(
                 "volume needs {} MiB, reduce region or increase pitch",
                 bytes.div_ceil(1048576)

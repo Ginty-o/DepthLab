@@ -1,0 +1,8 @@
+[package]
+name="depthlab-reconstruction"
+edition.workspace=true
+version.workspace=true
+publish.workspace=true
+
+[dependencies]
+nalgebra={version="0.34",default-features=false,features=["std"]}

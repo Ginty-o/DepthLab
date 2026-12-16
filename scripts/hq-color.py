@@ -53,19 +53,39 @@ def audit(folder, raw, trial):
         back,two,_ = cv2.calcOpticalFlowPyrLK(view[2],prev[2],dst,None)
         dist,idx = cKDTree(view[3][:,:2]).query(dst)
         gate = (one.ravel()==1)&(two.ravel()==1)&(np.linalg.norm(back-uv,axis=1)<.5)&(dist<1.5)
+        # Filter using only within-view depth stability and image consistency.
+        # Neither trajectory enters selection.
+        keep = np.flatnonzero(gate)
+        stable = np.zeros(len(src),bool)
+        if len(keep):
+            def coherent(frame, pixels):
+                dd,j = cKDTree(frame[3][:,:2]).query(pixels,k=4)
+                return (dd[:,-1]<6)&(np.ptp(frame[3][j,4],axis=1)<1.5)
+            def descriptors(frame, pixels):
+                gy,gx=np.mgrid[-4:5,-4:5]
+                grid=pixels[:,None,:]+np.c_[gx.ravel(),gy.ravel()][None]
+                patch=cv2.remap(frame[2],grid.astype('f'),None,cv2.INTER_LINEAR).astype(float)
+                patch-=patch.mean(1,keepdims=True)
+                return patch/np.maximum(1,np.linalg.norm(patch,axis=1,keepdims=True))
+            corr=np.sum(descriptors(prev,uv[keep])*descriptors(view,dst[keep]),axis=1)
+            stable[keep]=coherent(prev,uv[keep])&coherent(view,dst[keep])&(corr>.85)
         residual = []
         for table in (raw,trial):
             a,b = table[prev[:2]]
             c,d = table[view[:2]]
             error = a.apply(src[:,2:5])+b-c.apply(view[3][idx,2:5])-d
             residual.append(np.linalg.norm(error,axis=1))
-        checks.append(np.c_[gate,*residual])
+        checks.append(np.c_[gate,stable,*residual])
     a = np.vstack(checks)
     print(len(checks),'pairs',len(a),'boundary proposals')
     valid = a[:,0]>0
     print(valid.sum(),'color round trips with stereo support')
-    print('3D median/p90 original and trial mm',np.percentile(a[valid,1:],[50,90],axis=0))
-    print('within 1 mm',np.mean(a[valid,1:]<1,axis=0))
+    print('3D median/p90 original and trial mm',np.percentile(a[valid,2:],[50,90],axis=0))
+    print('within 1 mm',np.mean(a[valid,2:]<1,axis=0))
+    stable=a[a[:,1]>0,2:]
+    if len(stable):
+        print('depth-coherent photometric matches',len(stable),'p50/p90',np.percentile(stable,[50,90],axis=0),
+              'within 1mm',np.mean(stable<1,axis=0))
 
 
 if __name__=='__main__':

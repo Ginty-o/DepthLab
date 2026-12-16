@@ -299,3 +299,7 @@ Preserve real-time acquisition and automatic whole-scene Finish. Native replay i
 ## E135 - Optional HQ
 
 Keep adaptive HQ and graph optimization separately selectable. Better local shield geometry and median revisit accuracy accompanied worse worst-case disagreement and reduced triangle coverage. Keep color independent of depth and never substitute nominal geometry. See [D24](d24.md).
+
+## E136 · Keep sparse extraction optional
+
+Use a separate Rust library so the field and topology can be tested with synthetic rays. Keep measurements separate from smoothing, color and CAD. Preserve the previous HQ path because projected coverage can rise while connectedness and local height fidelity fall. Keep the D25 plane experiments offline and D27 candidate plane data outside the scanner control path. See [E136](d25-27.md).

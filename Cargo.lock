@@ -375,6 +375,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "depthlab-reconstruction"
+version = "0.1.0"
+dependencies = [
+ "nalgebra",
+]
+
+[[package]]
 name = "depthlab-render"
 version = "0.1.0"
 dependencies = [
@@ -399,6 +406,7 @@ name = "depthlab-studio"
 version = "0.1.0"
 dependencies = [
  "depthlab-calibration",
+ "depthlab-reconstruction",
  "depthlab-stereo",
  "depthlab-usb",
  "eframe",

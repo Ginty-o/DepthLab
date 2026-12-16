@@ -213,3 +213,7 @@ Studio --oriented-detail selects a separate native GPU entry before replay. Both
 ## D24 offline geometry
 
 The opt-in Studio Fine crop path calls Native::use_layers. Two compute passes reuse the field before binocular refinement. GPU fusion stores visibility conflicts beside phase coverage. Mesh::fair_protected takes optional image pins for a separate export. External holdout analysis reads immutable products. See [D24](d24.md).
+
+## E136 · Offline surface reconstruction
+
+Studio fine.rs adapts native depth to depthlab-reconstruction. This library owns only local surfels, sparse node evidence, dual extraction and topology. It depends on nalgebra and has no device, file, renderer or vendor dependencies. Studio handles color, output, support maps and display. rays.rs exports rectified data separately for offline experiments. See [E136](d25-27.md).

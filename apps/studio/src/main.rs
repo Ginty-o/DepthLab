@@ -16,6 +16,7 @@ mod optimize;
 mod photo;
 mod photo_stack;
 mod project;
+mod rays;
 mod recover;
 mod review;
 mod revisit;

@@ -76,6 +76,33 @@ fn warp(map: &Map, data: &[u8]) -> Vec<f32> {
         })
         .collect()
 }
+pub struct Rectifier([Map; 2]);
+impl Rectifier {
+    pub fn new(m: &Model) -> Self {
+        Self([m.warp_map(0, 2), m.warp_map(1, 2)])
+    }
+    pub fn images(&self, left: &[u8], right: &[u8]) -> Result<[Vec<f32>; 2]> {
+        if [left, right].iter().any(|a| a.len() != 1536 * 1263) {
+            return Err("invalid mono image".into());
+        }
+        Ok([warp(&self.0[0], left), warp(&self.0[1], right)])
+    }
+}
+impl Model {
+    pub fn native_eye(&self, pose: Pose) -> [f32; 3] {
+        (self.axes.cast::<f32>() * pose.translation.vector).into()
+    }
+    pub fn rectified_rows(&self, pose: Pose) -> [f32; 12] {
+        let v = self.view(pose);
+        std::array::from_fn(|k| {
+            if k % 4 == 3 {
+                v.offset[k / 4]
+            } else {
+                v.axes[(k / 4, k % 4)]
+            }
+        })
+    }
+}
 pub struct Native {
     rescue: Option<[(ComputePipeline, BindGroup); 2]>,
     gpu: Preview,

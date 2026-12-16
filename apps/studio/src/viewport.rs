@@ -13,6 +13,8 @@ pub struct Scene {
     zoom: f32,
     pan: Vec2,
     mode: usize,
+    has_support: bool,
+    open: Vec<[bool; 3]>,
     size: usize,
     clip: f32,
     camera: Option<depthlab_stereo::View>,
@@ -47,6 +49,8 @@ impl Scene {
             zoom: 1.,
             pan: Vec2::ZERO,
             mode: 0,
+            has_support: false,
+            open: vec![],
             size: 2,
             clip: 1000.,
             camera: None,
@@ -93,7 +97,40 @@ impl Scene {
         self.dirty = true;
         self.message.clear();
     }
+    pub fn set_support(&mut self, q: &[f32]) {
+        for (p, w) in self.points.iter_mut().zip(q) {
+            p.confidence = 0.72 + 0.28 * w.clamp(0., 1.);
+        }
+        let mut counts = std::collections::HashMap::new();
+        let edges = |[a, b, c]: [usize; 3]| {
+            [[b, c], [c, a], [a, b]].map(|mut edge| {
+                edge.sort();
+                edge
+            })
+        };
+        for &face in &self.faces {
+            for e in edges(face) {
+                *counts.entry(e).or_insert(0usize) += 1;
+            }
+        }
+        self.open = self
+            .faces
+            .iter()
+            .map(|&f| edges(f).map(|e| counts[&e] != 2))
+            .collect();
+        self.has_support = true;
+        self.mode = 1;
+    }
+    pub fn show_open(&mut self) {
+        self.mode = 2;
+    }
+    pub fn reset_mode(&mut self) {
+        self.mode = 0;
+    }
     fn color(&self, p: Point) -> Color32 {
+        if self.mode == 2 && self.has_support {
+            return Color32::from_rgb(69, 150, 192);
+        }
         if self.mode == 2 {
             return Color32::from_gray(p.intensity.saturating_mul(6));
         }
@@ -116,7 +153,11 @@ impl Scene {
         ];
         let f = t.clamp(0., 0.9999) * 4.;
         let i = f as usize;
-        let shade = 0.69 + 0.31 * ((p.confidence - 0.72) / 0.28);
+        let shade = if self.has_support {
+            1.
+        } else {
+            0.69 + 0.31 * ((p.confidence - 0.72) / 0.28)
+        };
         let c = [0, 1, 2]
             .map(|k| ((stops[i][k] + (stops[i + 1][k] - stops[i][k]) * f.fract()) * shade) as u8);
         Color32::from_rgb(c[0], c[1], c[2])
@@ -200,7 +241,7 @@ impl Scene {
                 0.30 + 0.70 * (0.84 * z - 0.32 * x - 0.42 * y).abs().min(1.)
             })
             .collect();
-        for &face in &self.faces {
+        for (fi, &face) in self.faces.iter().enumerate() {
             let [Some((p, z)), Some((q, zq)), Some((r, zr))] = face.map(|i| screen[i]) else {
                 continue;
             };
@@ -213,6 +254,19 @@ impl Scene {
             let hi = p.max(q).max(r);
             let [s0, s1, s2] = face.map(|i| shades[i]);
             let base = self.color(self.points[face[0]]);
+            let edge = if self.mode == 2 && self.has_support {
+                let flags = self.open[fi];
+                let lengths = [(q - r).length(), (r - p).length(), (p - q).length()];
+                Some(std::array::from_fn::<_, 3, _>(|k| {
+                    if flags[k] {
+                        lengths[k] / area.abs()
+                    } else {
+                        0.
+                    }
+                }))
+            } else {
+                None
+            };
             for y in lo.y as usize..(hi.y.ceil() as usize).min(h) {
                 for x in lo.x as usize..(hi.x.ceil() as usize).min(w) {
                     let d = pos2(x as f32 + 0.5, y as f32 + 0.5) - p;
@@ -232,6 +286,12 @@ impl Scene {
                         } else {
                             0
                         }];
+                        if let Some([a, b, c]) = edge
+                            && (1. - u - v < a || u < b || v < c)
+                        {
+                            img.pixels[k] = Color32::from_rgb(255, 136, 58);
+                            continue;
+                        }
                         let shade = s0 + (s1 - s0) * u + (s2 - s0) * v;
                         img.pixels[k] = Color32::from_rgb(
                             (base.r() as f32 * shade) as u8,
@@ -247,10 +307,22 @@ impl Scene {
     pub fn ui(&mut self, ui: &mut Ui, base: &Path) {
         ui.horizontal_wrapped(|ui| {
             for (i, label) in ["Depth", "Match score", "Intensity"].iter().enumerate() {
-                if !self.faces.is_empty() && i > 0 {
+                if !self.faces.is_empty() && i > 2 * usize::from(self.has_support) {
                     break;
                 }
-                self.dirty |= ui.selectable_value(&mut self.mode, i, *label).changed();
+                self.dirty |= ui
+                    .selectable_value(
+                        &mut self.mode,
+                        i,
+                        if self.has_support && i == 2 {
+                            "Open edges"
+                        } else if self.has_support && i == 1 {
+                            "Surface support"
+                        } else {
+                            *label
+                        },
+                    )
+                    .changed();
             }
             if self.camera.is_some() {
                 self.dirty |= ui.checkbox(&mut self.follow, "Scanner view").changed();
