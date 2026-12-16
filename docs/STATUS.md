@@ -1,6 +1,10 @@
 # Handoff · 2026-12-15
 
-## Current handoff - E132
+## Current handoff - E133
+
+[D23 physical test](d23.md#e133--physical-usb-validation) passed throughput and pose availability on preview-1797384574681. USB idle. 1199/1200, zero queue drops, peak 27.5 ms. Revisit disagreement 2.32 mm median, validation rejected correction. Keep this take as a regression for drift and upper-right stray geometry.
+
+## Previous handoff - E132
 
 [D23.1–5](d23.md) implemented and verified offline. Use target/release/depthlab-studio-d23e.exe. Recorded-timing replay 1198/1200, zero queue drops. E130 live backlog remains unconfirmed on hardware. Next one supervised 30 s markerless USB sweep with new sidecars. Native observation archive local/d23points.ply. No scanner operation in E132.
 

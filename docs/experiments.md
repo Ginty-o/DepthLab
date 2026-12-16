@@ -714,3 +714,7 @@ Compared native crops, front consensus, quality and saved vendor cloud. Syntheti
 ## E132 - [D23 performance and observations](d23.md)
 
 E130 B paced, burst and actual host timing replay with concurrent disk mirror and raster. Primary traces agree except time. A2 short check and 3.91M row native history passed. Formatting, strict workspace Clippy, 178 default tests, six explicit release stereo tests, release builds and diff checks passed. No hardware access.
+
+## E133 - [D23 supervised USB sweep](d23.md)
+
+1199/1200 live and offline, zero dropped pairs. Same non-timing replay trace. Full and withheld native closure abstained. Hardware, timing and mesh details in D23.

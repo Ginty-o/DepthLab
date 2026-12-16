@@ -287,3 +287,7 @@ Keep the denser reconstruction optional. Retain physical gaps and track projecte
 ## E132 - [D23 performance and observations](d23.md)
 
 Overlap readback with ordered poses using bounded channels. Only optional display work can be shed by the new stage. Preserve weak-normal observations with explicit validity. Retain hardware validation as a separate gate because replay baseline did not reproduce live overload.
+
+## E133 - [D23 live validation](d23.md)
+
+Accept availability on this sweep. Keep geometric consistency separate and preserve the original when closure validation fails.
