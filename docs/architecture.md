@@ -205,3 +205,7 @@ A bounded motion channel separates USB samples from readers. Studio uses per-tak
 ## E132 - [D23 performance and observations](d23.md)
 
 Studio live splits rectification, stereo readback, ordered tracking, coverage and TSDF. Pressure replay uses the same workers. Stereo oriented derives camera-facing normals in native coordinates. Studio archive writes unmerged per-frame measurements for offline reuse.
+
+## Offline patch analysis
+
+Studio --oriented-detail selects a separate native GPU entry before replay. Both archive modes feed scripts/finish-patch.py through the same versioned PLY. This offline analysis has no access to the scanner or live tracker and writes a separate partial surface. See docs/d23.md.

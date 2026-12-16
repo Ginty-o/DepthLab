@@ -94,21 +94,25 @@ pub fn run() -> Result<()> {
     run_mode(false)
 }
 pub fn run_mode(local: bool) -> Result<()> {
+    exercise(if local { Native::use_local } else { |_| Ok(()) })
+}
+type Setup = fn(&mut Native) -> Result<()>;
+fn exercise(setup: Setup) -> Result<()> {
     println!("Ideal texture / static");
-    trial(local, false, 0.1, false, false)?;
+    trial(setup, false, 0.1, false, false)?;
     println!("Horizontal blur / known axial motion");
-    trial(local, true, 0.1, false, false)?;
+    trial(setup, true, 0.1, false, false)?;
     for blur in [false, true] {
         println!("50 micron staircase / blur and axial motion {blur}");
-        trial(local, blur, 0.05, false, false)?;
+        trial(setup, blur, 0.05, false, false)?;
         println!("Adaptive 50 micron staircase / blur and axial motion {blur}");
-        trial(local, blur, 0.05, true, false)?;
+        trial(setup, blur, 0.05, true, false)?;
     }
     println!("Independent optical sampling / noise / axial motion");
-    trial(local, true, 0.05, true, true)?;
+    trial(setup, true, 0.05, true, true)?;
     Ok(())
 }
-fn trial(local: bool, blur: bool, pitch: f32, adaptive: bool, noisy: bool) -> Result<()> {
+fn trial(setup: Setup, blur: bool, pitch: f32, adaptive: bool, noisy: bool) -> Result<()> {
     let micro = pitch < 0.1;
     let heights = if micro { MICRO } else { HEIGHTS };
     let mut rig = depthlab_calibration::synthetic::reference();
@@ -129,9 +133,7 @@ fn trial(local: bool, blur: bool, pitch: f32, adaptive: bool, noisy: bool) -> Re
             adaptive,
         },
     )?;
-    if local {
-        solver.use_local()?;
-    }
+    setup(&mut solver)?;
     for seed in 0..8 {
         let offset = if blur { (seed as f32 - 3.5) * 0.18 } else { 0. };
         let (l, r) = if noisy {
@@ -239,4 +241,10 @@ fn trial(local: bool, blur: bool, pitch: f32, adaptive: bool, noisy: bool) -> Re
 #[ignore = "explicit native GPU regression"]
 fn native_detail() {
     run().unwrap();
+}
+
+#[test]
+#[ignore = "explicit compact GPU regression"]
+fn compact_detail() {
+    exercise(Native::use_detail).unwrap();
 }

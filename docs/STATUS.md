@@ -1,6 +1,10 @@
 # Handoff · 2026-12-15
 
-## Current handoff - E133
+## Current handoff - E134
+
+[Offline native patch](d23.md#e134--offline-native-front-patch) on E133. See local/compare134.png and local/patch134dense.ply. Increased local density but missed components. Keep live defaults. Next trace support loss in stereo. No new physical test required.
+
+## Previous handoff - E133
 
 [D23 physical test](d23.md#e133--physical-usb-validation) passed throughput and pose availability on preview-1797384574681. USB idle. 1199/1200, zero queue drops, peak 27.5 ms. Revisit disagreement 2.32 mm median, validation rejected correction. Keep this take as a regression for drift and upper-right stray geometry.
 

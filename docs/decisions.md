@@ -291,3 +291,7 @@ Overlap readback with ordered poses using bounded channels. Only optional displa
 ## E133 - [D23 live validation](d23.md)
 
 Accept availability on this sweep. Keep geometric consistency separate and preserve the original when closure validation fails.
+
+## E134 - Keep native patch optional
+
+Preserve real-time acquisition and automatic whole-scene Finish. Native replay increases local density but loses support on edges. Keep compact search experimental and omit depth offsets from exports due to worse held-out agreement.

@@ -9,10 +9,12 @@ fn slope(x:f32,y:f32)->f32{
  return select(0.,x,abs(x)<y);
 }
 @compute @workgroup_size(16,8)
-fn refine(@builtin(global_invocation_id) id:vec3u) { solve(id,false); }
+fn refine(@builtin(global_invocation_id) id:vec3u) { solve(id,false,false); }
 @compute @workgroup_size(16,8)
-fn local_refine(@builtin(global_invocation_id) id:vec3u) { solve(id,true); }
-fn solve(id:vec3u,local:bool) {
+fn local_refine(@builtin(global_invocation_id) id:vec3u) { solve(id,true,false); }
+@compute @workgroup_size(16,8)
+fn detail_refine(@builtin(global_invocation_id) id:vec3u) { solve(id,false,true); }
+fn solve(id:vec3u,local:bool,detail:bool) {
  let x=i32(id.x);
  let y=i32(id.y);
  let side=i32(id.z);
@@ -34,7 +36,26 @@ fn solve(id:vec3u,local:bool) {
      if(dist<bestDist && seeds[a]>0.){anchor=a;bestDist=dist;dx=xx;dy=yy;}
    }
  }
- if(bestDist>25){return;}
+ // A distant seed supplies only a search center. Require a fresh
+ // correlation peak in both images, never copy its depth.
+ let gap=bestDist>25;
+ if(detail && gap){
+   bestDist=625;
+   for(var r=2;r<=10;r+=2){
+     for(var k=-1;k<=1;k++){
+       for(var j=-1;j<=1;j++){
+         let a=u+j*r;let b=v+k*(r/2);
+         if(a<1||a>=767||b<1||b>=315){continue;}
+         let d=u32(b*768+a+side*S);
+         let xx=x-2*a;let yy=y-4*b;
+         let dist=xx*xx+yy*yy;
+         if(dist<bestDist && seeds[d]>0.){anchor=i32(d);bestDist=dist;}
+       }
+     }
+   }
+   if(bestDist>=625){return;}
+   dx=0;dy=0;
+ }else if(gap){return;}
  let d0=seeds[anchor];
  let gx=slope(seeds[anchor+1]-seeds[anchor-1],4.)*0.25;
  let gy=slope(seeds[anchor+768]-seeds[anchor-768],8.)*0.125;
@@ -52,14 +73,15 @@ fn solve(id:vec3u,local:bool) {
  // Limit cross-edge mixing at high contrast and unreliable coarse gradients.
  let jump=max(abs(seeds[anchor+1]-seeds[anchor-1]),abs(seeds[anchor+768]-seeds[anchor-768]));
  let compact=contrast>115. && jump>1.5;
- let span=select(15,9,compact || (local && contrast>170.));
- let ns=select(49,3*span,narrow);
+ let span=select(select(15,9,compact || (local && contrast>170.)),7,detail);
+ let width=select(7,5,detail && contrast>35.);
+ let ns=select(width*width,3*span,narrow);
  var refpix:array<f32,49>;
  var offset:array<i32,49>;
  var sum=0.; var sq=0.;
  for(var k=0;k<ns;k++){
-    let i=select((k%7-3)*step,k%span-span/2,narrow);
-    let j=select((k/7-3)*step,k/span-1,narrow);
+    let i=select((k%width-width/2)*step,k%span-span/2,narrow);
+    let j=select((k/width-width/2)*step,k/span-1,narrow);
     let p=images[idx+i+j*W];
     if(p<0.){return;}
     refpix[k]=p;
@@ -85,7 +107,7 @@ fn solve(id:vec3u,local:bool) {
     scores[t]=score;
     if(score>best){best=score;bi=t;}
  }
- if(bi==0||bi==10||best<0.76){return;}
+ if(bi==0||bi==10||best<select(0.76,0.90,gap)){return;}
  var second=-1.;
  for(var k=0;k<11;k++){
     if(abs(k-bi)>2){second=max(second,scores[k]);}

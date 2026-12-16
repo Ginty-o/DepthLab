@@ -152,11 +152,18 @@ impl Native {
             .collect())
     }
     pub fn use_local(&mut self) -> Result<()> {
+        self.select_refiner("local_refine")
+    }
+    /// Offline compact windows and expanded seed search in gaps.
+    pub fn use_detail(&mut self) -> Result<()> {
+        self.select_refiner("detail_refine")
+    }
+    fn select_refiner(&mut self, entry: &str) -> Result<()> {
         if self.frames != 0 {
             return Err("cannot switch during replay".into());
         }
         let d = &self.gpu.device;
-        self.pipe = compute(d, include_str!("native.wgsl"), "local_refine");
+        self.pipe = compute(d, include_str!("native.wgsl"), entry);
         self.group = bind(d, &self.pipe, &[&self.images, &self.seeds, &self.field]);
         Ok(())
     }

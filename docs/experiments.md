@@ -718,3 +718,7 @@ E130 B paced, burst and actual host timing replay with concurrent disk mirror an
 ## E133 - [D23 supervised USB sweep](d23.md)
 
 1199/1200 live and offline, zero dropped pairs. Same non-timing replay trace. Full and withheld native closure abstained. Hardware, timing and mesh details in D23.
+
+## E134 - Offline finishing
+
+[D23 patch experiments](d23.md#e134--offline-native-front-patch) on E133. Saved data only. Workspace tests, clippy, release build, six prior explicit GPU tests, new compact GPU regression and synthetic Python patch checks passed. No changes to the vendor project or device.
