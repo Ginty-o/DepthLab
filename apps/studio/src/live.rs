@@ -15,6 +15,8 @@ use std::{
     time::{Duration, Instant},
 };
 
+#[path = "pressure.rs"]
+pub mod pressure;
 pub enum Source {
     Replay(PathBuf),
     Usb(DepthMode),
@@ -101,6 +103,13 @@ impl Pairer {
 }
 #[derive(Default)]
 struct Stats {
+    stages: Vec<[Duration; 9]>,
+    mirror: Option<std::fs::File>,
+    burst: bool,
+    recorded: bool,
+    arrivals: Vec<(u32, Duration, bool)>,
+    ui_time: Duration,
+    ui_calls: usize,
     monitor: super::revisit::Monitor,
     detail_retry: bool,
     complete_replay: bool,
@@ -190,7 +199,7 @@ fn process(
         .detail_retry
         .then(Preview::detailed)
         .transpose()?;
-    let mut rescued = 0;
+    let mut rescued = 0usize;
     stats.lock().unwrap().name = gpu.name.clone();
     let blank = vec![0; 1536 * 1263];
     gpu.compute(&m, &blank, &blank)?;
@@ -201,18 +210,22 @@ fn process(
     let auto = stats.lock().unwrap().auto;
     let hybrid = stats.lock().unwrap().hybrid && track;
     let cpu = thread::spawn(move || -> std::result::Result<(), String> {
+        let mut rectifier = depthlab_stereo::gpu::Rectifier::default();
         for pair in rx {
+            let started = Instant::now();
             let dots = hybrid.then(|| {
                 depthlab_stereo::markers::rapid(&model, &pair.left.data, &pair.right.data)
             });
             let secondary = dots.as_ref().map(|_| {
                 depthlab_stereo::markers::oblique(&model, &pair.left.data, &pair.right.data)
             });
-            let planes = model
-                .prepare(&pair.left.data, &pair.right.data)
+            let planes = rectifier
+                .prepare(&model, &pair.left.data, &pair.right.data)
                 .map_err(|e| e.to_string())?;
             if tx
                 .send((
+                    started,
+                    Instant::now(),
                     pair.ordinal,
                     pair.at,
                     pair.left.id,
@@ -264,28 +277,104 @@ fn process(
     let mut stable = 0;
     let mut misses = 0usize;
     let mut nav = depthlab_stereo::hybrid::navigate::Navigator::default();
+    // The display map is disposable. Move the already-rectified cloud into
+    // one pending slot and publish only the latest completed snapshot.
+    let (show, display) = mpsc::sync_channel::<(_, Vec<_>)>(1);
+    let snapshot = Arc::new(Mutex::new(None));
+    let latest = snapshot.clone();
+    let model = m.clone();
+    let display_worker = thread::spawn(move || {
+        let mut elapsed = Duration::ZERO;
+        let mut count = 0;
+        for (pose, cloud) in display {
+            let start = Instant::now();
+            let preview = coverage.observe(&model, pose, &cloud, far);
+            if !preview.is_empty() {
+                *latest.lock().unwrap() = Some(preview);
+            }
+            elapsed += start.elapsed();
+            count += 1;
+        }
+        (coverage, count, elapsed)
+    });
+    let mut display_skipped = 0;
     let mut accepted = tracker.accepted;
     let mut lost = tracker.lost;
 
-    for (ordinal, at, id, tick, planes, dots, secondary) in prepared {
+    // One in-flight result. GPU map waits no longer serialize the previous pose.
+    // Only the pose worker advances the hardware progress watchdog.
+    let model = m.clone();
+    let (send, computed) = mpsc::sync_channel(1);
+    let stereo = thread::spawn(move || -> std::result::Result<usize, String> {
+        for (started, prepared_at, ordinal, at, id, tick, planes, dots, secondary) in prepared {
+            let submitted = Instant::now();
+            let mut transfer = Duration::ZERO;
+            let mut pts = if blackout.as_ref().is_some_and(|r| r.contains(&ordinal)) {
+                Vec::new()
+            } else {
+                gpu.borrowed(&model, &planes).map_err(|e| e.to_string())?
+            };
+            if (2500..4000).contains(&pts.len())
+                && let Some(second) = detail.as_mut()
+            {
+                let more = second
+                    .borrowed(&model, &planes)
+                    .map_err(|e| e.to_string())?;
+                transfer += second.transfer_and_compute;
+                if super::scan::agrees(&model, &pts, &more) {
+                    rescued += 1;
+                    pts = more;
+                }
+            }
+            let readback = Instant::now();
+
+            if !blackout.as_ref().is_some_and(|r| r.contains(&ordinal)) {
+                transfer += gpu.transfer_and_compute;
+            }
+            if send
+                .send((
+                    started,
+                    prepared_at,
+                    submitted,
+                    readback,
+                    transfer,
+                    ordinal,
+                    at,
+                    id,
+                    tick,
+                    planes,
+                    dots,
+                    secondary,
+                    pts,
+                ))
+                .is_err()
+            {
+                break;
+            }
+        }
+        Ok(rescued)
+    });
+    for (
+        started,
+        prepared_at,
+        submitted,
+        readback,
+        transfer,
+        ordinal,
+        at,
+        id,
+        tick,
+        planes,
+        dots,
+        secondary,
+        pts,
+    ) in computed
+    {
+        let received = Instant::now();
         if rapid && (!hybrid || auto) && matches!(ordinal, 0 | 8 | 16 | 24 | 32) {
             zero.observe(ordinal, tick, &control.recent_motion());
         }
         let mut estimate = depthlab_stereo::hybrid::Estimate::default();
-        let mut pts = if blackout.as_ref().is_some_and(|r| r.contains(&ordinal)) {
-            Vec::new()
-        } else {
-            gpu.borrowed(&m, &planes)?
-        };
-        if (2500..4000).contains(&pts.len())
-            && let Some(second) = detail.as_mut()
-        {
-            let more = second.borrowed(&m, &planes)?;
-            if super::scan::agrees(&m, &pts, &more) {
-                rescued += 1;
-                pts = more;
-            }
-        }
         control.processed();
         // The first packet can precede exposure settling. Never use it for view fit.
         let median = if first.is_some() && pts.len() >= 200 {
@@ -317,6 +406,7 @@ fn process(
         let lit = lit && !preview;
         // Defer display work under load. Never skip pose estimation or change recording.
         let backlogged = at.elapsed() > Duration::from_millis(75);
+        let mut solved = received;
         let mut pose = None;
         if track && lit && pts.len() >= 4000 && median > 0. {
             let cloud = depthlab_stereo::tracking::rectified(&m, &pts);
@@ -355,6 +445,7 @@ fn process(
                     (&planes, m.baseline as f32),
                 );
             }
+            solved = Instant::now();
             status = match fix {
                 Some(f) => {
                     stable += 1;
@@ -374,12 +465,11 @@ fn process(
                     }
                     if far > 0.
                         && (stable == 1 || accepted.is_multiple_of(if backlogged { 12 } else { 3 }))
+                        && show.try_send((f.pose, cloud)).is_err()
                     {
-                        let preview = coverage.observe(&m, f.pose, &cloud, far);
-                        if !preview.is_empty() {
-                            accumulated = Some(preview);
-                        }
+                        display_skipped += 1;
                     }
+                    accumulated = snapshot.lock().unwrap().take();
                     format!(
                         "Tracking · {} frames · residual {:.2} · travel {:.1}",
                         accepted,
@@ -553,6 +643,18 @@ fn process(
             s.tracking = status;
         }
         s.frames += 1;
+        let end = Instant::now();
+        s.stages.push([
+            started - at,
+            prepared_at - started,
+            submitted - prepared_at,
+            readback - submitted,
+            transfer,
+            received - readback,
+            solved - received,
+            end - solved,
+            end - at,
+        ]);
         s.times.push(ms);
         s.trace.push((id, tick, pts.len(), median));
         s.live_trace.push(LiveSample {
@@ -572,7 +674,9 @@ fn process(
         }
         s.held = median == 0.;
         if !s.held {
-            println!("frame {} points {} median Z {:.2}", id, pts.len(), median);
+            if s.frames.is_multiple_of(40) {
+                println!("frame {} points {} median Z {:.2}", id, pts.len(), median);
+            }
             s.good += 1;
             s.id = id;
             s.median = median;
@@ -583,6 +687,11 @@ fn process(
             }
         }
     }
+    drop(show);
+    let (coverage, displayed, elapsed) =
+        display_worker.join().map_err(|_| "display worker panic")?;
+    println!("coverage {displayed} skipped {display_skipped} time {elapsed:?}");
+    let rescued = stereo.join().map_err(|_| "stereo worker panic")??;
     println!("weak pairs replaced by checked detailed stereo {rescued}");
     println!(
         "natural keys/features/flow/recoveries {:?}",
@@ -612,6 +721,11 @@ fn process(
             "hybrid sampled {} dots {} locks {} conflicts {} · {}",
             s.sampled, s.markers, s.corrected, s.conflicts, s.quality
         );
+    }
+    if stable > 0
+        && let Some(last) = snapshot.lock().unwrap().take()
+    {
+        s.latest = Some(last);
     }
     if s.keep_preview && tracker.accepted > 0 && !control.stopped() {
         s.preview = Some(Arc::new(super::project::PreviewState {
@@ -682,6 +796,10 @@ fn run(
     };
     let mut start = None;
     let paced = matches!(source, Source::Replay(_));
+    let mut arrivals = Vec::new();
+    let mut arrival_start = None;
+    let recorded = paced && stats.lock().unwrap().recorded;
+    let burst = paced && stats.lock().unwrap().burst;
     let mut submit = |f: Frame<'_>| -> Result<()> {
         if f.channel == 2 {
             monitor.color(f.ticks, f.packet);
@@ -695,13 +813,26 @@ fn run(
                 pair.at = Instant::now();
                 return tx.send(pair).map_err(|_| "GPU worker stopped".into());
             }
-            if paced {
+            if paced && !recorded {
                 let deadline = *start.get_or_insert_with(Instant::now)
-                    + Duration::from_millis((p.count - 1) as u64 * if p.rapid { 25 } else { 50 });
+                    + Duration::from_millis(
+                        (if burst {
+                            (p.count - 1) / 8 * 8
+                        } else {
+                            p.count - 1
+                        }) as u64
+                            * if p.rapid { 25 } else { 50 },
+                    );
                 thread::sleep(deadline.saturating_duration_since(Instant::now()));
                 pair.at = Instant::now();
             }
+            let id = pair.left.id;
+            let dt = pair
+                .at
+                .duration_since(*arrival_start.get_or_insert(pair.at));
+            let drops = p.drops;
             p.enqueue(&tx, pair)?;
+            arrivals.push((id, dt, p.drops != drops));
         }
         Ok(())
     };
@@ -727,16 +858,39 @@ fn run(
                 let file = std::fs::File::open(path)?;
                 let r = if session.is_some() {
                     use depthlab_usb::session::{self, Event};
-                    session::replay(file, |_, e| match e {
-                        Event::Usb(f) => accept(f),
-                        Event::Motion(m) => {
-                            c.push_motion(m.ticks, [m.axes[3], m.axes[4], m.axes[5]]);
-                            Ok(())
+                    let mut io = pressure::Mirror {
+                        input: file,
+                        scratch: stats.lock().unwrap().mirror.take(),
+                        bytes: 0,
+                        write_time: Duration::ZERO,
+                    };
+                    let mut clock = None;
+                    let report = session::replay(&mut io, |us, e| {
+                        if recorded {
+                            let (start, base) = *clock.get_or_insert((Instant::now(), us));
+                            let target = Duration::from_micros(us.saturating_sub(base));
+                            let delay = target.saturating_sub(start.elapsed());
+                            if delay > Duration::from_secs(2) {
+                                return Err("unexpected capture pause".into());
+                            }
+                            thread::sleep(delay);
                         }
-                        Event::Jpeg { .. } => Err("native USB only".into()),
-                        _ => Ok(()),
+                        match e {
+                            Event::Usb(f) => accept(f),
+                            Event::Motion(m) => {
+                                c.push_motion(m.ticks, [m.axes[3], m.axes[4], m.axes[5]]);
+                                Ok(())
+                            }
+                            Event::Jpeg { .. } => Err("native USB only".into()),
+                            _ => Ok(()),
+                        }
                     })
-                    .and_then(|r| r.verify())
+                    .and_then(|r| r.verify());
+                    if let Some(f) = io.scratch {
+                        f.sync_all()?;
+                        println!("mirrored {} bytes writes {:?}", io.bytes, io.write_time);
+                    }
+                    report
                 } else {
                     recording::replay(file, accept).map(|_| ())
                 };
@@ -766,6 +920,7 @@ fn run(
         Ok(())
     })();
     drop(tx);
+    stats.lock().unwrap().arrivals = arrivals;
     let processed = worker.join();
     drop(monitor);
     stats.lock().unwrap().monitor = Default::default();
@@ -836,6 +991,9 @@ fn run(
         && let Ok(mut log) = std::fs::File::create_new(path.with_extension("timing.txt"))
     {
         use std::io::Write;
+        if let Err(e) = pressure::write(&s, path) {
+            eprintln!("performance log: {e}");
+        }
         let _ = writeln!(
             log,
             "{label} · tracked {} · lost {} · returns {}",
@@ -1662,7 +1820,13 @@ impl Live {
                     ),
                 );
             }
+            let start = Instant::now();
             scene.ui(ui, &self.dest.with_extension(format!("{id}.ply")));
+            let elapsed = start.elapsed();
+            if active && let Ok(mut s) = self.stats.try_lock() {
+                s.ui_time += elapsed;
+                s.ui_calls += 1;
+            }
         } else if preparing || settling {
             ui.spinner();
         } else if held || !active {

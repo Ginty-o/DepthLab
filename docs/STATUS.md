@@ -1,6 +1,10 @@
 # Handoff · 2026-12-15
 
-## Current handoff - E131
+## Current handoff - E132
+
+[D23.1–5](d23.md) implemented and verified offline. Use target/release/depthlab-studio-d23e.exe. Recorded-timing replay 1198/1200, zero queue drops. E130 live backlog remains unconfirmed on hardware. Next one supervised 30 s markerless USB sweep with new sidecars. Native observation archive local/d23points.ply. No scanner operation in E132.
+
+## Previous handoff - E131
 
 [EXStar PCB comparison](exstar-detail.md) offline. Native .20 mm improved local density but left gaps. Test coarse matching support and edge-preserving fusion before promoting it. E130 live latency investigation remains open.
 

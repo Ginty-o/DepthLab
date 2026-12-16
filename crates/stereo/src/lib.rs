@@ -11,6 +11,7 @@ pub mod markers;
 mod matching;
 pub mod metrology;
 pub mod native;
+pub mod oriented;
 pub mod patch;
 #[cfg(test)]
 mod phase_test;
@@ -177,10 +178,12 @@ impl Model {
             })
             .collect()
     }
-    fn warp(&self, k: usize, img: &[u8]) -> Vec<f32> {
+    fn warp(&self, k: usize, img: &[u8], scratch: &mut gpu::Scratch) -> Vec<f32> {
         // Suppress aliasing before the 2:1 reduction, especially at half-pixel disparities.
-        let mut blurred = vec![0f32; img.len()];
-        let mut tmp = vec![0f32; img.len()];
+        let gpu::Scratch(tmp, blurred) = scratch;
+        // Every interior element is overwritten. The untouched border stays zero.
+        tmp.resize(img.len(), 0.);
+        blurred.resize(img.len(), 0.);
         for (row, dest) in img.chunks_exact(1536).zip(tmp.chunks_exact_mut(1536)) {
             for (i, a) in row.windows(5).enumerate() {
                 dest[i + 2] = (a[0] as f32
@@ -213,12 +216,20 @@ impl Model {
             .collect()
     }
     fn rectified(&self, left: &[u8], right: &[u8]) -> Result<(Vec<f32>, Vec<f32>)> {
+        self.rectified_reuse(left, right, &mut Default::default())
+    }
+    fn rectified_reuse(
+        &self,
+        left: &[u8],
+        right: &[u8],
+        [l, r]: &mut [gpu::Scratch; 2],
+    ) -> Result<(Vec<f32>, Vec<f32>)> {
         if left.len() != 1536 * 1263 || right.len() != left.len() {
             return Err("expected two native mono planes".into());
         }
         std::thread::scope(|s| {
-            let left = s.spawn(|| self.warp(0, left));
-            let r = self.warp(1, right);
+            let left = s.spawn(|| self.warp(0, left, l));
+            let r = self.warp(1, right, r);
             Ok((left.join().map_err(|_| "warp failed")?, r))
         })
     }

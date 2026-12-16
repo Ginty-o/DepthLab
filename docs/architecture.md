@@ -201,3 +201,7 @@ Rust stereo landmarks support offline links and a bounded Studio background revi
 ## E129 - D22 drift and accuracy
 
 A bounded motion channel separates USB samples from readers. Studio uses per-take gyro zero, common detailed retry gates and an optional markerless recovery recipe. The RGB-D monitor integrates corrected keyframes in an independent preview volume. Native closure uses left rigid increments and training-only robust weighting. See [D22](d22.md) for gates, replay commands and limitations.
+
+## E132 - [D23 performance and observations](d23.md)
+
+Studio live splits rectification, stereo readback, ordered tracking, coverage and TSDF. Pressure replay uses the same workers. Stereo oriented derives camera-facing normals in native coordinates. Studio archive writes unmerged per-frame measurements for offline reuse.

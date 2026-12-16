@@ -14,6 +14,8 @@ use std::{
 };
 #[derive(Default)]
 pub struct Output {
+    pub compute: std::time::Duration,
+    pub publish: std::time::Duration,
     pub surface: Option<Scene>,
     pub corrected: Option<Scene>,
     pub frames: usize,
@@ -48,6 +50,7 @@ impl Worker {
             let mut count: usize = 0;
             let cadence = if dense { 4 } else { 2 };
             let publish = |v: &Volume| {
+                let start = std::time::Instant::now();
                 let mesh = v.mesh(&m);
                 if mesh.faces.is_empty() {
                     return;
@@ -57,8 +60,10 @@ impl Worker {
                 state.triangles = scene.faces.len();
                 state.surface = Some(scene);
                 state.revisions += 1;
+                state.publish += start.elapsed();
             };
             for (pose, pts) in rx {
+                let start = std::time::Instant::now();
                 let cloud = rectified(&m, &pts);
                 let (hits, total) = map.agreement(pose, &cloud);
                 {
@@ -73,6 +78,7 @@ impl Worker {
                     feed.lock().unwrap().error = Some(e.to_string());
                     return None;
                 }
+                feed.lock().unwrap().compute += start.elapsed();
                 count += 1;
                 feed.lock().unwrap().frames = count;
                 if count.is_multiple_of(cadence) {

@@ -1,6 +1,16 @@
 //! Reusable DX12 preview buffers. Only the processing worker waits on the GPU.
 use super::{H, Model, Point, Result, W};
 use wgpu::*;
+#[derive(Default)]
+pub(super) struct Scratch(pub Vec<f32>, pub Vec<f32>);
+#[derive(Default)]
+pub struct Rectifier([Scratch; 2]);
+impl Rectifier {
+    pub fn prepare(&mut self, model: &Model, l: &[u8], r: &[u8]) -> Result<Rectified> {
+        let (a, b) = model.rectified_reuse(l, r, &mut self.0)?;
+        Ok(Rectified(a, b))
+    }
+}
 pub struct Rectified(pub(crate) Vec<f32>, pub(crate) Vec<f32>);
 impl Model {
     pub fn prepare(&self, l: &[u8], r: &[u8]) -> Result<Rectified> {
@@ -17,6 +27,8 @@ pub struct Preview {
     output: Buffer,
     read: Buffer,
     pub name: String,
+    /// Host elapsed time for upload through map completion, excluding CPU filtering.
+    pub transfer_and_compute: std::time::Duration,
     passes: u32,
 }
 const BYTES: u64 = (W * H * 8) as u64;
@@ -90,6 +102,7 @@ impl Preview {
             read,
             name,
             passes,
+            transfer_and_compute: Default::default(),
         })
     }
     pub fn compute(&mut self, m: &Model, left: &[u8], right: &[u8]) -> Result<Vec<Point>> {
@@ -99,6 +112,7 @@ impl Preview {
         self.borrowed(m, &planes)
     }
     pub fn borrowed(&mut self, m: &Model, Rectified(l, r): &Rectified) -> Result<Vec<Point>> {
+        let start = std::time::Instant::now();
         self.queue
             .write_buffer(&self.input, 0, bytemuck::cast_slice(l));
         self.queue
@@ -118,6 +132,7 @@ impl Preview {
         });
         self.device.poll(PollType::wait_indefinitely())?;
         rx.recv()??;
+        self.transfer_and_compute = start.elapsed();
         let data = self.read.slice(..).get_mapped_range()?;
         let v: &[[f32; 2]] = bytemuck::cast_slice(&data);
         let mut points = Vec::with_capacity(110000);

@@ -149,3 +149,7 @@ See [D21](d21.md). Watch for advisory drift warnings on Rapid revisits. Select t
 ## E129 - D22 drift and accuracy
 
 Markerless offers Experimental sparse recovery. Enabling it saves DLPROJECT4 and clears the prior preview. With Live fused mesh selected, Experimental · last corrected snapshot appears after a successful rebuild. Uncheck to return to the raw fused view. Snapshots lag and may cover only a subset of the scene. Finish uses the project tracking mode. Offline --close-loops and --close-inertial create separate pose files. See [D22](d22.md).
+
+## E132 - [D23 performance and observations](d23.md)
+
+Rapid sidecars and headless pressure, recorded timing, burst and oriented PLY commands are documented in the linked guide. The observation archive is an offline CLI export.

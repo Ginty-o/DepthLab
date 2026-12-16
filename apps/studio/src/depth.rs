@@ -69,6 +69,8 @@ pub fn planes(path: &Path, index: usize) -> Result<(Vec<u8>, Vec<u8>)> {
 }
 pub fn cli(root: &Path, args: &[String]) -> Result<()> {
     match args {
+ [arg,tail @ ..] if arg=="--oriented"=>crate::archive::run(root,tail)?,
+ [arg,take,out] if matches!(arg.as_str(),"--pressure"|"--pressure-burst"|"--pressure-recorded")=>crate::live::pressure::pressure(root,Path::new(take),Path::new(out),arg)?,
  [arg,take,trace,links,out] if arg=="--close-inertial"=>crate::closure::run(Some(Path::new(take)),Path::new(trace),Path::new(links),Path::new(out))?,
  [arg,trace,links,out] if arg=="--close-loops"=>crate::closure::run(None,Path::new(trace),Path::new(links),Path::new(out))?,
  [arg,dir,out] if arg=="--landmarks"=>crate::observations::landmarks(Path::new(dir),Path::new(out))?,

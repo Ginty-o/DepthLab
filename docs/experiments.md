@@ -710,3 +710,7 @@ Stationary and guided USB checks, offline replay, six color exposures per statio
 ## E131 - [EXStar detail](exstar-detail.md)
 
 Compared native crops, front consensus, quality and saved vendor cloud. Synthetic step and missing strip passed. No Rust edits or hardware access.
+
+## E132 - [D23 performance and observations](d23.md)
+
+E130 B paced, burst and actual host timing replay with concurrent disk mirror and raster. Primary traces agree except time. A2 short check and 3.91M row native history passed. Formatting, strict workspace Clippy, 178 default tests, six explicit release stereo tests, release builds and diff checks passed. No hardware access.

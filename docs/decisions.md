@@ -283,3 +283,7 @@ Keep live and replay availability separate. Permit an offline diagnostic fit onl
 ## E131 - [EXStar detail](exstar-detail.md)
 
 Keep the denser reconstruction optional. Retain physical gaps and track projected support separately from vertex count. The vendor cache is a reference only.
+
+## E132 - [D23 performance and observations](d23.md)
+
+Overlap readback with ordered poses using bounded channels. Only optional display work can be shed by the new stage. Preserve weak-normal observations with explicit validity. Retain hardware validation as a separate gate because replay baseline did not reproduce live overload.

@@ -83,6 +83,7 @@ pub struct Native {
     images: Buffer,
     seeds: Buffer,
     field: Buffer,
+    staging: std::sync::OnceLock<Buffer>,
     maps: [Map; 2],
     volume: Fine,
     pub frames: usize,
@@ -190,6 +191,7 @@ impl Native {
             images,
             seeds,
             field,
+            staging: Default::default(),
             maps,
             volume,
             frames: 0,
@@ -238,12 +240,14 @@ impl Native {
     }
     pub fn inspect(&self, m: &Model) -> Result<(Vec<Point>, [f32; 3])> {
         let d = &self.gpu.device;
-        let dst = buffer(
-            d,
-            self.field.size(),
-            BufferUsages::MAP_READ | BufferUsages::COPY_DST,
-        );
-        let bytes = readback(d, &self.gpu.queue, &self.field, &dst, self.field.size())?;
+        let dst = self.staging.get_or_init(|| {
+            buffer(
+                d,
+                self.field.size(),
+                BufferUsages::MAP_READ | BufferUsages::COPY_DST,
+            )
+        });
+        let bytes = readback(d, &self.gpu.queue, &self.field, dst, self.field.size())?;
         let field = bytemuck::cast_slice::<u8, [f32; 4]>(&bytes);
         let mut cloud = vec![];
         let mut sigma = vec![];
@@ -291,6 +295,8 @@ impl Native {
             });
             sigma.push(s * (1320. * m.baseline) as f32 / (disp * disp));
         }
+        drop(bytes);
+        dst.unmap();
         if sigma.is_empty() {
             return Err("empty refinement".into());
         }
