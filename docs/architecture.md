@@ -217,3 +217,7 @@ The opt-in Studio Fine crop path calls Native::use_layers. Two compute passes re
 ## E136 · Offline surface reconstruction
 
 Studio fine.rs adapts native depth to depthlab-reconstruction. This library owns only local surfels, sparse node evidence, dual extraction and topology. It depends on nalgebra and has no device, file, renderer or vendor dependencies. Studio handles color, output, support maps and display. rays.rs exports rectified data separately for offline experiments. See [E136](d25-27.md).
+
+## E137 · D28
+
+The [offline D28 scripts](d28.md) consume DLRAYS01. Reference alignment and CAD evaluation are downstream only. Standalone reconstruction requires NumPy and OpenCV. Rigid alignment requires SciPy.

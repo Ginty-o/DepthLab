@@ -41,19 +41,19 @@ def accumulate(data,surface):
     return ok,np.where(ok,sums/np.maximum(weights,.001),0)
 
 
-def mesh(surface,ok,path):
+def mesh(surface,ok,path, *, max_step=.4, label="D25 split supported mm"):
     v=np.stack([surface[k] for k in ('x','y','z')],axis=2)[ok]
     ids=np.full(ok.shape,-1)
     ids[ok]=np.arange(len(v))
     a,b,c,d=[i.ravel() for i in (ids[:-1,:-1],ids[:-1,1:],ids[1:,:-1],ids[1:,1:])]
     f=np.vstack([np.c_[a,c,b],np.c_[b,c,d],np.c_[a,c,d][b<0],np.c_[a,d,b][c<0]])
     f=f[f.min(1)>=0]
-    f=f[np.ptp(v[f,2],axis=1)<.4]
+    f=f[np.ptp(v[f,2],axis=1)<max_step]
     used,index=np.unique(f.ravel(),return_inverse=True)
     if not len(used):
         raise ValueError('no surface')
     with path.open('x') as file:
-        print('ply\nformat ascii 1.0\ncomment D25 split supported mm\nelement vertex',len(used),file=file)
+        print(f'ply\nformat ascii 1.0\ncomment {label}\nelement vertex',len(used),file=file)
         print('property float x\nproperty float y\nproperty float z\nelement face',len(f),file=file)
         print('property list uchar int vertex_indices\nend_header',file=file)
         np.savetxt(file,v[used],fmt='%.5f')

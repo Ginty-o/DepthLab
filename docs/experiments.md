@@ -730,3 +730,7 @@ E130 B paced, burst and actual host timing replay with concurrent disk mirror an
 ## E136 · Offline stereo sweeps, laser evidence and sparse meshing
 
 See [D25–27](d25-27.md) for replay, ablations, synthetic checks and quantitative comparison. At matching 600 views sparse projected triangle coverage improved 71.60% to 78.23% with more tears and substrate outliers. The .10 mm sweep was less repeatable. No scanner operation. Workspace tests 182 passed plus nine release GPU checks. Studio built and CLI exercised, GUI controls not tested interactively.
+
+## E137 · D28
+
+[E137](d28.md) verified the EXStar Group_1 mesh and evaluated stereo cost volumes, alignment, angular voting and bounded patch updates on E133. Coverage 91.83% vs 97.79% Hub, relief correlation .325 on common columns. No new scan or laser activation.

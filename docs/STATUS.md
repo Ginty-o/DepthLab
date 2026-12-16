@@ -1,6 +1,10 @@
-# Handoff · 2026-12-15
+# Handoff · 2026-12-16
 
-## Current handoff - E136
+## Current handoff - E137
+
+[D28](d28.md) verified Group_1 IR export. Inspect local/compare28.png and local/update28.ply. Offline front patch only. Next controlled short-range sweep and independent new crop. Retain stock optical shutdown. No laser capture.
+
+## Previous handoff - E136
 
 [D25, D26 and D27.1–4](d25-27.md). Offline only. local/compare-final26.png shows the same 600 views. Keep HQ selected for geometry. Sparse dual contouring is experimental due to boundary length and excess relief. Next isolate secondary returns using held-out rays. Laser tables and headers unverified against physical exposures. No device actions needed to continue offline.
 

@@ -303,3 +303,7 @@ Keep adaptive HQ and graph optimization separately selectable. Better local shie
 ## E136 · Keep sparse extraction optional
 
 Use a separate Rust library so the field and topology can be tested with synthetic rays. Keep measurements separate from smoothing, color and CAD. Preserve the previous HQ path because projected coverage can rise while connectedness and local height fidelity fall. Keep the D25 plane experiments offline and D27 candidate plane data outside the scanner control path. See [E136](d25-27.md).
+
+## E137 · D28
+
+Keep the D28 local height patch separate from Studio. Frozen poses and shared grid axes let us compare methods. Export inferred transitions separately. See [E137](d28.md).
