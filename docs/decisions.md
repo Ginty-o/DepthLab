@@ -307,3 +307,7 @@ Use a separate Rust library so the field and topology can be tested with synthet
 ## E137 · D28
 
 Keep the D28 local height patch separate from Studio. Frozen poses and shared grid axes let us compare methods. Export inferred transitions separately. See [E137](d28.md).
+
+## [E138 · D29.1](d29.md)
+
+Keep Shift and Arc independent to avoid blending incompatible poses. Preserve the supervised 30 s cap.

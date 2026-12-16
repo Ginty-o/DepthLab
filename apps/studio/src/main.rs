@@ -130,6 +130,7 @@ struct Studio {
     rapid: bool,
     short_ir: bool,
     sweep: bool,
+    detail_guide: live::DetailGuide,
     scene: Option<viewport::Scene>,
     building: Option<thread::JoinHandle<Result<Vec<depthlab_stereo::Point>, String>>>,
 }
@@ -328,7 +329,15 @@ impl Studio {
         ui.checkbox(&mut self.sounds, "Tracking sound alerts");
         let guided = !self.lead && self.limit as u64 == 30;
         if guided {
-            ui.checkbox(&mut self.sweep, "Guide 30 s validation sweep");
+            use live::DetailGuide::*;
+            ui.horizontal(|ui| {
+                ui.selectable_value(&mut self.detail_guide, Standard, "Standard");
+                ui.selectable_value(&mut self.detail_guide, Shift, "Shift");
+                ui.selectable_value(&mut self.detail_guide, Arc, "Arc");
+            });
+            if self.detail_guide == Standard {
+                ui.checkbox(&mut self.sweep, "Guide 30 s validation sweep");
+            }
         }
         ui.small("Experimental dual light. Matte target, clear path. Stay behind scanner.");
         ui.checkbox(
@@ -353,15 +362,17 @@ impl Studio {
         {
             self.ready = false;
             self.play = None;
-            self.live = Some(live::Live::start_with_guide(
+            let mut run = live::Live::start_with_guide(
                 self.root.clone(),
                 live::Source::Usb(depthlab_usb::sdk::DepthMode::RapidFill(self.limit)),
-                guided && self.sweep,
+                guided && (self.sweep || self.detail_guide != live::DetailGuide::Standard),
                 self.project.clone(),
                 self.key_start && !self.lead,
                 self.sounds,
                 self.lead,
-            ));
+            );
+            run.detail_guide = self.detail_guide;
+            self.live = Some(run);
         }
         if let Some(last) = self.project.takes.last() {
             if ui.button("Finish · Rebuild mesh").clicked() {

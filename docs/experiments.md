@@ -734,3 +734,7 @@ See [D25–27](d25-27.md) for replay, ablations, synthetic checks and quantitati
 ## E137 · D28
 
 [E137](d28.md) verified the EXStar Group_1 mesh and evaluated stereo cost volumes, alignment, angular voting and bounded patch updates on E133. Coverage 91.83% vs 97.79% Hub, relief correlation .325 on common columns. No new scan or laser activation.
+
+## [E138 · D29.1](d29.md)
+
+Two supervised guided captures, verified shutdown, 2398 poses, weak Arc endpoint consistency. Studio tests 18 passed, clippy and release build passed.

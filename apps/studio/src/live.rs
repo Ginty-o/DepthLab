@@ -1267,7 +1267,42 @@ fn write_trace(stats: &Stats, path: &Path) -> Result<()> {
     out.flush()?;
     Ok(())
 }
+#[derive(Default, PartialEq, Clone, Copy)]
+pub enum DetailGuide {
+    #[default]
+    Standard,
+    Shift,
+    Arc,
+}
+impl DetailGuide {
+    fn cue(self, second: u32) -> Option<&'static str> {
+        use DetailGuide::*;
+        Some(match (self, second) {
+            (Standard, _) => return None,
+            (_, 0..=4) => "Hold still · keep all four corners in view",
+            (Shift, 5..=9) => "Slide RIGHT slowly · 12 mm (½ inch)",
+            (Shift, 10..=14) => "Slide LEFT back to center",
+            (Shift, 15..=19) => "Slide UP slowly · 12 mm (½ inch)",
+            (Shift, 20..=24) => "Slide DOWN back to center",
+            (Arc, 5..=12) => "Small slow circle · 1 inch across",
+            (Arc, 13..=18) => "Arc left 1 inch · aim at center",
+            (Arc, 19..=24) => "Arc right past center 1 inch",
+            _ => "Return to start and hold",
+        })
+    }
+}
+#[test]
+fn detail_guides_are_bounded() {
+    use DetailGuide::*;
+    for guide in [Arc, Shift] {
+        assert!(guide.cue(4).unwrap().starts_with("Hold"));
+        assert!(guide.cue(25).unwrap().starts_with("Return"));
+        assert_ne!(guide.cue(5), guide.cue(15));
+    }
+    assert!(Standard.cue(5).is_none());
+}
 pub struct Live {
+    pub detail_guide: DetailGuide,
     crop: Option<super::fine_panel::Panel>,
     fused: Option<super::viewport::Scene>,
     inset: Option<eframe::egui::TextureHandle>,
@@ -1408,6 +1443,7 @@ impl Live {
             inset: None,
             limit,
             sweep,
+            detail_guide: DetailGuide::Standard,
             control,
             stats,
             job: Some(job),
@@ -1511,22 +1547,25 @@ impl Live {
             if let Some(start) = self.control.light_start.get() {
                 let t = start.elapsed().as_secs_f32().min(self.limit as f32);
                 if self.sweep && self.limit == 30 {
-                    let cue = match t as u32 {
-                        0..=2 => "Hold still",
-                        3..=9 => "Slide sideways 4–6 inches",
-                        10..=16 => "Slowly arc around the object",
-                        17..=22 => "Move closer, then back",
-                        23..=27
-                            if {
-                                let s = self.stats.lock().unwrap();
-                                s.hybrid && !s.auto
-                            } =>
-                        {
-                            "Pan to hide a few dots, then return"
-                        }
-                        23..=27 => "Pan slightly, keep a corner in view, then return",
-                        _ => "Return to start and hold",
-                    };
+                    let cue = self
+                        .detail_guide
+                        .cue(t as u32)
+                        .unwrap_or_else(|| match t as u32 {
+                            0..=2 => "Hold still",
+                            3..=9 => "Slide sideways 4–6 inches",
+                            10..=16 => "Slowly arc around the object",
+                            17..=22 => "Move closer, then back",
+                            23..=27
+                                if {
+                                    let s = self.stats.lock().unwrap();
+                                    s.hybrid && !s.auto
+                                } =>
+                            {
+                                "Pan to hide a few dots, then return"
+                            }
+                            23..=27 => "Pan slightly, keep a corner in view, then return",
+                            _ => "Return to start and hold",
+                        });
                     ui.label(RichText::new(cue).size(22.).strong().color(super::MINT));
                 }
                 ui.add(

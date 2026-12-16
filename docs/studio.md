@@ -161,3 +161,7 @@ Rapid sidecars and headless pressure, recorded timing, burst and oriented PLY co
 ## E136 · Sparse dual contouring
 
 For a saved single take choose Fine crop, Experimental HQ and Sparse dual contouring. Use native axes and a small region. Start at 0.20 mm and stride 12 for a quick check, then stride 2. The budget estimates sparse field storage only. Rebuild with a fresh file name. Review Surface support and Open edges before using the mesh. The smooth and photo files are separate derivatives. Leave sparse mode unchecked for the previous HQ method. See [E136](d25-27.md).
+
+## [E138 · D29.1](d29.md)
+
+With 30 s selected and preview off choose Shift for small translations or Arc for a circle and lateral arcs. Both start and end with five seconds still. Standard retains the prior optional prompts.

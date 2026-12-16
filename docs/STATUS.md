@@ -1,6 +1,10 @@
 # Handoff · 2026-12-16
 
-## Current handoff - E137
+## Current handoff - E138
+
+[D29.1](d29.md) Shift and Arc acquired and checked. Both idle. See local/full29.png. Investigate image-based reprojection residuals before merging.
+
+## Previous handoff - E137
 
 [D28](d28.md) verified Group_1 IR export. Inspect local/compare28.png and local/update28.ply. Offline front patch only. Next controlled short-range sweep and independent new crop. Retain stock optical shutdown. No laser capture.
 
