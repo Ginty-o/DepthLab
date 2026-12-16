@@ -28,7 +28,7 @@ fn write_point(w: &mut impl Write, p: Observation, id: u32, tick: u32) -> std::i
     w.write_all(&[u8::from(p.normal.is_some())])
 }
 
-pub fn run(root: &Path, args: &[String], detail: bool) -> Result<()> {
+pub fn run(root: &Path, args: &[String], mode: &str) -> Result<()> {
     let [take, poses, out, stride, x0, x1, y0, y1, z0, z1] = args else {
         return Err("expected --oriented TAKE POSES NEW.ply STRIDE X0 X1 Y0 Y1 Z0 Z1".into());
     };
@@ -64,7 +64,9 @@ pub fn run(root: &Path, args: &[String], detail: bool) -> Result<()> {
             adaptive: false,
         },
     )?;
-    if detail {
+    if mode == "--oriented-rescue" {
+        native.use_rescue()?;
+    } else if mode == "--oriented-detail" {
         native.use_detail()?;
     }
     let mut grid = Grid::default();

@@ -52,6 +52,32 @@ impl Frame {
         }
         Ok((data, p))
     }
+    /// Block smoothing at image boundaries. Color is never a source of depth.
+    pub fn boundaries(&self, m: &Model, mesh: &Mesh) -> Result<Vec<bool>> {
+        let (data, p) = self.checked()?;
+        let view = m.view(p);
+        Ok(mesh
+            .vertices
+            .iter()
+            .map(|v| {
+                let Some([x, y, _]) = m.texture_pixel(&view, (*v).into()) else {
+                    return true;
+                };
+                let (x, y) = (x.round() as usize, y.round() as usize);
+                if !(2..W - 2).contains(&x) || !(2..H - 2).contains(&y) {
+                    return true;
+                }
+                let i = y * W + x;
+                // Pin clipped highlights and high local gradients, including chroma.
+                data[i] >= 248
+                    || [1, W, 2, 2 * W].iter().any(|&d| {
+                        let a = color(data, i - d);
+                        let b = color(data, i + d);
+                        (0..3).any(|k| a[k].abs_diff(b[k]) >= 48)
+                    })
+            })
+            .collect())
+    }
     pub fn save(&self, m: &Model, mesh: &Mesh, path: &Path) -> Result<usize> {
         let (data, p) = self.checked()?;
         let view = m.view(p);

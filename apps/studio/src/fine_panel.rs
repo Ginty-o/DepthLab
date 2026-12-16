@@ -22,6 +22,9 @@ pub struct Panel {
     error: String,
     optimize: bool,
     model: bool,
+    colors: Vec<u32>,
+    color_id: u32,
+    hq: bool,
     relief: bool,
     stride: usize,
     summary: String,
@@ -38,7 +41,11 @@ fn bounds([a, b]: [[f32; 3]; 2]) -> Region {
 }
 impl Panel {
     pub fn new(take: PathBuf, poses: PathBuf, picks: [[f32; 3]; 2]) -> Self {
+        let colors = std::fs::read_to_string(&poses)
+            .map(|text| super::fine::texture_ids(&text))
+            .unwrap_or_default();
         Self {
+            colors,
             take,
             poses,
             region: bounds(picks),
@@ -49,6 +56,8 @@ impl Panel {
             error: String::new(),
             optimize: false,
             model: false,
+            color_id: 0,
+            hq: false,
             relief: false,
             stride: 1,
             summary: String::new(),
@@ -63,7 +72,9 @@ impl Panel {
                     for ext in ["poses.graph.txt", "fine.txt"] {
                         if let Ok(text) = std::fs::read_to_string(self.out.with_extension(ext)) {
                             for line in text.lines().filter(|s| {
-                                s.contains("geometric edges") || s.contains("near-surface voxels")
+                                s.contains("geometric edges")
+                                    || s.contains("near-surface voxels")
+                                    || s.contains("color pins")
                             }) {
                                 self.summary.push_str(line);
                                 self.summary.push('\n');
@@ -118,7 +129,7 @@ impl Panel {
         });
         ui.horizontal(|ui| {
             ui.label("Voxel pitch");
-            for v in [0.05, 0.1, 0.2, 0.25, 0.5, 1.] {
+            for v in [0.05, 0.1, 0.15, 0.2, 0.25, 0.5, 1.] {
                 ui.selectable_value(&mut self.region.pitch, v, format!("{v}"));
             }
         });
@@ -128,6 +139,7 @@ impl Panel {
                 "Experimental 50 µm grid · IR detail may be coarser.",
             );
         }
+        ui.checkbox(&mut self.hq, "Experimental HQ · multi-scale stereo");
         ui.checkbox(&mut self.optimize, "Optimize trajectory and check loops");
         if self.optimize && !self.poses.to_string_lossy().ends_with(".recovered.csv") {
             ui.checkbox(&mut self.model, "Refine against earlier surfaces")
@@ -139,10 +151,30 @@ impl Panel {
             &mut self.relief,
             "Shallow relief · one surface per XY column",
         );
+        if self.hq {
+            self.region.adaptive = true;
+            ui.small("Includes subpixel fusion. Saves measured and smoothed copies.");
+            ui.horizontal(|ui| {
+                ui.label("Texture ID");
+                ComboBox::from_id_salt("hq-color")
+                    .selected_text(if self.color_id == 0 {
+                        "Off".to_string()
+                    } else {
+                        self.color_id.to_string()
+                    })
+                    .show_ui(ui, |ui| {
+                        ui.selectable_value(&mut self.color_id, 0, "Off");
+                        for &id in &self.colors {
+                            ui.selectable_value(&mut self.color_id, id, id.to_string());
+                        }
+                    });
+            });
+            ui.small("Optional. Choose a view that includes the crop to protect image edges.");
+        }
         if self.relief {
             self.region.adaptive = true;
             ui.small("Use for a front-facing board. Hidden layers and undercuts are discarded.");
-        } else {
+        } else if !self.hq {
             ui.checkbox(&mut self.region.adaptive, "Subpixel fusion · experimental");
         }
         ui.add(Slider::new(&mut self.stride, 1..=12).text("Use every Nth accepted view"));
@@ -175,13 +207,15 @@ impl Panel {
                         self.progress.clone(),
                         root.to_owned(),
                     );
+
                     let optimize = self.optimize;
                     let model = self.model && !poses.to_string_lossy().ends_with(".recovered.csv");
                     let settings = super::fine::Settings {
+                        hq: self.hq,
                         stride: self.stride,
                         plane: None,
                         relief: self.relief,
-                        photo: None,
+                        photo: (self.hq && self.color_id > 0).then_some(self.color_id),
                     };
                     self.job = Some(thread::spawn(move || {
                         let poses = if optimize {

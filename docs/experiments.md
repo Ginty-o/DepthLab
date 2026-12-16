@@ -722,3 +722,7 @@ E130 B paced, burst and actual host timing replay with concurrent disk mirror an
 ## E134 - Offline finishing
 
 [D23 patch experiments](d23.md#e134--offline-native-front-patch) on E133. Saved data only. Workspace tests, clippy, release build, six prior explicit GPU tests, new compact GPU regression and synthetic Python patch checks passed. No changes to the vendor project or device.
+
+## E135 - D24 offline HQ
+
+[D24 experiments and reproduction](d24.md) with the D23 take, STEP, EXStar cache and synthetic geometry. Workspace tests, clippy, fmt, release build, nine explicit GPU tests and CLI replay passed. Windows held the running executable during a build. Rebuilt after replay and verified final binary on v24check, 100 views, 124876 vertices, 236960 faces. No GUI interaction, no hardware or vendor changes.

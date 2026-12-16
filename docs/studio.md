@@ -153,3 +153,7 @@ Markerless offers Experimental sparse recovery. Enabling it saves DLPROJECT4 and
 ## E132 - [D23 performance and observations](d23.md)
 
 Rapid sidecars and headless pressure, recorded timing, burst and oriented PLY commands are documented in the linked guide. The observation archive is an offline CLI export.
+
+## D24 offline HQ
+
+[HQ workflow and benchmarks](d24.md). From single-take Finish pick two corners, then Fine crop and Experimental HQ. Leave shallow relief off for depth layers. The measured PLY stays separate from smoothing and optional projected color.

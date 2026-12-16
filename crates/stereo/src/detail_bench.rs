@@ -248,3 +248,9 @@ fn native_detail() {
 fn compact_detail() {
     exercise(Native::use_detail).unwrap();
 }
+
+#[test]
+#[ignore = "explicit offline multiscale stereo"]
+fn rescue_detail() {
+    exercise(Native::use_layers).unwrap();
+}

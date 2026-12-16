@@ -209,3 +209,7 @@ Studio live splits rectification, stereo readback, ordered tracking, coverage an
 ## Offline patch analysis
 
 Studio --oriented-detail selects a separate native GPU entry before replay. Both archive modes feed scripts/finish-patch.py through the same versioned PLY. This offline analysis has no access to the scanner or live tracker and writes a separate partial surface. See docs/d23.md.
+
+## D24 offline geometry
+
+The opt-in Studio Fine crop path calls Native::use_layers. Two compute passes reuse the field before binocular refinement. GPU fusion stores visibility conflicts beside phase coverage. Mesh::fair_protected takes optional image pins for a separate export. External holdout analysis reads immutable products. See [D24](d24.md).

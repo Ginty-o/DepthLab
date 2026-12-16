@@ -69,7 +69,7 @@ pub fn planes(path: &Path, index: usize) -> Result<(Vec<u8>, Vec<u8>)> {
 }
 pub fn cli(root: &Path, args: &[String]) -> Result<()> {
     match args {
- [arg,tail @ ..] if arg=="--oriented" || arg=="--oriented-detail"=>crate::archive::run(root,tail,arg=="--oriented-detail")?,
+ [arg,tail @ ..] if matches!(arg.as_str(),"--oriented"|"--oriented-detail"|"--oriented-rescue")=>crate::archive::run(root,tail,arg)?,
  [arg,take,out] if matches!(arg.as_str(),"--pressure"|"--pressure-burst"|"--pressure-recorded")=>crate::live::pressure::pressure(root,Path::new(take),Path::new(out),arg)?,
  [arg,take,trace,links,out] if arg=="--close-inertial"=>crate::closure::run(Some(Path::new(take)),Path::new(trace),Path::new(links),Path::new(out))?,
  [arg,trace,links,out] if arg=="--close-loops"=>crate::closure::run(None,Path::new(trace),Path::new(links),Path::new(out))?,
@@ -87,7 +87,7 @@ pub fn cli(root: &Path, args: &[String]) -> Result<()> {
  [arg,tail @ ..] if arg=="--photo-stack"=>crate::photo_stack::run(root,tail)?,
  [arg] if arg=="--local-bench"=>depthlab_stereo::detail_bench::run_mode(true)?,
  [arg] if arg=="--detail-bench"=>depthlab_stereo::detail_bench::run()?,
- [arg,tail @ ..] if matches!(arg.as_str(),"--fine"|"--refine"|"--relief")=>crate::fine::run(root,tail,arg!="--fine",arg=="--relief")?,
+ [arg,tail @ ..] if matches!(arg.as_str(),"--fine"|"--refine"|"--relief"|"--hq")=>crate::fine::run(root,tail,arg!="--fine",arg=="--relief",arg=="--hq")?,
  [arg,path,index,out] if arg=="--texture-view"=>{
      let take = crate::review::Take::open(Path::new(path))?;
      let frame=take.cameras[2].get(index.parse::<usize>()?).ok_or("texture index out of range")?;
@@ -178,7 +178,7 @@ pub fn cli(root: &Path, args: &[String]) -> Result<()> {
             );
             depthlab_stereo::export(Path::new(dest), &p)?;
         }
-        _ => return Err("Use --close-inertial TAKE TRACE LANDMARKS NEW.csv, --close-loops TRACE LANDMARKS NEW.csv, --score-detail-paced or --score-detail-recovery TAKE NEW.csv, --landmarks RGBD NEW.csv, --score-recovery[-paced] TAKE NEW.csv, --score-complete TAKE NEW.csv, --rgbd TAKE POSES NEW_DIR, --adaptive-mesh TAKE POSES NEW.ply, --repeatability TAKE FIRST, --samples TAKE POSES NEW.bin STRIDE base|local CX CY CZ NX NY NZ, --local-bench, --evidence TAKE POSES MESH NEW.ply, --plane-mesh TAKE POSES NEW.ply CX CY CZ NX NY NZ UX UY UZ HX HY HZ, --smooth-mesh INPUT.ply NEW.ply PITCH, --score-auto TAKE NEW.csv, --score-gap TAKE NEW.csv FIRST END, --optimize-model TAKE POSES NEW.csv, --photo-stack TAKE POSES NEW_DIR CX CY CZ NX NY NZ, --score-markerless TAKE NEW.csv, --score TAKE NEW.csv, --recover TAKE BASE.poses.csv NEW.csv, --optimize-anchored TAKE POSES NEW.csv, --quality-mesh TAKE POSES NEW.ply, --consistent-mesh TAKE POSES NEW.ply, --shadow-mesh TAKE POSES NEW.ply, --mesh-poses TAKE POSES NEW.ply, --marker-mesh TAKE GEOMETRY NEW.ply, --hybrid TAKE POSES_OR_DASH NEW.csv, --replay-hybrid TAKE, --optimize TAKE POSES NEW.csv, --marker-track TAKE STRIDE NEW.csv, --marker-windows TAKE STRIDE NEW.csv, --board-motion DIR, --relief or --refine TAKE POSES NEW.ply PITCH MIB STRIDE X0 X1 Y0 Y1 Z0 Z1, --stress-detail FILE, --stress-scan FILE, --mesh FILE NEW.ply, --rate-test FILE FIRST, --cloud FILE INDEX NEW.ply, --stationary FILE FIRST NEW.ply, --preview FILE INDEX NEW.png, --benchmark FILE INDEX, --replay-depth FILE or --board-check CSV...".into()),
+        _ => return Err("Use --close-inertial TAKE TRACE LANDMARKS NEW.csv, --close-loops TRACE LANDMARKS NEW.csv, --score-detail-paced or --score-detail-recovery TAKE NEW.csv, --landmarks RGBD NEW.csv, --score-recovery[-paced] TAKE NEW.csv, --score-complete TAKE NEW.csv, --rgbd TAKE POSES NEW_DIR, --adaptive-mesh TAKE POSES NEW.ply, --repeatability TAKE FIRST, --samples TAKE POSES NEW.bin STRIDE base|local CX CY CZ NX NY NZ, --local-bench, --evidence TAKE POSES MESH NEW.ply, --plane-mesh TAKE POSES NEW.ply CX CY CZ NX NY NZ UX UY UZ HX HY HZ, --smooth-mesh INPUT.ply NEW.ply PITCH, --score-auto TAKE NEW.csv, --score-gap TAKE NEW.csv FIRST END, --optimize-model TAKE POSES NEW.csv, --photo-stack TAKE POSES NEW_DIR CX CY CZ NX NY NZ, --score-markerless TAKE NEW.csv, --score TAKE NEW.csv, --recover TAKE BASE.poses.csv NEW.csv, --optimize-anchored TAKE POSES NEW.csv, --quality-mesh TAKE POSES NEW.ply, --consistent-mesh TAKE POSES NEW.ply, --shadow-mesh TAKE POSES NEW.ply, --mesh-poses TAKE POSES NEW.ply, --marker-mesh TAKE GEOMETRY NEW.ply, --hybrid TAKE POSES_OR_DASH NEW.csv, --replay-hybrid TAKE, --optimize TAKE POSES NEW.csv, --marker-track TAKE STRIDE NEW.csv, --marker-windows TAKE STRIDE NEW.csv, --board-motion DIR, --hq, --relief or --refine TAKE POSES NEW.ply PITCH MIB STRIDE X0 X1 Y0 Y1 Z0 Z1, --stress-detail FILE, --stress-scan FILE, --mesh FILE NEW.ply, --rate-test FILE FIRST, --cloud FILE INDEX NEW.ply, --stationary FILE FIRST NEW.ply, --preview FILE INDEX NEW.png, --benchmark FILE INDEX, --replay-depth FILE or --board-check CSV...".into()),
     }
     Ok(())
 }

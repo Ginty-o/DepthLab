@@ -31,6 +31,10 @@ fn integrate(@builtin(global_invocation_id) id:vec3u){
  if(continuous){r=mix(r0,r1,fract(rx));}
  let err=abs(a.x-r.x);
  let tolerance=clamp(0.32+2.*(a.z+r.z),0.45,0.95);
+ // At a resolved depth discontinuity a nearby foreground ray can
+ // occlude the correspondence. Require tighter right-eye agreement.
+ let split=min(r0.x,r1.x)>0. && !continuous;
+ if(p.config.y>0. && split && err>0.45){return;}
  if(r.x<=0.||err>tolerance){return;}
  let certainty=clamp(1.-0.65*err/tolerance,0.25,1.)*sqrt(a.w*r.w);
  let disparity=select(a.x,mix(a.x,r.x,clamp(a.z/(a.z+r.z+0.001),0.2,0.8)),continuous);
@@ -38,12 +42,24 @@ fn integrate(@builtin(global_invocation_id) id:vec3u){
  let residual=(z-q.z)/p.origin.w;
  // Fine pitch must not narrow the observation band below the stereo noise floor.
  let scale=max(0.1,p.origin.w);
- if(abs(z-q.z)>3.*scale){return;}
+ let index=(id.x+p.shape.x*(id.y+p.shape.y*id.z))*p.shape.w;
+ let layer=p.config.y>0. && p.shape.w==2u && p.config.z>0.;
+ // Retain a physical noise band even at very small pitches.
+ let band=select(3.*scale,max(3.*scale,0.55),layer);
+ if(abs(z-q.z)>band){
+   // A reliable farther match is a free-space vote. Nearer matches
+   // may occlude deeper surfaces and never count against them.
+   if(layer && continuous && z-q.z>max(1.,2.*band) && z-q.z<8. &&
+      err<0.25 && min(a.y,r.y)>0.94 && certainty>0.6){
+      let info=voxels[index+1u];
+      if(info.y<16711680.){voxels[index+1u].y=info.y+65536.;}
+   }
+   return;
+ }
  // Local spatial support in both dimensions prevents lone rays from adding sheets.
  let h=min(abs(field[i-1].x-a.x),abs(field[i+1].x-a.x));
  let v=min(abs(field[i-1536].x-a.x),abs(field[i+1536].x-a.x));
  if(h>1.6||v>1.6){return;}
- let index=(id.x+p.shape.x*(id.y+p.shape.y*id.z))*p.shape.w;
  let old=voxels[index];
  let noise=a.z*z/a.x;
  var weight=clamp(sqrt(a.y*r.y)*certainty/(1.+noise*noise/(scale*scale)),0.25,1.);

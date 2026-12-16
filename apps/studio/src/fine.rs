@@ -37,15 +37,29 @@ pub(super) fn row(line: &str, id: u32, tick: u32) -> Result<Option<Pose>> {
     p.rotation = depthlab_stereo::native::rotation([vals[3], vals[4], vals[5], vals[6]]);
     Ok(Some(p))
 }
+pub(super) fn texture_ids(csv: &str) -> Vec<u32> {
+    csv.lines()
+        .skip(1)
+        .filter_map(|line| {
+            let mut c = line.split(',');
+            if c.nth(3)? != "ok" || c.nth(11)? != "1" {
+                return None;
+            }
+            let id = c.next()?.parse().ok()?;
+            (c.next()?.parse::<i32>().ok()?.unsigned_abs() <= 25).then_some(id)
+        })
+        .collect()
+}
 pub struct Settings {
+    pub hq: bool,
     pub stride: usize,
     pub plane: Option<[f32; 6]>,
     pub relief: bool,
     pub photo: Option<u32>,
 }
-pub fn run(root: &Path, args: &[String], adaptive: bool, relief: bool) -> Result<()> {
+pub fn run(root: &Path, args: &[String], adaptive: bool, relief: bool, hq: bool) -> Result<()> {
     let (args, photo) = match args {
-        [head @ .., key, id] if key == "--photo" && relief => (head, Some(id.parse()?)),
+        [head @ .., key, id] if key == "--photo" && (relief || hq) => (head, Some(id.parse()?)),
         _ => (args, None),
     };
     let (args, plane) = if args.len() == 18 {
@@ -73,7 +87,7 @@ pub fn run(root: &Path, args: &[String], adaptive: bool, relief: bool) -> Result
     ] = args
     else {
         return Err(
-            "--fine, --relief or --refine TAKE.dlfr TAKE.poses.csv NEW.ply PITCH MIB STRIDE X0 X1 Y0 Y1 Z0 Z1 [CX CY CZ NX NY NZ] [--photo ID for relief]".into(),
+            "--fine, --relief, --hq or --refine TAKE.dlfr TAKE.poses.csv NEW.ply PITCH MIB STRIDE X0 X1 Y0 Y1 Z0 Z1 [CX CY CZ NX NY NZ] [--photo ID for relief or HQ]".into(),
         );
     };
     let region = Region {
@@ -95,6 +109,7 @@ pub fn run(root: &Path, args: &[String], adaptive: bool, relief: bool) -> Result
         Path::new(out),
         region,
         Settings {
+            hq,
             stride,
             plane,
             relief,
@@ -114,6 +129,7 @@ pub fn build(
     progress: &std::sync::atomic::AtomicUsize,
 ) -> Result<super::viewport::Scene> {
     let Settings {
+        hq,
         stride,
         plane,
         relief,
@@ -121,7 +137,7 @@ pub fn build(
     } = settings;
     let dims = region.shape()?;
     if out.extension().is_none_or(|x| x != "ply")
-        || ["ply", "png", "fine.txt", "photo.ply"]
+        || ["ply", "png", "fine.txt", "photo.ply", "smooth.ply"]
             .iter()
             .any(|s| out.with_extension(s).exists())
     {
@@ -137,17 +153,25 @@ pub fn build(
     }) {
         return Err("invalid pose header".into());
     }
+    if hq && photo.is_some_and(|id| !texture_ids(&csv).contains(&id)) {
+        return Err("choose an accepted texture ID within 2.5 ms of stereo".into());
+    }
     let model = super::depth::model(root)?;
     let mut native = Native::new(&model, region)?;
+    if hq {
+        native.use_layers()?;
+    }
     if let Some(a) = plane {
         native.orient(a)?
     }
     let mut pairs = super::live::Pairer::default();
     let mut accepted = 0usize;
-    let mut info = format!("crop {region:?} shape {dims:?} stride {stride} plane {plane:?}\n");
+    let mut info =
+        format!("crop {region:?} shape {dims:?} stride {stride} hq {hq} plane {plane:?}\n");
     println!("{info}");
     let start = std::time::Instant::now();
     let mut color = super::photo::Frame::default();
+    let mut audit = [0; 7];
     let report = session::replay(File::open(take)?, |_, e| {
         let Event::Usb(f) = e else { return Ok(()) };
         if f.channel == 2 && photo == Some(f.id) {
@@ -167,7 +191,8 @@ pub fn build(
                     let coarse = native.add(&model, &p.left.data, &p.right.data, pose)?;
                     progress.store(native.frames, std::sync::atomic::Ordering::Relaxed);
                     if native.frames == 1 || native.frames.is_multiple_of(50) {
-                        let (cloud, sigma) = native.inspect(&model)?;
+                        let (cloud, sigma) =
+                            native.inspect_crop(&model, Some((pose, region)), &mut audit)?;
                         let line = format!(
                             "view {} pair {} coarse {coarse} native {} depth_noise_proxy_p10_50_90 {sigma:.4?}\n",
                             native.frames,
@@ -186,6 +211,9 @@ pub fn build(
     if !report.link.is_some_and(session::Link::rapid) || rows.next().is_some() {
         return Err("single Rapid recording required".into());
     }
+    info += &format!(
+        "middle-slice probes [out, no seed, no left match, no right match, disagreement, local reject, supported] {audit:?}\n"
+    );
     let count = native.frames;
     let (mesh, stats) = native.surface(relief)?;
     info += &stats;
@@ -200,6 +228,26 @@ pub fn build(
         info += &format!(
             "Texture frame {id} projected on {visible} vertices. Gray means no sample. Approximate alignment only.\n"
         );
+    }
+    if hq {
+        let edges = if photo.is_some() {
+            color.boundaries(&model, &mesh)?
+        } else {
+            vec![false; mesh.vertices.len()]
+        };
+        let smoothed = mesh.fair_protected(region.pitch, |i| edges[i]);
+        let moved = mesh
+            .vertices
+            .iter()
+            .zip(&smoothed.vertices)
+            .filter(|(a, b)| a != b)
+            .count();
+        info += &format!(
+            "color pins {} moved {moved} max bound {:.4} mm in separate smooth.ply\n",
+            edges.iter().filter(|&&x| x).count(),
+            region.pitch * 0.25
+        );
+        smoothed.save(&out.with_extension("smooth.ply"))?;
     }
     mesh.save(out)?;
     let mut scene = super::scan::render(mesh);
@@ -222,6 +270,12 @@ pub fn build(
 }
 #[test]
 fn exact_pose() {
+    assert_eq!(
+        texture_ids(
+            "header\n1,9,1,ok,0,0,0,0,0,0,0,0,1,,,1,7,-25\n1,9,1,ok,0,0,0,0,0,0,0,0,1,,,1,8,26\n1,9,1,lost,0,0,0,0,0,0,0,0,1,,,1,9,1"
+        ),
+        vec![7]
+    );
     let s = "1,9,5000,ok,100,0,1,2,3,0,0,0,1,,,1";
     assert_eq!(row(s, 1, 9).unwrap().unwrap().translation.vector.z, 3.);
     assert!(row(s, 1, 10).is_err());

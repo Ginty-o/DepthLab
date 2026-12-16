@@ -54,6 +54,8 @@ struct Slab {
     group: BindGroup,
 }
 pub(crate) struct Fine {
+    pub(crate) strict: bool,
+    pub(crate) layers: bool,
     region: Region,
     pub(crate) plane: Option<Pose>,
     dims: [u32; 3],
@@ -94,6 +96,8 @@ impl Fine {
             });
         }
         Ok(Self {
+            strict: false,
+            layers: false,
             region,
             plane: None,
             dims,
@@ -124,6 +128,8 @@ impl Fine {
             params[3] = [w, h, s.depth, 1 + u32::from(self.region.adaptive)].map(f32::from_bits);
             let [x, y, z] = self.region.min;
             params[4] = [x, y, z + s.z as f32 * self.region.pitch, self.region.pitch];
+            params[5][2] = if self.layers { 1. } else { 0. };
+            params[5][1] = if self.strict { 1. } else { 0. };
             params[5][0] = (1320. * m.baseline) as f32;
             q.write_buffer(&s.params, 0, bytemuck::cast_slice(&params));
             pass.set_bind_group(0, &s.group, &[]);
@@ -147,6 +153,7 @@ impl Fine {
         };
         let mut support = 0u64;
         let mut diverse = 0u64;
+        let mut rejected = 0u64;
         let mut scatter = 0f64;
         let stride = 1 + usize::from(self.region.adaptive);
         let mut map = Volume::import_fine(self.region.pitch);
@@ -171,7 +178,11 @@ impl Fine {
                         continue;
                     }
                     let [sq, mask] = cell[1];
-                    let phases = (mask as u32).count_ones();
+                    let phases = (mask as u32 & 0xffff).count_ones();
+                    if self.layers && (mask as u32 >> 16) as f32 > 4. + weight * 3. {
+                        rejected += 1;
+                        continue;
+                    }
                     let var = (sq / weight - (sum / weight).powi(2)).max(0.);
                     // Budget more evidence for scattered rays or repeated phases.
                     let needed =
@@ -214,7 +225,7 @@ impl Fine {
             "Single supported surface per local XY column\n".into()
         } else if self.region.adaptive {
             format!(
-                "near-surface voxels {support}, at least four phase bins {diverse}, clipped residual scatter RMS {:.5}\n",
+                "free-space rejects {rejected}, near-surface voxels {support}, at least four phase bins {diverse}, clipped residual scatter RMS {:.5}\n",
                 self.region.pitch as f64 * (scatter / support.max(1) as f64).sqrt()
             )
         } else {

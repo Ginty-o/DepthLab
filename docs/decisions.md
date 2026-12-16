@@ -295,3 +295,7 @@ Accept availability on this sweep. Keep geometric consistency separate and prese
 ## E134 - Keep native patch optional
 
 Preserve real-time acquisition and automatic whole-scene Finish. Native replay increases local density but loses support on edges. Keep compact search experimental and omit depth offsets from exports due to worse held-out agreement.
+
+## E135 - Optional HQ
+
+Keep adaptive HQ and graph optimization separately selectable. Better local shield geometry and median revisit accuracy accompanied worse worst-case disagreement and reduced triangle coverage. Keep color independent of depth and never substitute nominal geometry. See [D24](d24.md).

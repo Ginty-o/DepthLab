@@ -1,6 +1,10 @@
 # Handoff · 2026-12-15
 
-## Current handoff - E134
+## Current handoff - E135
+
+[D24 HQ](d24.md). Experimental single-take Fine crop option built. local/v24all.ply and local/panel24all.png show 1199 optimized views. Improved large shield, remaining gaps, low component heights and worst-case drift. No absolute .05 mm claim. No hardware operations. See d24.md for next steps.
+
+## Previous handoff - E134
 
 [Offline native patch](d23.md#e134--offline-native-front-patch) on E133. See local/compare134.png and local/patch134dense.ply. Increased local density but missed components. Keep live defaults. Next trace support loss in stereo. No new physical test required.
 

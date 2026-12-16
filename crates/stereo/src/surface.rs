@@ -10,10 +10,15 @@ fn area(v: &[V], [a, b, c]: [usize; 3]) -> V {
 impl Mesh {
     /// Normal-only bilateral relaxation on the mesh graph. No new edges or holes filled.
     pub fn fair(&self, pitch: f32) -> Mesh {
+        self.fair_protected(pitch, |_| false)
+    }
+
+    /// Extra evidence may freeze a vertex, never displace it.
+    pub fn fair_protected(&self, pitch: f32, protect: impl Fn(usize) -> bool) -> Mesh {
         let mut vertices = self.vertices.clone();
         let mut edges = vec![Vec::new(); vertices.len()];
         let mut normal = vec![V::zeros(); vertices.len()];
-        let mut pin = vec![false; vertices.len()];
+        let mut pin: Vec<_> = (0..vertices.len()).map(protect).collect();
         for &face in &self.faces {
             let n = area(&vertices, face);
             for i in 0..3 {
@@ -136,6 +141,11 @@ fn rough_sheet_retains_crease_rim_and_connectivity() {
         }
     }
     let out = m.fair(1.);
+    let protected = m.fair_protected(1., |i| i % 31 == 8);
+    for i in (8..m.vertices.len()).step_by(31) {
+        assert_eq!(protected.vertices[i], m.vertices[i]);
+    }
+    assert_eq!(protected.faces, m.faces);
     assert_eq!(out.faces, m.faces);
     for (i, (&p, &q)) in m.vertices.iter().zip(&out.vertices).enumerate() {
         assert!((p - q).norm() < 0.401);

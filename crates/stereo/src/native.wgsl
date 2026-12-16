@@ -14,6 +14,15 @@ fn refine(@builtin(global_invocation_id) id:vec3u) { solve(id,false,false); }
 fn local_refine(@builtin(global_invocation_id) id:vec3u) { solve(id,true,false); }
 @compute @workgroup_size(16,8)
 fn detail_refine(@builtin(global_invocation_id) id:vec3u) { solve(id,false,true); }
+@compute @workgroup_size(16,8)
+fn multiscale(@builtin(global_invocation_id) id:vec3u) {
+ solve(id,false,false);
+ let i=id.x+1536u*id.y+u32(N)*id.z;
+ if(matches[i].x<=0.){
+   solve(id,false,true);
+   if(matches[i].x>0. && matches[i].y<0.90){matches[i]=vec4f(0.);}
+ }
+}
 fn solve(id:vec3u,local:bool,detail:bool) {
  let x=i32(id.x);
  let y=i32(id.y);
@@ -53,9 +62,9 @@ fn solve(id:vec3u,local:bool,detail:bool) {
        }
      }
    }
-   if(bestDist>=625){return;}
+   if(bestDist>=625){matches[idx].y=-1.;return;}
    dx=0;dy=0;
- }else if(gap){return;}
+ }else if(gap){matches[idx].y=-1.;return;}
  let d0=seeds[anchor];
  let gx=slope(seeds[anchor+1]-seeds[anchor-1],4.)*0.25;
  let gy=slope(seeds[anchor+768]-seeds[anchor-768],8.)*0.125;
