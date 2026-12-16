@@ -1,6 +1,10 @@
 # Handoff · 2026-12-16
 
-## Current handoff - E141
+## Current handoff - E142
+
+[Exposure, stereo evidence and research](reconstruction-research.md). Inspect local/Exposure142.html for 26/12 pair disagreement. Keep compression deferred and prioritize arbitrary objects. Next offline tests should isolate geometry-aware view selection, systematic disparity bias and pose revision. Test matched IR exposure bursts before live alternation. The 2× physical accuracy goal requires paired measured objects. No live changes.
+
+## Previous handoff - E141
 
 [D31.1 through 10](d31.md) complete. Fresh check31d has 40/40 per camera, USB idle. Keep FAST and Studio defaults. Inspect local/final31.png. D31.11 needs independent physical step heights and repeat measurements. Existing board is a repeatability target.
 

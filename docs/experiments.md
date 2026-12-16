@@ -750,3 +750,7 @@ Offline 239 observations plus 39 oblique depth patches from overlapping data. Su
 ## E141 - [D31](d31.md)
 
 Four brief ambient USB checks. A/B clipped and C occluded. D passed all 120 sites and USB returned idle. Stationary two-window median rigid difference .01834 mm. Stereo bundle, continuous DX12 interpolation, split sampling and weighted fusion evaluated. 183 Rust tests passed, 10 ignored. D25 and D28 through D31 synthetic checks passed.
+
+## E142 - [Active stereo research](reconstruction-research.md)
+
+Replayed E130 stationary raw recordings and E141 splits. Among 293,414 shared sites, 11.19% differ by over 0.5 mm. The first split’s exposure flags separate 19.49% from 10.32% large disagreements. Verified independent labels, shifted proxy, synthetic edge and threshold controls, and the offline HTML view. Rust workspace tests passed 183 with 10 ignored. Formatting, Clippy, release build and Ruff passed. No device access.

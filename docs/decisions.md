@@ -323,3 +323,7 @@ Keep inferred transitions display-only. Denser volumes improved some coverage bu
 ## E141 - [D31](d31.md)
 
 Keep FAST and existing Studio defaults. Shared site offsets repeat across sessions but cannot certify board geometry. Nominal span validation rejected the new rig. Additional sampling and weighted fusion did not improve detail and median agreement together.
+
+## E142 - [Active stereo research](reconstruction-research.md)
+
+Evaluate geometric consistency and effective exposure before increasing mesh density. Test a confidence model before allowing learned surface corrections. Keep vendor meshes and design files evaluation-only and unsupported fill separate. Use independent physical dimensions and coverage to assess the proposed factor of two. Keep camera, Studio and recording defaults.

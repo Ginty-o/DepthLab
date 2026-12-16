@@ -1,0 +1,105 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>DepthLab · PCB repeatability</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0 auto;padding:3vw;max-width:1460px;background:#0f1923;color:#f1f5f9;font:16px/1.45 system-ui,sans-serif}
+h1{font-size:clamp(26px,3.5vw,52px);margin:.2em 0;letter-spacing:-.04em}
+h2{font-size:18px;margin:.4em 0}
+p{max-width:90ch;color:#b8c9d6;margin:.55em 0 1.1em}
+small{color:#70e3c2;letter-spacing:.12em;font-weight:600}
+section{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:1.6vw}
+figure{margin:0}
+div{position:relative}
+canvas{display:block;width:100%;height:auto;cursor:crosshair}
+span.cursor{position:absolute;pointer-events:none;border:2px solid #fff;width:15px;height:15px;border-radius:50%;transform:translate(-50%,-50%);box-shadow:0 0 0 1px #102030}
+figcaption{color:#ccd8e3;font-size:14px;margin:10px 0}
+i{display:inline-block;border-radius:3px;width:12px;height:12px;margin-right:5px}
+label,output,b{font-variant-numeric:tabular-nums}
+header{display:flex;gap:1em;align-items:center;flex-wrap:wrap;padding:15px 0;margin:1em 0;border-block:1px solid #395161}
+input{width:min(250px,70vw);accent-color:#70e3c2}
+output{color:#70e3c2}
+footer{border-top:1px solid #395161;margin-top:12px;padding-top:16px}
+@media(max-width:760px){section{grid-template-columns:1fr}header{gap:.45em}body{padding:5vw}}
+</style>
+<small>DEPTHLAB &nbsp; / &nbsp; E142 &nbsp; / &nbsp; PCB FRONT</small>
+<h1>Where do two reconstructions disagree?</h1>
+<p>Two groups of 26 and 12 stereo pairs produced depths at the same 293,414 locations. The maps show the same 72 mm square. Move the pointer across any map to inspect a location.</p>
+<header>
+<label for="cut">Flag differences over <b id="limit"></b> mm</label>
+<input type="range" id="cut" min="1" max="40" value="10" aria-label="Difference threshold in steps of 0.05 mm">
+<output id="total"></output>
+</header>
+<section>
+<figure>
+<h2>1 &nbsp; Surface changes</h2>
+<div><canvas width="720" height="720" aria-label="Surface height variation from separate EXStar mesh"></canvas><span class="cursor" hidden></span></div>
+<figcaption><i style="background:#62d9ba"></i>Height span over 0.30 mm in a 7 × 7 neighborhood of the aligned EXStar mesh</figcaption>
+</figure>
+<figure>
+<h2>2 &nbsp; Infrared signal</h2>
+<div><canvas width="720" height="720" aria-label="Exposure flags for first 26 pairs"></canvas><span class="cursor" hidden></span></div>
+<figcaption><i style="background:#ffce69"></i>Near clipping &nbsp; <i style="background:#b6a0ff"></i>Dim &nbsp; <i style="background:#f1a3ce"></i>Both<br>Either eye in at least 25% of usable pairs in the first group, assessed per flag</figcaption>
+</figure>
+<figure>
+<h2>3 &nbsp; Depth disagreement</h2>
+<div><canvas width="720" height="720" aria-label="Absolute depth disagreement between the two groups"></canvas><span class="cursor" hidden></span></div>
+<figcaption><i style="background:#ff8969"></i>Above threshold &nbsp; <i style="background:#46637b"></i>At or below<br>Dark areas lack a comparison. Each cell is 0.10 mm across.</figcaption>
+</figure>
+</section>
+<footer>
+<output id="readout">Hover or tap to compare all three maps.</output>
+<p id="risk"></p>
+<p>The scans share camera calibration and pose refinement. Disagreement measures repeatability. Both groups could be wrong in the same direction. The separate EXStar mesh is a guide to surface changes and does not supply reference dimensions. Unobserved cells are excluded from the rates.</p>
+</footer>
+<script>
+const get = id => document.getElementById(id);
+const bytes = text => Uint8Array.from(atob(text), c => c.charCodeAt(0));
+const flags = bytes('@MASK@'), delta = new Float32Array(bytes('@DIST@').buffer);
+const maps = [...document.querySelectorAll('canvas')];
+const dots = [...document.querySelectorAll('.cursor')];
+const ink = '#152331', base = '#46637b', light = [base,'#ffce69','#b6a0ff','#f1a3ce'];
+const condition = ['No exposure flag','Near clipping','Dim','Near clipping and dim'];
+const ratio = (a,b) => b ? (100*a/b).toFixed(2)+'%' : '—';
+function draw(canvas,palette,classify){
+  const colors = palette.map(c=>[1,3,5].map(j=>parseInt(c.slice(j,j+2),16)).concat(255));
+  const ctx=canvas.getContext('2d'), frame=ctx.createImageData(720,720);
+  for(let i=0;i<delta.length;i++) frame.data.set(colors[classify(i,flags[i])],i*4);
+  ctx.putImageData(frame,0,0);
+}
+draw(maps[0],[ink,base,'#62d9ba'],(i,f)=>!(f&8)?0:(f&16)?2:1);
+draw(maps[1],[ink,...light],(i,f)=>(f&1)?1+((f>>1)&3):0);
+function update(){
+  const cut=Number(get('cut').value)/20;
+  get('limit').textContent=cut.toFixed(2);
+  const counts=[0,0], hits=[0,0];
+  draw(maps[2],[ink,base,'#ff8969'],(i,f)=>{
+    if(!(f&1)||!Number.isFinite(delta[i])) return 0;
+    const flag=(f&6)?1:0;
+    counts[flag]++;
+    if(delta[i]<=cut) return 1;
+    hits[flag]++;
+    return 2;
+  });
+  const n=hits[0]+hits[1];
+  get('total').textContent=n.toLocaleString('en-US')+' sites above threshold · '+ratio(n,counts[0]+counts[1]);
+  get('risk').textContent='Above threshold in '+ratio(hits[1],counts[1])+' of exposure-flagged sites and '+ratio(hits[0],counts[0])+' of remaining sites with both depths.';
+}
+get('cut').addEventListener('input',update);
+update();
+function inspect(e){
+  const r=e.currentTarget.getBoundingClientRect();
+  const cell=t=>Math.min(719,Math.max(0,Math.floor(t*720)));
+  const x=cell((e.clientX-r.left)/r.width),y=cell((e.clientY-r.top)/r.height);
+  const i=y*720+x,f=flags[i];
+  for(const dot of dots){ dot.hidden=false;dot.style.left=(x+.5)/7.2+'%';dot.style.top=(y+.5)/7.2+'%'; }
+  const label=!(f&8)?'No mesh label':(f&16)?'Higher span':'Lower span';
+  const exposure=(f&1)?condition[(f>>1)&3]:'No anchor depth';
+  const d=Number.isFinite(delta[i])?delta[i].toFixed(3)+' mm difference':'No paired depth';
+  get('readout').textContent=label+'   /   '+exposure+'   /   '+d;
+}
+for(const c of maps) for(const type of ['pointerdown','pointermove']) c.addEventListener(type,inspect);
+</script>
+</html>
