@@ -221,3 +221,7 @@ Studio fine.rs adapts native depth to depthlab-reconstruction. This library owns
 ## E137 · D28
 
 The [offline D28 scripts](d28.md) consume DLRAYS01. Reference alignment and CAD evaluation are downstream only. Standalone reconstruction requires NumPy and OpenCV. Rigid alignment requires SciPy.
+
+## E140 - [D30](d30.md)
+
+Offline D30 Python experiments feed a standalone Rust DX12 scorer in crates/stereo/examples/sweep30.rs. Private D30TEST1 inputs carry 16 float32 header values per frame (row-major pose, baseline and padding) followed by rectified left/right 1264 x 1536 pairs of float32 normalized residual and weight. Output is 54 x 720 x 720 interleaved score and denominator float32. No CLI, Studio, firmware or recording format change.

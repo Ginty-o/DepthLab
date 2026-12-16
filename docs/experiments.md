@@ -742,3 +742,7 @@ Two supervised guided captures, verified shutdown, 2398 poses, weak Arc endpoint
 ## E139 - [D29.2 through 12](d29.md)
 
 Offline pose fits, point modes, stereo rescoring and metrology. 38 selected views. Revised coverage 92.33%. Fine relief unchanged. Synthetic D25, D28, D29, fmt, 18 Studio tests and Studio clippy passed. Repeated stereo PLY byte-identical.
+
+## E140 - [D30](d30.md)
+
+Offline 239 observations plus 39 oblique depth patches from overlapping data. Supported coverage 92.57%, illustrative 97.62%. DX12 raw winner agreement 99.648%. Physical accuracy unverified. D25/D28/D29/D30 synthetic checks passed, 86 Rust tests passed, 9 ignored, fmt and clippy clean.

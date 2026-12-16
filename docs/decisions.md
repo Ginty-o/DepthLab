@@ -315,3 +315,7 @@ Keep Shift and Arc independent to avoid blending incompatible poses. Preserve th
 ## E139 - [D29.2 through 12](d29.md)
 
 Retain verified-view filtering and selective updates for experiments. Reject promotion of dense grids or the silhouette scale. The .05 mm pitch gave little extra relief. Keep inferred transitions separate.
+
+## E140 - [D30](d30.md)
+
+Keep inferred transitions display-only. Denser volumes improved some coverage but hurt small-component heights. Preserve existing Studio defaults and validate GPU costs through full reconstruction before promotion.

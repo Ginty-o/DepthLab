@@ -1,6 +1,10 @@
 # Handoff · 2026-12-16
 
-## Current handoff - E139
+## Current handoff - E140
+
+[D30.1 through 13](d30.md) offline experiments and Rust GPU benchmark. Inspect local/final30.png, edge30.ply and display-only implicit30.ply. No live changes. Fine detail and physical 0.05 mm accuracy remain open. D30.14 independent validation needs physical setup.
+
+## Previous handoff - E139
 
 [D29.2 through 12](d29.md) offline experiments complete. Inspect local/review29.png and local/revise29.ply. Next separate side surfaces from the front patch and verify true edges in both cameras. Weak Arc intervals excluded. No calibration or live default changes.
 
