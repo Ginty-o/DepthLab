@@ -20,12 +20,12 @@ def zbuffer(col,row,depth):
     return cv2.erode(buf,np.ones((3,3),'u1'))
 
 
-def collect(data,b,x,y,base,levels,seed=None,shifts=None):
+def collect(data,b,x,y,base,levels,seed=None,shifts=None,folds=None):
     # Score synchronized left/right texture only within a view.
     def block(index):
         acc = np.zeros((2,len(levels),*x.shape),'f')
         for i,f in enumerate(data):
-            if (i//12)%3!=index:
+            if (folds[i] if folds is not None else (i//12)%3)!=index:
                 continue
             p=f['P']
             u,v,w=[a*x+c*y+d*base+e for a,c,d,e in p]

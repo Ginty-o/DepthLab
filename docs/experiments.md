@@ -738,3 +738,7 @@ See [D25–27](d25-27.md) for replay, ablations, synthetic checks and quantitati
 ## [E138 · D29.1](d29.md)
 
 Two supervised guided captures, verified shutdown, 2398 poses, weak Arc endpoint consistency. Studio tests 18 passed, clippy and release build passed.
+
+## E139 - [D29.2 through 12](d29.md)
+
+Offline pose fits, point modes, stereo rescoring and metrology. 38 selected views. Revised coverage 92.33%. Fine relief unchanged. Synthetic D25, D28, D29, fmt, 18 Studio tests and Studio clippy passed. Repeated stereo PLY byte-identical.

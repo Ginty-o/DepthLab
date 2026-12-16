@@ -311,3 +311,7 @@ Keep the D28 local height patch separate from Studio. Frozen poses and shared gr
 ## [E138 · D29.1](d29.md)
 
 Keep Shift and Arc independent to avoid blending incompatible poses. Preserve the supervised 30 s cap.
+
+## E139 - [D29.2 through 12](d29.md)
+
+Retain verified-view filtering and selective updates for experiments. Reject promotion of dense grids or the silhouette scale. The .05 mm pitch gave little extra relief. Keep inferred transitions separate.

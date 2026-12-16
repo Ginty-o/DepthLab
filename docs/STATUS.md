@@ -1,6 +1,10 @@
 # Handoff · 2026-12-16
 
-## Current handoff - E138
+## Current handoff - E139
+
+[D29.2 through 12](d29.md) offline experiments complete. Inspect local/review29.png and local/revise29.ply. Next separate side surfaces from the front patch and verify true edges in both cameras. Weak Arc intervals excluded. No calibration or live default changes.
+
+## Previous handoff - E138
 
 [D29.1](d29.md) Shift and Arc acquired and checked. Both idle. See local/full29.png. Investigate image-based reprojection residuals before merging.
 
