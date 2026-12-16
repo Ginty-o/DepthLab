@@ -706,3 +706,7 @@ See [D19](d19.md) for E91 repeatability, E118 per-view registration, E122 and E1
 ## E130 - Physical validation and replay
 
 Stationary and guided USB checks, offline replay, six color exposures per stationary pose, 162 held-out links and mesh comparison in [D22.11](d22-11.md). Segment wrapper reproduced the independent fit table byte-for-byte. Injected interior gap, wrong tick and nonzero lost boundary were rejected. Repeated edge sensitivity tests. No Rust changes or workspace rebuild.
+
+## E131 - [EXStar detail](exstar-detail.md)
+
+Compared native crops, front consensus, quality and saved vendor cloud. Synthetic step and missing strip passed. No Rust edits or hardware access.

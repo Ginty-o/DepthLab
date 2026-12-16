@@ -279,3 +279,7 @@ Adopt gated same-pair stereo retries for markerless Rapid. Keep sparse recovery 
 ## E130 - Physical validation and replay
 
 Keep live and replay availability separate. Permit an offline diagnostic fit only on one uninterrupted measured span verified against Finish, preserving empty boundaries and the original project. Do not calibrate from silhouette bias or interpret roughness as accuracy. See [D22.11](d22-11.md).
+
+## E131 - [EXStar detail](exstar-detail.md)
+
+Keep the denser reconstruction optional. Retain physical gaps and track projected support separately from vertex count. The vendor cache is a reference only.

@@ -1,6 +1,10 @@
 # Handoff · 2026-12-15
 
-## Current handoff - E130
+## Current handoff - E131
+
+[EXStar PCB comparison](exstar-detail.md) offline. Native .20 mm improved local density but left gaps. Test coarse matching support and edge-preserving fusion before promoting it. E130 live latency investigation remains open.
+
+## Previous handoff - E130
 
 [D22.11](d22-11.md) physical checks complete. USB idle. Live B 821/1200, offline 1198/1200. Profile the queue with simultaneous recording and rendering before new hardware trials. Separate corrected mesh local/hand22fit.ply still has holes. Frame calipers 71.65 mm horizontal and 72.00 mm vertical. No scale change.
 
