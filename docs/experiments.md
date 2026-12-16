@@ -766,3 +766,7 @@ Two archived ambient timing tests, four fixed IR replays and equal-budget simula
 ## E145 - [D33 physical](d33-physical.md)
 
 SuperSpeed, EXStar and services absent. Short, reference and long camera settings each returned 59 matched pairs and seven lit. Stationary then moving 40 Hz returned 239 complete pairs each. All 16 changes visible in both eyes at requested completed count + 2 zero-based. Stationary full crop repeat within 0.05 mm was 40.83% short vs 38.78% mixed. No independent dimension proof. Every run ended idle and quiet.
+
+## E146 - [D34](d34.md)
+
+Registered 119/124 eligible views. Two independent processing runs on the same recording reproduced the height grid. Separate 400 ms blocks gave 84.15% overlap and 63.29% of full crop within 0.05 mm. Frame estimates miss the caliper target. Combined projected coverage 92.52% vs EXStar 97.79%. See D34 for the corrected axial export, data paths and limitations. 185 Rust tests passed and 10 ignored. D31 numerical checks and 17 D32–34 tests passed with warnings as errors. Release build, Clippy, Rust formatting, Ruff and exported triangle indices verified.

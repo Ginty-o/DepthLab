@@ -241,3 +241,7 @@ Offline modules separate exposure metadata inference (timing33), synthetic image
 ## E145 - [D33 physical](d33-physical.md)
 
 The CLI selects a fixed monitored IR profile or a separate rapid timing probe in crates/usb. The probe uses the existing timed stream, cooling, optical and stop guards. The consumer retains whole packets with bounded memory and logs the completed pair count. physical33 infers response after capture. motion33 estimates poses from a supporting plane and texture.
+
+## E146 - [D34](d34.md)
+
+Offline metric patches and two-eye visibility live in patch34. match34 ranks alternatives, optics34 validates phase and angular terms, bundle34 solves coupled pose corrections and rebuild34 replays archived rays. dense34 and finish34 register and reconstruct the new bracket with the existing Rust DX12 sweep. gauge34, align34, combined34 and view34 separate dimension checks, rigid registration, cross-session fusion and visualization. Studio defaults and file formats are unchanged.

@@ -1,6 +1,10 @@
 # Handoff · 2026-12-16
 
-## Current handoff - E145
+## Current handoff - E146
+
+[D34 offline results](d34.md) and [D33 exposure trials](d33-physical.md). The moving run ended with IR off acknowledged, USB idle and quiet. No additional capture required for replay. The new scan produced local/final34measured.ply and final34repeat.ply. See final34.png and quality34.png. The latter compares an independent EXStar export, the registered moving crop and a combined mesh. Full-crop split repeat within 0.05 mm was 63.29%. Physical height and width checks missed that target. Keep the fixed exposure, FAST and Studio defaults. The next question is how to distinguish true geometric boundaries from shadows and occlusions, with physical checks on independent references.
+
+## Previous handoff - E145
 
 [D33 physical](d33-physical.md) completed. Three fixed pulses and two four-second IR tests verified shutdown, idle and quiet. The last one was moving. Both showed eight concurrent stereo changes at the same pair offset. Fixed projector response invalidates the large HDR gain predicted in E144. Keep Studio settings unchanged. Private inputs under local/hdr33a, b, c, t and m with adjacent logs. No new hardware required for replay.
 

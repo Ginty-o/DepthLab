@@ -339,3 +339,7 @@ Preserve original captures with separate inferred metadata. Exposure timing depe
 ## E145 - [D33 physical](d33-physical.md)
 
 Use camera exposure changes only for explicit tests. The projected IR increment was almost constant while ambient light varied. No benefit demonstrated for routine bracketing. Keep Studio fixed and the original simulation reproducible. Check actual texture timing separately.
+
+## E146 - [D34](d34.md)
+
+Keep the new solver experimental. The moving replay improved tail repeatability at some cost to coverage. Stationary support fell substantially. Reject global phase compensation and retain the default ranking after recentering degraded real splits. Preserve opposite faces as separate charts. Retain coverage, repeat and external dimension checks side by side. Avoid rescaling to the CAD or confusing interpolation with captured data.
