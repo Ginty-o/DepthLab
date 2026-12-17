@@ -249,3 +249,9 @@ Offline metric patches and two-eye visibility live in patch34. match34 ranks alt
 ## E147 - [D35](d35.md)
 
 Offline D35 modules separate photometry (light35, contrast35), edge fitting (silhouette35), pose correction (wide35, drift35, split35), oblique normals (walls35), DX12 cost grouping (groups35), stereo alternatives (peaks35, sheets35), learned scoring (learn35), finite sampling (sampling35), local fits and exports (precision35, finish35), and verification (test35, reference35, audit35). No SDK or live dependency changes.
+
+## E148 - [D36](d36.md)
+
+Offline scripts stereo36, visibility36 and cloud36 produce camera-space samples with correspondence features. normals36 updates poses against older local tangents. volume36 forms a 3D field and two depth hypotheses per column. fusion36 keeps session support separate from model agreement. direct36 and repeat36 operate on the moving crop with archived poses. scene36, bench36 and relief36 provide procedural truth. neural36 trains on these synthetic features alone. flat36 tests archived plane signals. controls36 reads local logs only. audit36 and test36 check exports and hardware-free fixtures. There is no new Rust runtime dependency.
+
+preserve36 derives the preferred moving export from the separate repeat36 result and the original D35 per-block masks. The held comparison never votes on coordinates within the opposite block.

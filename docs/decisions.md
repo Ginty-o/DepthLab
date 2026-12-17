@@ -347,3 +347,7 @@ Keep the new solver experimental. The moving replay improved tail repeatability 
 ## E147 - [D35](d35.md)
 
 Use common-image support for pose refinement. Preserve steep and narrow features during smoothing, even when broad smoothing improves split agreement. Keep the synthetic confidence and super-resolution experiments disabled after mixed or worse real results. Never force intersections from incompatible silhouettes. Keep sparse oblique patches and display interpolations out of measured fusion. Use an independent stepped reference before making any accuracy claim.
+
+## E148 - [D36](d36.md)
+
+Retain reciprocal stereo and separate depth layers for offline evaluation. Keep the combined campaign check stricter than the exploratory repeat export. Most new cells in that export have only one sweep behind them. Neural scores can rank evidence, but signed height updates degraded real disagreement. Wider averaging improved flat regions and reduced narrow relief. Do not change live settings or promote either solver on repeatability alone. A fitted plane removes offset and tilt, and CAD lacks the physical deviations of the actual board. Validate a blind step before claiming 0.05 mm or a win over EXStar.

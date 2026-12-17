@@ -2,7 +2,7 @@
 
 An independent Rust scanner application for the EINSTAR 2. The goal is fresh capture and 3D reconstruction on clean Windows without SHINING 3D host software. Keep stock firmware and factory calibration. The first application is mapping a basement with structural beams, stairs and utilities.
 
-See [D35 boundary and accuracy results](docs/d35.md) for the current offline quality experiments and replay instructions. Inputs come from [D33 physical exposure trials](docs/d33-physical.md) and [D34 surface reconstruction](docs/d34.md).
+See [D36 stereo, volume and accuracy tests](docs/d36.md) for the current offline quality experiments and replay instructions. Inputs come from [D33 physical exposure trials](docs/d33-physical.md), [D34 surface reconstruction](docs/d34.md) and [D35 boundary and accuracy results](docs/d35.md).
 
 See [D6.1 rapid preview and benchmarks](docs/rapid.md) for 40 Hz USB and 90 Hz offline processing.
 

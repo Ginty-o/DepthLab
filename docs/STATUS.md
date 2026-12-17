@@ -1,6 +1,12 @@
 # Handoff · 2026-12-16
 
-## Current handoff - E147
+## Current handoff - E148
+
+Prefer local/locked36.ply and locked36.png for the moving scan. This variant keeps the D35 per-block footprint, with 69.46% of the full grid within 0.05 mm and fewer discrepancies over 0.15 mm. The higher 70.35% variant below introduced 644 large disagreements among 1,831 additional paired sites. Both use a separate final face check.
+
+[D36.1–10](d36.md) ran offline. No scanner access. See local/motion36.png and motion36.ply for the 119-pair moving scan. Its separately refined time blocks agree within 0.05 mm over 70.35% of the full crop, up from 68.20%. Frame dimensions still fail. See local/both36.png for the independent EXStar comparison. local/strict36.ply admits 55 additions supported across sessions (93.27% projected coverage). local/both36.ply includes less certain single-sweep additions (94.20% vs 97.79% EXStar). Use ridge36.ply and confidence36.ply only for diagnostics. Earlier volume36.ply and learned36.ply scratch exports had collapsed faces and are superseded. Keep FAST, Studio, illumination and calibration unchanged. Next use the independent matte step in D36.11 and check edge localization in both eyes before more smoothing.
+
+## Previous handoff - E147
 
 [D35.1–10](d35.md) ran offline. No new hardware use. See local/compare35.png and compare35.ply for the measured comparison, steady35.png and steady35.ply for the moving replay, separate35.npz for the split audit. The separate pose refinements gave 68.20% of all sites within 0.05 mm vs 63.29% before. Measured comparison coverage 93.24% vs 97.79% EXStar. Caliper dimensions still fail. Keep Studio, firmware and FAST unchanged. D35.11 needs a separately measured, matte stepped reference with two-axis camera motion. Preserve the independent EXStar and CAD comparisons strictly for evaluation.
 
