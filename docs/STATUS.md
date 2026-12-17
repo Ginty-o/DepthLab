@@ -1,6 +1,10 @@
 # Handoff · 2026-12-17
 
-## Current handoff - E151
+## Current handoff - E152
+
+[D37 and D38](d37-38.md) cover the supported point preview, offline joint color and IR correction, raw reintegration, 0.05 to 0.15 mm local passes, reference controls and reproduction commands. No physical test or device access. The existing Studio was left alone. Use the E152 executable or rebuild after closing it. Private Next152 contains comparison/trajectory.png, comparison/preview.png, comparison/detail.png, corrected.ply, supported.ply, main.10/local.ply and checked-main.csv. Prefer the conservative prior and 0.10 mm local pass. The 120 s PCB-center median discrepancy fell from 11.78 to 0.59 mm, while 65.8% of shared local grid samples agreed within 0.05 mm between halves. Small features and absolute accuracy remain open. Four withheld IR frame pairs still produce gross mismatches. The can did not meet the graph support threshold. Live throughput under GPU contention failed on old and new builds. Next repeat offline pressure with the GPU available and validate measured step edges on a new scene. Standard Finish does not apply this offline solver.
+
+## Previous handoff - E151
 
 [Continuous PCB replay](continuous-pcb.md) covers the supervised 120 s take, the point-display audit, checkpoint meshes, IR label and previous EXStar comparison. Lights acknowledged off and USB idle. The prior Studio window was left open. Use the E151 release binary or rebuild after closing the old window. The private PCB120/continuous1 library holds the raw file, full.ply, supported.ply, mode-120.ply and report images. Global drift blurs component detail despite smooth tracking. The board crop recovered 94.81% coverage, with 0.046 mm median and 0.197 mm p90 between time halves. Keep the filter and patch offline. Next test uncertainty-aware point retention and drift correction on unrelated existing scenes. No new physical capture required.
 

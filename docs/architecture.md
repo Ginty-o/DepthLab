@@ -267,3 +267,7 @@ ScanLimit::UntilStop selects the recorded RapidFill path. The optional timer, Sc
 ## E151 - [Continuous PCB replay](continuous-pcb.md)
 
 Studio --mesh-stages uses sensor ticks for cumulative single-take markerless exports. --coverage-audit reuses Coverage::samples to record pre-thinning world points at nominal display cadence. DLCOVER1 is a private diagnostic stream with little-endian u32 id, tick, count and count XYZ float32 triples per view. Three zero words mark successful completion. Python support151 and visibility151 measure repeat observations and cross-view depth agreement. register151, patch151 and compare151 operate offline on a rectified patch cache and existing poses.
+
+## E152 - [Supported display and offline correction](d37-38.md)
+
+The tracking coverage module is a bounded, confidence-weighted display cache. Studio keeps its worker separate from pose estimation and the volume. --point-replay runs that same cache against an existing trace. --rgbd streams selected color images to the output directory and publishes the verified manifest after replay. --mesh-poses and adaptive replay can use the continuous volume budget for long traces. scripts/pipeline38.py coordinates fresh offline outputs. links38 and stereo38 attach positions to features, graph38 and joint38 solve rigid corrections, align38 and fuse38 register and integrate local stereo samples. narrow38 provides the reciprocal comparison. audit38 and drift38 are separate scoring tools with access to private comparison data. No capture format or firmware changes.

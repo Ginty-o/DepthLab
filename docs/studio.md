@@ -167,3 +167,7 @@ For a saved single take choose Fine crop, Experimental HQ and Sparse dual contou
 ## [E138 · D29.1](d29.md)
 
 With 30 s selected and preview off choose Shift for small translations or Arc for a circle and lateral arcs. Both start and end with five seconds still. Standard retains the prior optional prompts.
+
+## E152 - [Point display and postprocessing](d37-38.md)
+
+In the new build the first three point updates show provisional points. Confirmed points replace them as observations accumulate. Sparse views can temporarily look thinner. The 200,000-point display budget does not limit a saved reconstruction. To test a corrected surface use scripts/pipeline38.py with the saved Rapid recording and matching pose table. This separate offline workflow writes new files. The live viewport and regular Finish do not run the global correction or local patch solver.

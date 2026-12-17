@@ -18,7 +18,7 @@ frames=[basis(46,-24,191,-.064,.069),basis(35,-24,187,-.03,.079)]
 display=basis(18,-32,314.4,-.01,.16)
 
 
-def stereo(f,b,t):
+def stereo(f,b,t, *, narrow=False):
     p=f['P']@t
     y,x=np.mgrid[-36:36:.25,-36:36:.25].astype('f')
     q=sample(dict(P=p,img=f['img']),b,x,y,x*0)
@@ -44,8 +44,18 @@ def stereo(f,b,t):
     r=right[:,start-lo:x1-lo]
     s=cv2.StereoSGBM_create(0,size,5,P1=160,P2=800,uniquenessRatio=10,
                             disp12MaxDiff=1,speckleWindowSize=35,speckleRange=1)
+    if narrow:
+        # A narrower support window trades noise for edge response. Require
+        # the corresponding unsaturated right pixel to agree in reverse.
+        s=cv2.StereoSGBM_create(0,size,3,P1=54,P2=240,uniquenessRatio=12,
+                                disp12MaxDiff=1,speckleWindowSize=16,speckleRange=1)
     d=s.compute(l,r).astype('f')/16
     j,i=np.where((d>0)&(l>3)&(l<248))
+    if narrow:
+        rev=s.compute(r[:,::-1],l[:,::-1])[:,::-1].astype('f')/16
+        cols=np.rint(i-d[j,i]).astype(int)
+        keep=(cols>=0)&(abs(rev[j,cols]-d[j,i])<=.75)&(r[j,cols]>3)&(r[j,cols]<248)
+        j,i=j[keep],i[keep]
     depth=b*1320/(lo+d[j,i])
     a=np.c_[(i+start-768)/1320,(j+y0-632)/1320,np.ones(len(j))]
     xyz=(a*depth[:,None]-p[:,3])@p[:,:3]

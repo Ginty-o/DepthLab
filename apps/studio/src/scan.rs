@@ -553,6 +553,10 @@ fn reintegrate(
     let mut previous: Option<depthlab_stereo::tracking::Pose> = None;
     let mut rows = text.lines().skip(1);
     let mut map = Volume::new(voxel)?;
+    // Same on-demand ceiling as continuous Finish, including corrected pose replays.
+    if text.lines().count() > 1400 {
+        map.continuous_replay();
+    }
     if matches!(mode, Mode::Consistent) {
         map.require_baseline()
     }
