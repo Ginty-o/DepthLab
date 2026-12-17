@@ -1,6 +1,10 @@
 # Handoff · 2026-12-16
 
-## Current handoff - E148
+## Current handoff - E149
+
+[D36.11](d36-physical.md) completed six stationary IR captures, a four-second moving bracket and an independent EXStar ASC and PLY export. The scanner acknowledged shutdown after each DepthLab capture. Hub was left open at Mesh Editing after export. Check ownership before any new USB work. See local/final3611.png for the measured comparison, local/adapter3611.png for the shadow and local/fixed3611/wide.ply for the offline patch. Hub and wide central coverage were 72.66% and 99.94% on this adapter. Heights above backing were 2.111 and 2.139 mm against a 2.00 mm caliper thickness. No mesh produced reliable paired outside boundaries. A strict extension gained only 19 vertices. Keep live defaults. Next isolate mixed stereo support at occlusions on saved data. Absolute accuracy and general superiority remain open.
+
+## Previous handoff - E148
 
 Prefer local/locked36.ply and locked36.png for the moving scan. This variant keeps the D35 per-block footprint, with 69.46% of the full grid within 0.05 mm and fewer discrepancies over 0.15 mm. The higher 70.35% variant below introduced 644 large disagreements among 1,831 additional paired sites. Both use a separate final face check.
 

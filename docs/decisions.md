@@ -351,3 +351,7 @@ Use common-image support for pose refinement. Preserve steep and narrow features
 ## E148 - [D36](d36.md)
 
 Retain reciprocal stereo and separate depth layers for offline evaluation. Keep the combined campaign check stricter than the exploratory repeat export. Most new cells in that export have only one sweep behind them. Neural scores can rank evidence, but signed height updates degraded real disagreement. Wider averaging improved flat regions and reduced narrow relief. Do not change live settings or promote either solver on repeatability alone. A fitted plane removes offset and tilt, and CAD lacks the physical deviations of the actual board. Validate a blind step before claiming 0.05 mm or a win over EXStar.
+
+## E149 - [D36.11](d36-physical.md)
+
+Keep wide stereo as the baseline. With identical poses, separate bright and dark support improved outer-band coverage but lost repeatability. Keep the strict addition experiment separate and retain all baseline vertices. Reject a global scale or height correction inferred from one plastic adapter on an unmeasured support. Treat multi-camera contours as boundary evidence only. Shared shadows, missing sides and the need for a side visibility model make them unsuitable as ground truth. Preserve independent vendor point and mesh exports for comparison only.

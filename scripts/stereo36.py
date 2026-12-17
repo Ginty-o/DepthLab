@@ -160,7 +160,36 @@ def aggregate(h, score, valid):
     return h + gate * (mu - h)
 
 
-def match(pair, eye, bounds, step=0.16, adaptive=True, tilted=True, regularize=False):
+def split_response(img, bounds):
+    """Experimental two-tone support. Split on image intensity, never metric size."""
+    response = cv2.GaussianBlur(img.astype("f"), (9, 9), 1.45)
+    sample = np.clip(response, 0, 255).astype("u1")
+    threshold, _ = cv2.threshold(
+        sample[bounds], 0, 255, cv2.THRESH_BINARY | cv2.THRESH_OTSU
+    )
+    mask = (sample > threshold).astype("f")
+    a = np.log1p(img.astype("f"))
+
+    def local(field):
+        v = cv2.blur(field * mask, (9, 9))
+        return np.where(mask > 0, v, cv2.blur(field, (9, 9)) - v)
+
+    mass = np.maximum(0.01, local(np.ones_like(a)))
+    avg = local(a) / mass
+    scatter = np.sqrt(np.maximum(0, local(a * a) / mass - avg * avg))
+    return np.clip((a - avg) / np.maximum(scatter, 0.105), -2.2, 2.2), scatter, mask
+
+
+def match(
+    pair,
+    eye,
+    bounds,
+    step=0.16,
+    adaptive=True,
+    tilted=True,
+    regularize=False,
+    split=False,
+):
     if eye not in (0, 1) or not 0.035 <= step <= 0.5:
         raise ValueError("invalid stereo parameters")
     p = pair.pose
@@ -177,6 +206,13 @@ def match(pair, eye, bounds, step=0.16, adaptive=True, tilted=True, regularize=F
     sign = 2 * eye - 1
     a, c = texture(img[crop])
     b, _ = texture(pair.images[1 - eye])
+    if split:
+        if adaptive:
+            raise ValueError("choose one support strategy")
+        other_image = pair.images[1 - eye]
+        other_crop = grid(p, other_image, 1 - eye, pair.principal[1 - eye], bounds)[2]
+        a, c, domain = [r[crop] for r in split_response(img, crop)]
+        b, _, _ = split_response(other_image, other_crop)
     # Decrease support where large-scale intensity boundaries occur. Keep
     # a wide search window on poorly modulated regions.
     v = cv2.GaussianBlur(np.log1p(img[crop].astype("f")), (0, 0), 2.2)
@@ -195,7 +231,16 @@ def match(pair, eye, bounds, step=0.16, adaptive=True, tilted=True, regularize=F
         q = cv2.remap(b, mx + sign * num / (distance - d), my, cv2.INTER_LINEAR)
         cross = 2 * a * q
         energy = aa + q * q + 0.035
-        wide = cv2.blur(cross, (11, 11)) / cv2.blur(energy, (11, 11))
+        dot, scale = cv2.blur(cross, (11, 11)), cv2.blur(energy, (11, 11))
+        if split:
+            # Select only samples on the same side of the observed transition.
+            first, second = (
+                cv2.blur(cross * domain, (11, 11)),
+                cv2.blur(energy * domain, (11, 11)),
+            )
+            dot = np.where(domain, first, dot - first)
+            scale = np.maximum(0.0001, np.where(domain, second, scale - second))
+        wide = dot / scale
         if adaptive:
             small = cv2.blur(cross, (5, 5)) / cv2.blur(energy, (5, 5))
             wide += narrow * (small - wide)
