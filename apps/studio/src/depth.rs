@@ -69,6 +69,17 @@ pub fn planes(path: &Path, index: usize) -> Result<(Vec<u8>, Vec<u8>)> {
 }
 pub fn cli(root: &Path, args: &[String]) -> Result<()> {
     match args {
+ [arg,take,trace,out,pitch] if arg=="--finish-detail"=>{
+    let mesh=crate::detail::finish(root,Path::new(take),Path::new(trace),Path::new(out),pitch.parse()?)?;
+    println!("{} triangles",mesh.faces.len());
+ },
+ [arg,source,out,pitch] if arg=="--detail-volume"=>{
+    let mut f=File::open(source)?;
+    let mesh=depthlab_stereo::volume::detail::reconstruct(&mut f,pitch.parse()?)?;
+    mesh.save(Path::new(out))?;
+    println!("{} triangles",mesh.faces.len());
+ },
+ [arg,take,out] if arg=="--motion-csv"=>crate::observations::motion(Path::new(take),Path::new(out))?,
  [arg,take,poses,out,far] if arg=="--point-replay"=>crate::samples::points(root,Path::new(take),Path::new(poses),Path::new(out),far.parse()?)?,
  [arg,take,poses,out,far] if arg=="--coverage-audit"=>crate::samples::coverage(root,Path::new(take),Path::new(poses),Path::new(out),far.parse()?)?,
  [arg,take,poses,path,stride] if arg=="--rays"=>crate::rays::export(root,take,poses,path,stride.parse()?)?,
@@ -77,7 +88,7 @@ pub fn cli(root: &Path, args: &[String]) -> Result<()> {
  [arg,take,trace,links,out] if arg=="--close-inertial"=>crate::closure::run(Some(Path::new(take)),Path::new(trace),Path::new(links),Path::new(out))?,
  [arg,trace,links,out] if arg=="--close-loops"=>crate::closure::run(None,Path::new(trace),Path::new(links),Path::new(out))?,
  [arg,dir,out] if arg=="--landmarks"=>crate::observations::landmarks(Path::new(dir),Path::new(out))?,
- [arg,take,poses,dir] if arg=="--rgbd"=>crate::observations::run(root,Path::new(take),Path::new(poses),Path::new(dir))?,
+ [arg,take,poses,dir] if matches!(arg.as_str(),"--rgbd"|"--rgbd-motion")=>crate::observations::run(root,Path::new(take),Path::new(poses),Path::new(dir),arg=="--rgbd-motion")?,
  [arg,take,csv,out] if arg=="--recover"=>crate::recover::run(root,Path::new(take),Path::new(csv),Path::new(out))?,
  [arg,take,csv,out] if arg=="--optimize"||arg=="--optimize-model"||arg=="--optimize-anchored"=>crate::optimize::run(root,Path::new(take),Path::new(csv),Path::new(out),arg=="--optimize-anchored",arg=="--optimize-model")?,
  [arg,take,stride,out] if arg=="--marker-track"||arg=="--marker-windows"=>crate::marker_track::run(root,Path::new(take),stride.parse()?,Path::new(out),arg=="--marker-windows")?,
@@ -182,7 +193,7 @@ pub fn cli(root: &Path, args: &[String]) -> Result<()> {
             );
             depthlab_stereo::export(Path::new(dest), &p)?;
         }
-        _ => return Err("Use --point-replay TAKE POSES NEW.ply FAR, --coverage-audit TAKE POSES NEW.bin FAR, --close-inertial TAKE TRACE LANDMARKS NEW.csv, --close-loops TRACE LANDMARKS NEW.csv, --score-detail-paced or --score-detail-recovery TAKE NEW.csv, --landmarks RGBD NEW.csv, --score-recovery[-paced] TAKE NEW.csv, --score-complete TAKE NEW.csv, --rgbd TAKE POSES NEW_DIR, --adaptive-mesh TAKE POSES NEW.ply, --repeatability TAKE FIRST, --samples TAKE POSES NEW.bin STRIDE base|local CX CY CZ NX NY NZ, --local-bench, --evidence TAKE POSES MESH NEW.ply, --plane-mesh TAKE POSES NEW.ply CX CY CZ NX NY NZ UX UY UZ HX HY HZ, --smooth-mesh INPUT.ply NEW.ply PITCH, --score-auto TAKE NEW.csv, --score-gap TAKE NEW.csv FIRST END, --optimize-model TAKE POSES NEW.csv, --photo-stack TAKE POSES NEW_DIR CX CY CZ NX NY NZ, --score-markerless TAKE NEW.csv, --score TAKE NEW.csv, --recover TAKE BASE.poses.csv NEW.csv, --optimize-anchored TAKE POSES NEW.csv, --quality-mesh TAKE POSES NEW.ply, --consistent-mesh TAKE POSES NEW.ply, --shadow-mesh TAKE POSES NEW.ply, --mesh-poses TAKE POSES NEW.ply, --marker-mesh TAKE GEOMETRY NEW.ply, --hybrid TAKE POSES_OR_DASH NEW.csv, --replay-hybrid TAKE, --optimize TAKE POSES NEW.csv, --marker-track TAKE STRIDE NEW.csv, --marker-windows TAKE STRIDE NEW.csv, --board-motion DIR, --hq, --relief or --refine TAKE POSES NEW.ply PITCH MIB STRIDE X0 X1 Y0 Y1 Z0 Z1, --stress-detail FILE, --stress-scan FILE, --mesh-stages PROJECT NEW.ply 15 30 60, --mesh FILE NEW.ply, --rate-test FILE FIRST, --cloud FILE INDEX NEW.ply, --stationary FILE FIRST NEW.ply, --preview FILE INDEX NEW.png, --benchmark FILE INDEX, --replay-depth FILE or --board-check CSV...".into()),
+        _ => return Err("Use --finish-detail TAKE POSES NEW_DIR PITCH, --detail-volume MAPS NEW.ply PITCH, --motion-csv TAKE NEW.csv, --point-replay TAKE POSES NEW.ply FAR, --coverage-audit TAKE POSES NEW.bin FAR, --close-inertial TAKE TRACE LANDMARKS NEW.csv, --close-loops TRACE LANDMARKS NEW.csv, --score-detail-paced or --score-detail-recovery TAKE NEW.csv, --landmarks RGBD NEW.csv, --score-recovery[-paced] TAKE NEW.csv, --score-complete TAKE NEW.csv, --rgbd[-motion] TAKE POSES NEW_DIR, --adaptive-mesh TAKE POSES NEW.ply, --repeatability TAKE FIRST, --samples TAKE POSES NEW.bin STRIDE base|local CX CY CZ NX NY NZ, --local-bench, --evidence TAKE POSES MESH NEW.ply, --plane-mesh TAKE POSES NEW.ply CX CY CZ NX NY NZ UX UY UZ HX HY HZ, --smooth-mesh INPUT.ply NEW.ply PITCH, --score-auto TAKE NEW.csv, --score-gap TAKE NEW.csv FIRST END, --optimize-model TAKE POSES NEW.csv, --photo-stack TAKE POSES NEW_DIR CX CY CZ NX NY NZ, --score-markerless TAKE NEW.csv, --score TAKE NEW.csv, --recover TAKE BASE.poses.csv NEW.csv, --optimize-anchored TAKE POSES NEW.csv, --quality-mesh TAKE POSES NEW.ply, --consistent-mesh TAKE POSES NEW.ply, --shadow-mesh TAKE POSES NEW.ply, --mesh-poses TAKE POSES NEW.ply, --marker-mesh TAKE GEOMETRY NEW.ply, --hybrid TAKE POSES_OR_DASH NEW.csv, --replay-hybrid TAKE, --optimize TAKE POSES NEW.csv, --marker-track TAKE STRIDE NEW.csv, --marker-windows TAKE STRIDE NEW.csv, --board-motion DIR, --hq, --relief or --refine TAKE POSES NEW.ply PITCH MIB STRIDE X0 X1 Y0 Y1 Z0 Z1, --stress-detail FILE, --stress-scan FILE, --mesh-stages PROJECT NEW.ply 15 30 60, --mesh FILE NEW.ply, --rate-test FILE FIRST, --cloud FILE INDEX NEW.ply, --stationary FILE FIRST NEW.ply, --preview FILE INDEX NEW.png, --benchmark FILE INDEX, --replay-depth FILE or --board-check CSV...".into()),
     }
     Ok(())
 }

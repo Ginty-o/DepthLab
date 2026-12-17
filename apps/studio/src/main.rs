@@ -2,6 +2,7 @@ mod archive;
 mod capture;
 mod closure;
 mod depth;
+mod detail;
 mod evidence;
 mod fair;
 mod fine;
@@ -196,6 +197,7 @@ struct Studio {
     sweep: bool,
     continuous_guide: bool,
     detail_guide: live::DetailGuide,
+    detail_finish: bool,
     scene: Option<viewport::Scene>,
     building: Option<thread::JoinHandle<Result<Vec<depthlab_stereo::Point>, String>>>,
 }
@@ -481,6 +483,7 @@ impl Studio {
                     || (guided && (self.sweep || self.detail_guide != live::DetailGuide::Standard)),
                 self.project.clone(),
                 live::Options {
+                    detail: false,
                     key: self.key_start && !self.lead,
                     feedback: self.sounds,
                     lead: self.lead,
@@ -496,17 +499,33 @@ impl Studio {
             self.live = Some(run);
         }
         if let Some(last) = self.project.takes.last() {
+            let single =
+                self.project.takes.len() == 1 && !self.project.hybrid && !self.project.auto;
+            let option =
+                eframe::egui::Checkbox::new(&mut self.detail_finish, "Detail pass after Finish");
+            ui.add_enabled(single, option).on_hover_text(concat!(
+                "Experimental. One markerless take up to 7,200 pairs with color and IMU. ",
+                "Needs Python and several GB of scratch space. Preserves the standard mesh."
+            ));
             if ui.button("Finish · Rebuild mesh").clicked() {
                 self.ready = false;
                 self.play = None;
-                self.live = Some(live::Live::start_with_guide(
+                self.live = Some(live::Live::start_in(
                     self.root.clone(),
                     live::Source::Replay(last.clone()),
                     false,
                     self.project.clone(),
-                    false,
-                    false,
-                    false,
+                    live::Options {
+                        dir: last
+                            .parent()
+                            .map(std::path::Path::to_owned)
+                            .unwrap_or_else(|| self.library.clone()),
+                        key: false,
+                        feedback: false,
+                        lead: false,
+                        timer: 0,
+                        detail: single && self.detail_finish,
+                    },
                 ));
             }
             ui.small(if self.project.preview.is_some() {
@@ -720,6 +739,7 @@ impl Studio {
                 self.sweep && matches!(mode, RapidShort | RapidInfrared),
                 self.project.clone(),
                 live::Options {
+                    detail: false,
                     dir: self.library.clone(),
                     key: false,
                     feedback: false,

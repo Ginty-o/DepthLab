@@ -1,4 +1,5 @@
 //! Sparse signed distance blocks, projective model prediction and dual-grid extraction.
+pub mod detail;
 use crate::{
     Model, Result,
     tracking::{Mesh, Pose},

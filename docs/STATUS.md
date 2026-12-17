@@ -1,6 +1,10 @@
 # Handoff · 2026-12-17
 
-## Current handoff - E152
+## Current handoff - E153
+
+[D39 and D40](d39-40.md) cover visual-inertial correction and full-scene detail. No scanner changes. The existing Studio process was left alone. Use the separate depthlab-studio-e153.exe build, one markerless take with synchronized color and IMU, and opt in to Detail pass after Finish. The standard mesh survives job failure. Private Next153 has PCB-400.ply, main-10/local.ply, compare/scene.png, compare/adapter.png, final.png and result.log. The subdirectory PCBFinish is the 96-view control. The full 400-view archive is all.vol. PCB coverage improved from 88.10% to 94.15%, with EXStar at 98.44%. Median residual against earlier local fits is still 0.587 mm. Adapter thickness error fell to 0.078 mm against EXStar 0.111, but the outer spans are short. No claim of general 0.05 mm, twofold accuracy or continuous lock. Next isolate exposure and mixed pixels with the camera and stepped object fixed across exposures. Validate the actual surfaces on a fresh object with independent dimensions before changing capture defaults.
+
+## Previous handoff - E152
 
 [D37 and D38](d37-38.md) cover the supported point preview, offline joint color and IR correction, raw reintegration, 0.05 to 0.15 mm local passes, reference controls and reproduction commands. No physical test or device access. The existing Studio was left alone. Use the E152 executable or rebuild after closing it. Private Next152 contains comparison/trajectory.png, comparison/preview.png, comparison/detail.png, corrected.ply, supported.ply, main.10/local.ply and checked-main.csv. Prefer the conservative prior and 0.10 mm local pass. The 120 s PCB-center median discrepancy fell from 11.78 to 0.59 mm, while 65.8% of shared local grid samples agreed within 0.05 mm between halves. Small features and absolute accuracy remain open. Four withheld IR frame pairs still produce gross mismatches. The can did not meet the graph support threshold. Live throughput under GPU contention failed on old and new builds. Next repeat offline pressure with the GPU available and validate measured step edges on a new scene. Standard Finish does not apply this offline solver.
 

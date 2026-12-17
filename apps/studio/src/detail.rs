@@ -1,0 +1,52 @@
+//! Optional offline job. Keep the normal mesh even if the detail checks fail.
+use depthlab_stereo::tracking::Mesh;
+use depthlab_usb::Result;
+use std::{
+    env,
+    fs::{self, File},
+    path::Path,
+    process::Command,
+};
+pub fn finish(root: &Path, take: &Path, trace: &Path, out: &Path, pitch: f32) -> Result<Mesh> {
+    if !(0.18..=1.).contains(&pitch) || !take.is_file() || !trace.is_file() {
+        return Err("need an existing take, trace and 0.18 to 1 mm pitch".into());
+    }
+    let abs = |p: &Path| std::path::absolute(p);
+    let root = abs(root)?;
+    let dest = abs(out)?;
+    fs::create_dir(&dest)?;
+    let log_path = dest.join("build.log");
+    let log = File::create_new(&log_path)?;
+    let mut cmd = Command::new("python");
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        cmd.creation_flags(0x08000000);
+    }
+    let status = cmd
+        .current_dir(&root)
+        .env(
+            "PYTHONPATH",
+            env::join_paths(["local/d30lib", "local/d16lib", "scripts"].map(|dir| root.join(dir)))?,
+        )
+        .env("OPENBLAS_NUM_THREADS", "1")
+        .env("OMP_NUM_THREADS", "1")
+        .arg("-u")
+        .arg(root.join("scripts/pipeline40.py"))
+        .arg(abs(take)?)
+        .arg(abs(trace)?)
+        .arg(&dest)
+        .arg(env::current_exe()?)
+        .stdout(log.try_clone()?)
+        .stderr(log)
+        .status()?;
+    if !status.success() {
+        return Err(format!("detail checks failed. See {}", log_path.display()).into());
+    }
+    let mesh = depthlab_stereo::volume::detail::reconstruct(
+        &mut File::open(dest.join("depth.vol"))?,
+        pitch,
+    )?;
+    mesh.save(&dest.join("scene.ply"))?;
+    Ok(mesh)
+}

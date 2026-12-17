@@ -142,6 +142,7 @@ struct Stats {
     cue_lost: bool,
 
     building: bool,
+    detail_building: bool,
     surface: Option<super::viewport::Scene>,
     tracking: String,
     name: String,
@@ -1335,6 +1336,7 @@ fn detail_guides_are_bounded() {
     assert!(Standard.cue(5).is_none());
 }
 pub struct Options {
+    pub detail: bool,
     pub dir: PathBuf,
     pub key: bool,
     pub feedback: bool,
@@ -1384,6 +1386,7 @@ impl Live {
             sweep,
             project,
             Options {
+                detail: false,
                 key,
                 feedback,
                 lead,
@@ -1398,6 +1401,7 @@ impl Live {
         sweep: bool,
         mut project: super::project::Project,
         Options {
+            detail,
             key,
             feedback,
             lead,
@@ -1507,6 +1511,39 @@ impl Live {
                     Ok((msg, pts)) => {
                         result.push_str(&format!(" / {msg}"));
                         s.lock().unwrap().surface = Some(pts);
+                        if detail
+                            && finish_only
+                            && project.takes.len() == 1
+                            && !project.hybrid
+                            && !project.auto
+                        {
+                            s.lock().unwrap().detail_building = true;
+                            let out = dest_mesh.with_extension("detail");
+                            match super::detail::finish(
+                                &root,
+                                &path,
+                                &dest_mesh.with_extension("poses.csv"),
+                                &out,
+                                0.38,
+                            ) {
+                                Ok(mesh) => {
+                                    let mut scene = super::scan::render(mesh);
+                                    if let Ok(model) = super::depth::model(&root) {
+                                        scene.scanner_view(
+                                            model.view(depthlab_stereo::tracking::Pose::identity()),
+                                        );
+                                    }
+                                    s.lock().unwrap().surface = Some(scene);
+                                    result.push_str(&format!(
+                                        " / Detail saved {}",
+                                        out.join("scene.ply").display()
+                                    ));
+                                }
+                                Err(e) => {
+                                    result.push_str(&format!(" / Standard mesh retained. {e}"))
+                                }
+                            }
+                        }
                     }
                     Err(e) => result.push_str(&format!(" / mesh error {e}")),
                 }
@@ -1558,7 +1595,9 @@ impl Live {
         ui.horizontal(|ui| {
             ui.heading(&self.source);
             let building = self.stats.lock().unwrap().building;
-            if active && building {
+            if active && self.stats.lock().unwrap().detail_building {
+                ui.label("Offline detail pass in progress. Standard mesh saved.");
+            } else if active && building {
                 ui.label("Offline · Building mesh…");
             }
             if active {

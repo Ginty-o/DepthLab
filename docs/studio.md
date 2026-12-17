@@ -171,3 +171,9 @@ With 30 s selected and preview off choose Shift for small translations or Arc fo
 ## E152 - [Point display and postprocessing](d37-38.md)
 
 In the new build the first three point updates show provisional points. Confirmed points replace them as observations accumulate. Sparse views can temporarily look thinner. The 200,000-point display budget does not limit a saved reconstruction. To test a corrected surface use scripts/pipeline38.py with the saved Rapid recording and matching pose table. This separate offline workflow writes new files. The live viewport and regular Finish do not run the global correction or local patch solver.
+
+## E153 - [Optional detail after Finish](d39-40.md)
+
+In Scan select Markerless. On a project containing one take, check Detail pass after Finish, then Finish. The regular mesh is saved first. A successful second pass displays and writes scene.ply in a separate .detail directory. On a failed check the regular result remains available. Check build.log for subprocess diagnostics. A Rapid recording needs matching color, stereo, motion and enough verified revisits. This experimental pass handles up to 7,200 pairs, requires Python with the E152 packages and can use several GB of private scratch space. It runs offline for minutes. The project, original pose CSV and DLFR remain intact.
+
+For an existing pose table use --finish-detail TAKE POSES NEW_DIR 0.38. To rerun only fusion use --detail-volume DEPTH.vol NEW.ply 0.38. Use --motion-csv TAKE NEW.csv for motion alone or --rgbd-motion TAKE POSES NEW_DIR for combined extraction. This job does not change capture settings, live pose estimation or standard Finish.

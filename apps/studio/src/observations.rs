@@ -13,7 +13,7 @@ use std::{
     io::{BufWriter, Write},
     path::Path,
 };
-pub fn run(root: &Path, take: &Path, poses: &Path, out: &Path) -> Result<()> {
+pub fn run(root: &Path, take: &Path, poses: &Path, out: &Path, with_motion: bool) -> Result<()> {
     let m = super::depth::model(root)?;
     let mut gpu = Preview::detailed()?;
     let csv = std::fs::read_to_string(poses)?;
@@ -32,7 +32,11 @@ pub fn run(root: &Path, take: &Path, poses: &Path, out: &Path) -> Result<()> {
     let view = m.view(Pose::identity());
     std::fs::create_dir(out)?;
 
+    let mut samples = vec![];
     let report = session::replay(File::open(take)?, |_, e| {
+        if with_motion && let Event::Motion(m) = &e {
+            samples.push((m.ticks, m.axes));
+        }
         if let Event::Usb(f) = e {
             if f.channel == 2 {
                 if times.insert(f.id, f.ticks).is_some() {
@@ -73,6 +77,9 @@ pub fn run(root: &Path, take: &Path, poses: &Path, out: &Path) -> Result<()> {
     report.verify()?;
     if !report.link.is_some_and(session::Link::rapid) || rows.next().is_some() {
         return Err("require matching Rapid pose table".into());
+    }
+    if with_motion {
+        write_motion(&out.join("motion.csv"), &samples)?;
     }
     let mut meta = BufWriter::new(File::create_new(out.join("frames.csv"))?);
     writeln!(meta, "id,tick,color,dt")?;
@@ -144,5 +151,37 @@ pub fn landmarks(dir: &Path, out: &Path) -> Result<()> {
         "{} retained views, {n} links, {long} revisits",
         archive.len()
     );
+    Ok(())
+}
+
+/// Export measured samples only after the raw take verifies. Keep device axes and ticks.
+pub fn motion(take: &Path, out: &Path) -> Result<()> {
+    let mut samples = vec![];
+    let report = session::replay(File::open(take)?, |_, e| {
+        if let Event::Motion(m) = e {
+            samples.push((m.ticks, m.axes));
+        }
+        Ok(())
+    })?;
+    report.verify()?;
+    if !report.link.is_some_and(session::Link::rapid) || samples.is_empty() {
+        return Err("expected a Rapid take with motion".into());
+    }
+    write_motion(out, &samples)
+}
+fn write_motion(out: &Path, samples: &[(u32, [i16; 6])]) -> Result<()> {
+    if samples.is_empty() {
+        return Err("missing IMU samples".into());
+    }
+    let mut f = BufWriter::new(File::create_new(out)?);
+    writeln!(f, "tick,ax,ay,az,gx,gy,gz")?;
+    for (tick, v) in samples {
+        writeln!(
+            f,
+            "{tick},{},{},{},{},{},{}",
+            v[0], v[1], v[2], v[3], v[4], v[5]
+        )?;
+    }
+    f.flush()?;
     Ok(())
 }
