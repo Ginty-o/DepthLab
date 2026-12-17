@@ -224,3 +224,59 @@ pub fn repeat(root: &Path, src: &Path, first: usize) -> Result<()> {
     }
     Ok(())
 }
+
+/// Replay the markerless, no-backlog preview cadence and retain distinct frame IDs.
+/// The stream is complete only after a verified take and a zero-count terminator.
+pub fn coverage(root: &Path, take: &Path, poses: &Path, out: &Path, far: f32) -> Result<()> {
+    use depthlab_stereo::{
+        gpu::Preview,
+        tracking::{Coverage, rectified},
+    };
+    if !far.is_finite() || far <= 0. {
+        return Err("expected positive far distance".into());
+    }
+    let model = super::depth::model(root)?;
+    let mut gpu = Preview::with_slopes(true)?;
+    let mut pairs = super::live::Pairer::default();
+    let csv = std::fs::read_to_string(poses)?;
+    let mut rows = csv.lines().skip(1);
+    let mut dst = BufWriter::new(File::create_new(out)?);
+    dst.write_all(b"DLCOVER1")?;
+    let (mut accepted, mut views, mut count) = (0usize, 0usize, 0usize);
+    let audit = session::replay(File::open(take)?, |_, e| {
+        if let Event::Usb(f) = e
+            && let Some(p) = pairs.accept(f)?
+        {
+            let line = rows.next().ok_or("missing row")?;
+            if let Some(pose) = super::fine::row(line, p.left.id, p.left.tick)? {
+                accepted += 1;
+                if accepted != 1 && !accepted.is_multiple_of(3) {
+                    return Ok(());
+                }
+                let planes = model.prepare(&p.left.data, &p.right.data)?;
+                let points = gpu.borrowed(&model, &planes)?;
+                let cloud = rectified(&model, &points);
+                let v: Vec<_> = Coverage::samples(&model, pose, &cloud, far).collect();
+                if !v.is_empty() {
+                    for x in [p.left.id, p.left.tick, v.len() as u32] {
+                        dst.write_all(&x.to_le_bytes())?;
+                    }
+                    views += 1;
+                    count += v.len();
+                    for x in v.into_iter().flatten() {
+                        dst.write_all(&x.to_le_bytes())?;
+                    }
+                }
+            }
+        }
+        Ok(())
+    })?;
+    audit.verify()?;
+    if rows.next().is_some() || views == 0 || !audit.link.is_some_and(session::Link::rapid) {
+        return Err("expected matching markerless Rapid recording".into());
+    }
+    dst.write_all(&[0; 12])?;
+    dst.flush()?;
+    println!("{views} views, {count} point observations");
+    Ok(())
+}

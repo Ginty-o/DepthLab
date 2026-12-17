@@ -410,15 +410,19 @@ impl Coverage {
         self.level
     }
 
-    pub fn observe(&mut self, m: &Model, pose: Pose, cloud: &[V], far: f32) -> Vec<Point> {
+    /// World samples offered to the disposable display before spatial thinning.
+    pub fn samples(m: &Model, pose: Pose, cloud: &[V], far: f32) -> impl Iterator<Item = [f32; 3]> {
         let r = m.axes.cast::<f32>();
-        for &p in cloud.iter().step_by(4) {
-            if p.z > far {
-                continue;
-            }
-            let w = r * (pose * p + pose.translation.vector);
+        cloud
+            .iter()
+            .step_by(4)
+            .filter(move |p| p.z <= far)
+            .map(move |&p| (r * (pose * p + pose.translation.vector)).into())
+    }
+    pub fn observe(&mut self, m: &Model, pose: Pose, cloud: &[V], far: f32) -> Vec<Point> {
+        for xyz in Self::samples(m, pose, cloud, far) {
             self.insert(Point {
-                xyz: w.into(),
+                xyz,
                 confidence: 1.,
                 intensity: 180,
             });

@@ -263,3 +263,7 @@ Offline reference3611 and sweep3611 fit measured face charts and optical contour
 ## E150 - [Continuous USB scanning](continuous.md)
 
 ScanLimit::UntilStop selects the recorded RapidFill path. The optional timer, Scan key, Space and storage reserve request the same measured stop. The USB owner handles both lights, the dark tail and sensor shutdown. The bounded disk worker publishes free space and syncs data. DLFR replay indexes with a rolling IMU window. Studio stores a recipe beside the verified take, keeps a bounded thumbnail cache with native ordinals and defers the expensive offline mesh until Finish. See the report for resource bounds.
+
+## E151 - [Continuous PCB replay](continuous-pcb.md)
+
+Studio --mesh-stages uses sensor ticks for cumulative single-take markerless exports. --coverage-audit reuses Coverage::samples to record pre-thinning world points at nominal display cadence. DLCOVER1 is a private diagnostic stream with little-endian u32 id, tick, count and count XYZ float32 triples per view. Three zero words mark successful completion. Python support151 and visibility151 measure repeat observations and cross-view depth agreement. register151, patch151 and compare151 operate offline on a rectified patch cache and existing poses.

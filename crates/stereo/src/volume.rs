@@ -45,6 +45,7 @@ fn shift(mut k: Key, axis: usize, by: i32) -> Key {
 #[derive(Clone)]
 pub struct Volume {
     blocks: HashMap<Key, Box<[Sample; 512]>>,
+    block_limit: usize,
     size: f32,
     frames: u32,
     min_votes: u32,
@@ -59,6 +60,7 @@ impl Volume {
         }
         Ok(Self {
             blocks: HashMap::new(),
+            block_limit: 60_000,
             size,
             frames: 0,
             min_votes: 2,
@@ -66,6 +68,14 @@ impl Volume {
             views: Default::default(),
             eyes: None,
         })
+    }
+    /// Three GiB upper bound for voxel storage in continuous offline replay.
+    /// Allocate on demand. The index and mesh extraction need additional RAM.
+    pub fn continuous_replay(&mut self) {
+        self.block_limit = (3usize << 30) / std::mem::size_of::<[Sample; 512]>();
+    }
+    pub fn block_count(&self) -> usize {
+        self.blocks.len()
     }
     /// Require repeated support once the live preview has warmed up.
     pub fn preview(size: f32) -> Result<Self> {
@@ -159,7 +169,7 @@ impl Volume {
                 let at = surface + ray * step as f32;
                 let k = at.map(|a| a.round() as i32).into();
                 let (key, i) = address(k);
-                if self.blocks.len() >= 60000 {
+                if self.blocks.len() >= self.block_limit && !self.blocks.contains_key(&key) {
                     return Err("volume block limit reached, use coarser resolution".into());
                 }
                 let b = self
@@ -258,6 +268,7 @@ impl Volume {
         Self {
             size,
             blocks: HashMap::new(),
+            block_limit: 60_000,
             frames: 2,
             quality: false,
             min_votes: 2,
@@ -267,7 +278,7 @@ impl Volume {
     }
     pub(crate) fn set_fine(&mut self, k: Key, d: f32) -> Result<()> {
         let (key, i) = address(k);
-        if self.blocks.len() >= 60000 && !self.blocks.contains_key(&key) {
+        if self.blocks.len() >= self.block_limit && !self.blocks.contains_key(&key) {
             return Err("fine extraction block budget exceeded, reduce region".into());
         }
         let block = self
@@ -423,6 +434,24 @@ impl Volume {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn continuous_budget_is_lazy_and_only_limits_new_blocks() {
+        let mut v = Volume::new(1.).unwrap();
+        assert_eq!(v.block_limit, 60_000);
+        v.continuous_replay();
+        assert_eq!(v.block_count(), 0);
+        assert!(v.block_limit > 60_000);
+        assert!(v.block_limit * std::mem::size_of::<[Sample; 512]>() <= 3usize << 30);
+        v.block_limit = 1;
+        let sample = [V::new(0., 0., 100.)];
+        v.integrate(Pose::identity(), &sample).unwrap();
+        v.integrate(Pose::identity(), &sample).unwrap();
+        assert!(
+            v.integrate(Pose::identity(), &[V::new(16., 0., 100.)])
+                .is_err()
+        );
+        assert_eq!(v.block_count(), 1);
+    }
     #[test]
     fn quality_vote_replacement_and_temporal_outlier() {
         let mut map = Volume::new(1.).unwrap();

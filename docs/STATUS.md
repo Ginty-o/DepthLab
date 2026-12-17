@@ -1,6 +1,10 @@
-# Handoff · 2026-12-16
+# Handoff · 2026-12-17
 
-## Current handoff - E150
+## Current handoff - E151
+
+[Continuous PCB replay](continuous-pcb.md) covers the supervised 120 s take, the point-display audit, checkpoint meshes, IR label and previous EXStar comparison. Lights acknowledged off and USB idle. The prior Studio window was left open. Use the E151 release binary or rebuild after closing the old window. The private PCB120/continuous1 library holds the raw file, full.ply, supported.ply, mode-120.ply and report images. Global drift blurs component detail despite smooth tracking. The board crop recovered 94.81% coverage, with 0.046 mm median and 0.197 mm p90 between time halves. Keep the filter and patch offline. Next test uncertainty-aware point retention and drift correction on unrelated existing scenes. No new physical capture required.
+
+## Previous handoff - E150
 
 [Continuous USB recording](continuous.md) adds one supervised RapidFill take with manual stop or a custom timer. Pick a library on a fast volume. Keep the two existing independent 30 s Shift and Arc PCB passes. Their separate recordings and the repeated-image 125 s disk test are different from the pending real 120 s experiment. The scanner was left idle. Recheck ownership and operator readiness before illumination. Next validate a single 120 s take with the PCB and flat label, save once, then Finish and compare geometry with the separate EXStar exports. Document drift and geometry independently from frame acceptance.
 

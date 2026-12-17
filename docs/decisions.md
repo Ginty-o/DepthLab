@@ -359,3 +359,7 @@ Keep wide stereo as the baseline. With identical poses, separate bright and dark
 ## E150 - [Continuous USB scanning](continuous.md)
 
 A scheduled two-minute test exposed the cost of restarting the tracker and rebuilding four times. Keep the same live map and one uncompressed recording across movement cues. Use the existing pause marker for the actual end, with a zero trailer budget reserved for continuous dual-light takes. This avoids changing finite profiles and lets old readers reject the new case. Check remaining space on the writer thread. Keep the raw file for future reconstruction. A failed take can still require recovery of a partial recording. Do not treat partial files, disconnected sweeps or simulated data as a verified continuous hardware result.
+
+## E151 - [Continuous PCB replay](continuous-pcb.md)
+
+Use the existing tracker and volume for cumulative checkpoint exports. Raise only the offline continuous voxel budget after the previous ceiling interrupted the physical take. Preserve the recorded resolution and keep the budget finite. Retain original data and display behavior. Visibility and vote filters remove genuine detail as well as scatter. A separate local rigid fit restores much of the component layout, but still depends on an anchor and a limited relief range. Keep both experiments out of live tracking.

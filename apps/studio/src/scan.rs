@@ -57,6 +57,46 @@ pub fn reconstruct(
     out: &Path,
     include_preview: bool,
 ) -> Result<(String, super::viewport::Scene)> {
+    replay_with_stages(root, project, out, include_preview, &[])
+}
+
+/// Export cumulative meshes at chosen elapsed times using a single, unchanged
+/// markerless tracker and volume. No new sensor access or repeated fusion.
+pub fn stages(root: &Path, recipe: &Path, out: &Path, seconds: &[String]) -> Result<()> {
+    let project = super::project::Project::load(recipe)?;
+    let times: Vec<u32> = seconds
+        .iter()
+        .map(|s| s.parse())
+        .collect::<std::result::Result<_, _>>()?;
+    if project.takes.len() != 1
+        || project.hybrid
+        || project.auto
+        || times.is_empty()
+        || times[0] == 0
+        || times.last().is_some_and(|&t| t > u32::MAX / 10000)
+        || times.windows(2).any(|a| a[0] >= a[1])
+    {
+        return Err(
+            "Use a single markerless project and ascending positive checkpoint seconds".into(),
+        );
+    }
+    for t in &times {
+        if out.with_extension(format!("{t}s.ply")).exists() {
+            return Err("choose a fresh checkpoint output stem".into());
+        }
+    }
+    let (msg, _) = replay_with_stages(root, &project, out, false, &times)?;
+    println!("{msg}");
+    Ok(())
+}
+
+fn replay_with_stages(
+    root: &Path,
+    project: &super::project::Project,
+    out: &Path,
+    include_preview: bool,
+    stages: &[u32],
+) -> Result<(String, super::viewport::Scene)> {
     if out.extension().is_none_or(|x| x != "ply") {
         return Err("expected new .ply output".into());
     }
@@ -109,6 +149,9 @@ pub fn reconstruct(
                 })?;
                 audit.verify()?;
                 if audit.link.is_some_and(session::Link::rapid) {
+                    if audit.seconds == 0 {
+                        map.continuous_replay();
+                    }
                     hybrid = project.hybrid && project.takes.len() == 1;
                     let first = if include_preview {
                         35
@@ -123,6 +166,13 @@ pub fn reconstruct(
             }
         }
 
+        if let Some(&last) = stages.last()
+            && (window.end == usize::MAX || window.len() as u64 <= u64::from(last) * 40)
+        {
+            return Err("Checkpoints must precede the end of a Rapid recording".into());
+        }
+        let mut first_tick = None;
+        let mut next_stage = stages.iter().copied().peekable();
         let mut pairs = super::live::Pairer::default();
         let mut file = File::open(path)?;
         let mut magic = [0; 8];
@@ -141,6 +191,23 @@ pub fn reconstruct(
             if !window.contains(&rows.len()) {
                 rows.push((p.left.id, p.left.tick, 0, "control,0,,,,,,,,".to_string()));
                 return Ok(());
+            }
+            if let Some(&t) = next_stage.peek() {
+                let origin = *first_tick.get_or_insert(p.left.tick);
+                if stage_due(origin, p.left.tick, t) {
+                    let stage = map.mesh(&model).without_collapsed_faces();
+                    let target = out.with_extension(format!("{t}s.ply"));
+                    stage.save(&target)?;
+                    println!(
+                        "{}s: {} tracked, {} lost, {} triangles, {}",
+                        t,
+                        tracker.accepted,
+                        tracker.lost,
+                        stage.faces.len(),
+                        target.display()
+                    );
+                    next_stage.next();
+                }
             }
             let planes = model.prepare(&p.left.data, &p.right.data)?;
             // Match the live Rapid pose solver. Reserve detailed stereo for fusion.
@@ -263,6 +330,9 @@ pub fn reconstruct(
             }
             _ => return Err("expected DLFR".into()),
         }
+        if next_stage.peek().is_some() {
+            return Err("Checkpoint outside accepted time span".into());
+        }
         if tracker.accepted == before {
             return Err(format!("take {} could not lock to the map", part + 1).into());
         }
@@ -360,6 +430,7 @@ pub fn reconstruct(
         }
         map.include_all_views();
     }
+    println!("final volume blocks {}", map.block_count());
     let mesh = map.mesh(&model).without_collapsed_faces();
     let msg = format!(
         "{} tracked / {} lost / {} excluded · {} triangles · {}",
@@ -606,4 +677,19 @@ pub fn pose_mesh(
     scene.scanner_view(model.view(depthlab_stereo::tracking::Pose::identity()));
     super::depth::save_image(&mut scene, &out.with_extension("png"))?;
     Ok(())
+}
+
+// Stereo tick period is 100 us with one tick of rounding uncertainty.
+fn stage_due(start: u32, current: u32, seconds: u32) -> bool {
+    u64::from(current.wrapping_sub(start)) + 1 >= u64::from(seconds) * 10_000
+}
+#[test]
+fn checkpoint_uses_elapsed_time_across_tick_wrap_and_one_skipped_pair() {
+    let start = u32::MAX - 27802;
+    for delta in [0, 149750, 149751] {
+        assert!(!stage_due(start, start.wrapping_add(delta), 15));
+    }
+    for delta in [149999, 150000, 150250] {
+        assert!(stage_due(start, start.wrapping_add(delta), 15));
+    }
 }
