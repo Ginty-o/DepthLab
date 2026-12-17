@@ -1,6 +1,10 @@
 # Handoff · 2026-12-16
 
-## Current handoff - E146
+## Current handoff - E147
+
+[D35.1–10](d35.md) ran offline. No new hardware use. See local/compare35.png and compare35.ply for the measured comparison, steady35.png and steady35.ply for the moving replay, separate35.npz for the split audit. The separate pose refinements gave 68.20% of all sites within 0.05 mm vs 63.29% before. Measured comparison coverage 93.24% vs 97.79% EXStar. Caliper dimensions still fail. Keep Studio, firmware and FAST unchanged. D35.11 needs a separately measured, matte stepped reference with two-axis camera motion. Preserve the independent EXStar and CAD comparisons strictly for evaluation.
+
+## Previous handoff - E146
 
 [D34 offline results](d34.md) and [D33 exposure trials](d33-physical.md). The moving run ended with IR off acknowledged, USB idle and quiet. No additional capture required for replay. The new scan produced local/final34measured.ply and final34repeat.ply. See final34.png and quality34.png. The latter compares an independent EXStar export, the registered moving crop and a combined mesh. Full-crop split repeat within 0.05 mm was 63.29%. Physical height and width checks missed that target. Keep the fixed exposure, FAST and Studio defaults. The next question is how to distinguish true geometric boundaries from shadows and occlusions, with physical checks on independent references.
 

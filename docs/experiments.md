@@ -770,3 +770,9 @@ SuperSpeed, EXStar and services absent. Short, reference and long camera setting
 ## E146 - [D34](d34.md)
 
 Registered 119/124 eligible views. Two independent processing runs on the same recording reproduced the height grid. Separate 400 ms blocks gave 84.15% overlap and 63.29% of full crop within 0.05 mm. Frame estimates miss the caliper target. Combined projected coverage 92.52% vs EXStar 97.79%. See D34 for the corrected axial export, data paths and limitations. 185 Rust tests passed and 10 ignored. D31 numerical checks and 17 D32–34 tests passed with warnings as errors. Release build, Clippy, Rust formatting, Ruff and exported triangle indices verified.
+
+## E147 - [D35](d35.md)
+
+Replayed 119 moving pairs and reconstructed ten groups spanning 358 stereo views. Pooled full-crop repeat within 0.05 mm rose from 63.29% to 68.63%, 68.20% with separate refinement. The corrected comparison covers 93.24% vs 97.79% EXStar. Caliper and rendered stereo tests still expose substantial edge biases and missing saturated surfaces. See D35 for the common-site comparison, exposure evidence, synthetic and learned trials, negative results, mesh audit and command sequence. No new hardware tests.
+
+E147 verification passed. Cargo format, workspace Clippy with warnings denied, workspace tests (185 passed, 10 ignored), locked release build, D31 numerical audit, 30 D32/D34/D35 unit tests with Python warnings as errors, rendered D35 reference and six mesh audits. Ruff checked the 17 new scripts. Regenerate large transient stereo costs with groups35 when needed. Original captures and private results remain outside Git.

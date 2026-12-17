@@ -245,3 +245,7 @@ The CLI selects a fixed monitored IR profile or a separate rapid timing probe in
 ## E146 - [D34](d34.md)
 
 Offline metric patches and two-eye visibility live in patch34. match34 ranks alternatives, optics34 validates phase and angular terms, bundle34 solves coupled pose corrections and rebuild34 replays archived rays. dense34 and finish34 register and reconstruct the new bracket with the existing Rust DX12 sweep. gauge34, align34, combined34 and view34 separate dimension checks, rigid registration, cross-session fusion and visualization. Studio defaults and file formats are unchanged.
+
+## E147 - [D35](d35.md)
+
+Offline D35 modules separate photometry (light35, contrast35), edge fitting (silhouette35), pose correction (wide35, drift35, split35), oblique normals (walls35), DX12 cost grouping (groups35), stereo alternatives (peaks35, sheets35), learned scoring (learn35), finite sampling (sampling35), local fits and exports (precision35, finish35), and verification (test35, reference35, audit35). No SDK or live dependency changes.

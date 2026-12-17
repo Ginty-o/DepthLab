@@ -343,3 +343,7 @@ Use camera exposure changes only for explicit tests. The projected IR increment 
 ## E146 - [D34](d34.md)
 
 Keep the new solver experimental. The moving replay improved tail repeatability at some cost to coverage. Stationary support fell substantially. Reject global phase compensation and retain the default ranking after recentering degraded real splits. Preserve opposite faces as separate charts. Retain coverage, repeat and external dimension checks side by side. Avoid rescaling to the CAD or confusing interpolation with captured data.
+
+## E147 - [D35](d35.md)
+
+Use common-image support for pose refinement. Preserve steep and narrow features during smoothing, even when broad smoothing improves split agreement. Keep the synthetic confidence and super-resolution experiments disabled after mixed or worse real results. Never force intersections from incompatible silhouettes. Keep sparse oblique patches and display interpolations out of measured fusion. Use an independent stepped reference before making any accuracy claim.
