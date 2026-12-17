@@ -277,8 +277,8 @@ fn process(
     let mut stable = 0;
     let mut misses = 0usize;
     let mut nav = depthlab_stereo::hybrid::navigate::Navigator::default();
-    // The display map is disposable. Move the already-rectified cloud into
-    // one pending slot and publish only the latest completed snapshot.
+    // The disposable display cache needs native intensity and confidence.
+    // Keep one pending update and publish only the latest snapshot.
     let (show, display) = mpsc::sync_channel::<(_, Vec<_>)>(1);
     let snapshot = Arc::new(Mutex::new(None));
     let latest = snapshot.clone();
@@ -465,7 +465,7 @@ fn process(
                     }
                     if far > 0.
                         && (stable == 1 || accepted.is_multiple_of(if backlogged { 12 } else { 3 }))
-                        && show.try_send((f.pose, cloud)).is_err()
+                        && show.try_send((f.pose, pts.clone())).is_err()
                     {
                         display_skipped += 1;
                     }
@@ -710,8 +710,8 @@ fn process(
     });
     let mut s = stats.lock().unwrap();
     println!(
-        "preview level {} accepted {} lost {} returns {}",
-        coverage.resolution_level(),
+        "preview coarse/detail {:?} accepted {} lost {} returns {}",
+        coverage.sizes(),
         s.tracked,
         s.lost,
         s.returns

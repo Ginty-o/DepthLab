@@ -280,3 +280,55 @@ pub fn coverage(root: &Path, take: &Path, poses: &Path, out: &Path, far: f32) ->
     println!("{views} views, {count} point observations");
     Ok(())
 }
+
+/// Exercise the live display worker on an immutable single-take trajectory.
+pub fn points(root: &Path, take: &Path, poses: &Path, out: &Path, far: f32) -> Result<()> {
+    use depthlab_stereo::{gpu::Preview, tracking::Coverage};
+    if out.exists() || out.extension().is_none_or(|s| s != "ply") || !far.is_finite() || far <= 0. {
+        return Err("expected new PLY and positive far distance".into());
+    }
+    let m = super::depth::model(root)?;
+    let mut gpu = Preview::with_slopes(true)?;
+    let mut pairs = super::live::Pairer::default();
+    let csv = std::fs::read_to_string(poses)?;
+    let mut rows = csv.lines().skip(1);
+    let mut coverage = Coverage::default();
+    let mut frame = 0usize;
+    let mut points = Vec::new();
+    let mut times = Vec::new();
+    let audit = session::replay(File::open(take)?, |_, e| {
+        if let Event::Usb(f) = e
+            && let Some(p) = pairs.accept(f)?
+        {
+            let line = rows.next().ok_or("missing row")?;
+            if let Some(pose) = super::fine::row(line, p.left.id, p.left.tick)? {
+                frame += 1;
+                if frame != 1 && !frame.is_multiple_of(3) {
+                    return Ok(());
+                }
+                let planes = m.prepare(&p.left.data, &p.right.data)?;
+                let pts = gpu.borrowed(&m, &planes)?;
+                let start = std::time::Instant::now();
+                points = coverage.observe(&m, pose, &pts, far);
+                times.push(start.elapsed().as_micros());
+            }
+        }
+        Ok(())
+    })?;
+    audit.verify()?;
+    if rows.next().is_some() || points.is_empty() || !audit.link.is_some_and(session::Link::rapid) {
+        return Err("need Rapid poses and usable samples".into());
+    }
+    times.sort_unstable();
+    println!(
+        "{} updates, {} points, slots {:?}, p50/p95/max us {}/{}/{}",
+        times.len(),
+        points.len(),
+        coverage.sizes(),
+        times[times.len() / 2],
+        times[times.len() * 95 / 100],
+        times[times.len() - 1]
+    );
+    depthlab_stereo::export(out, &points)?;
+    Ok(())
+}
