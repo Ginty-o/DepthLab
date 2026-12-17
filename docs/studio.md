@@ -1,5 +1,7 @@
 # DepthLab Studio · Acquisition and review
 
+For long USB IR Rapid takes see [Continuous](continuous.md). The 4, 12 and 30 second presets remain available. Use --library with an absolute directory to store new recordings and derivatives on a suitable volume.
+
 See [stationary 3D](stereo.md) for the E90 IR snapshot, geometry and exports. The ambient control remains separate.
 
 ## Running the development build
@@ -12,7 +14,7 @@ cargo build --workspace --release --locked --offline
 ./target/release/depthlab-studio.exe
 ~~~
 
-Studio expects the source checkout at its build location. Its library lists private local/*.dlfr files. Startup opens the first recording in descending filename order, without talking to the scanner. Choose another take, switch between the two mono views and texture luma, play at nominal 20 fps or scrub. The display uses quarter-size grayscale images with optional contrast adjustment. Playback by frame number is for inspection. Use native ticks for alignment. The stacked wireless views use provisional top/bottom ordering. Never feed the preview cache into geometry.
+Studio expects the source checkout at its build location. Its library lists private local/*.dlfr files. Startup lists recordings in descending filename order without talking to the scanner. Choose another take, switch between the two mono views and texture luma, play using cached timestamp intervals or scrub. The display uses quarter-size grayscale images with optional contrast adjustment. Playback by frame number is for inspection. Use native ticks for alignment. The stacked wireless views use provisional top/bottom ordering. Never feed the preview cache into geometry.
 
 Ambient USB recording is available for a supervised 3 or 5 seconds, with the scanner at SuperSpeed and EXStar closed. It uses Windows PowerShell, the existing link guard and the release CLI. Confirm airflow, unobstructed vents and a stable target first. A fresh take is written to local/ with native packets and telemetry. The SDK checks idle, cooling, stop and quiet USB. Remain present until verification ends. The recording opens after completion. No optical commands, automatic reconnection or calibration writes. If shutdown is uncertain check the scanner before another take. The Studio capture button has not been exercised on hardware.
 

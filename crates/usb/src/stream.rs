@@ -70,6 +70,8 @@ pub struct Stream {
     channels: [Channel; 3],
     pending: Option<(u32, u32)>,
     rapid: Option<Vec<[f64; 2]>>,
+    folded: usize,
+    bright: usize,
     pairs: u64,
     bytes: u64,
 }
@@ -126,10 +128,8 @@ impl Stream {
             }
             if let Some(levels) = &mut self.rapid {
                 if i == 1 {
-                    if levels.len() >= 1290 {
-                        return Err("Rapid preview exceeded budget".into());
-                    }
                     levels.push([self.channels[0].mean, self.channels[1].mean]);
+                    fold(levels, &mut self.folded, &mut self.bright);
                 }
             } else if self.pairs.abs_diff(self.channels[2].count) > 2 {
                 return Err("Texture stream falling behind or ahead".into());
@@ -183,9 +183,11 @@ impl Stream {
         self.pairs
     }
     pub fn finish_paused(&self, at: usize) -> Result<()> {
-        verify_lit(
+        verify_folded(
             self.rapid.as_ref().ok_or("expected IR")?,
             at.saturating_sub(8),
+            self.folded,
+            self.bright,
         )
     }
     pub fn finish(&self, seconds: u64) -> Result<()> {
@@ -193,7 +195,7 @@ impl Stream {
             if !matches!(seconds, 6 | 14 | 32) || self.pairs.abs_diff(seconds * 40) > 4 {
                 return Err(format!("Rapid pair count failed {}", self.summary()).into());
             }
-            return verify_lit(levels, seconds as usize * 40 - 56);
+            return verify_folded(levels, seconds as usize * 40 - 56, self.folded, self.bright);
         }
         if self.pairs < 5
             || self.pairs.abs_diff(self.channels[2].count) > 1
@@ -209,21 +211,38 @@ impl Stream {
 fn verify_rapid(levels: &[[f64; 2]]) -> Result<()> {
     verify_lit(levels, 184)
 }
+#[cfg(test)]
 fn verify_lit(levels: &[[f64; 2]], end: usize) -> Result<()> {
-    if !(56..=1240).contains(&end) {
+    verify_folded(levels, end, 0, 0)
+}
+fn baseline(levels: &[[f64; 2]]) -> [f64; 2] {
+    [0, 1].map(|k| levels[10..25].iter().map(|p| p[k]).sum::<f64>() / 15.)
+}
+fn bright_count(rows: &[[f64; 2]], base: [f64; 2]) -> usize {
+    rows.iter()
+        .filter(|row| (0..2).all(|k| row[k] > 1.5 * base[k] + 1.))
+        .count()
+}
+// Never fold the baseline or the rolling optical watchdog and shutdown window.
+fn fold(levels: &mut Vec<[f64; 2]>, count: &mut usize, lit: &mut usize) {
+    if levels.len() >= 256 {
+        *lit += bright_count(&levels[48..160], baseline(levels));
+        *count += 112;
+        levels.drain(48..160);
+    }
+}
+fn verify_folded(levels: &[[f64; 2]], end: usize, count: usize, prior: usize) -> Result<()> {
+    if end < 56 || end.saturating_sub(count) < 48 {
         return Err("Insufficient illuminated frames before pause".into());
     }
-    if levels.len() < end + 36 || levels.len() > 1284 {
+    if levels.len().saturating_sub(end - count) < 36 {
         return Err("Incomplete rapid trial".into());
     }
     let avg =
         |rows: &[[f64; 2]], k: usize| rows.iter().map(|v| v[k]).sum::<f64>() / rows.len() as f64;
-    let base = [0, 1].map(|k| avg(&levels[10..25], k));
+    let base = baseline(levels);
     let tail = [0, 1].map(|k| avg(&levels[levels.len() - 12..], k));
-    let lit = levels[48..end]
-        .iter()
-        .filter(|row| (0..2).all(|k| row[k] > 1.5 * base[k] + 1.))
-        .count();
+    let lit = prior + bright_count(&levels[48..end - count], base);
     println!("rapid baseline={base:?} bright={lit} through {end} tail={tail:?}");
     if lit * 136 < 125 * (end - 48)
         || (0..2).any(|k| (base[k] - tail[k]).abs() > 1. + base[k] * 0.2)
@@ -406,6 +425,25 @@ mod tests {
             assert!(s.finish_paused(330).is_err());
             s.rapid.as_mut().unwrap()[342..].fill([36., 41.]);
             assert!(s.finish_paused(310).is_err());
+        }
+    }
+    #[test]
+    fn rolling_brightness_retains_early_losses_and_final_dark_frames() {
+        for (lost, stuck) in [(false, false), (true, false), (false, true)] {
+            let mut s = Stream::rapid_fill();
+            for i in 0..144080 {
+                let lit = (36..144036).contains(&i) && (!lost || i > 15000);
+                let row = if lit || (stuck && i >= 144036) {
+                    [30., 31.]
+                } else {
+                    [3., 4.]
+                };
+                let v = s.rapid.as_mut().unwrap();
+                v.push(row);
+                fold(v, &mut s.folded, &mut s.bright);
+                assert!(v.len() < 256);
+            }
+            assert_eq!(s.finish_paused(144036).is_ok(), !lost && !stuck);
         }
     }
     #[test]

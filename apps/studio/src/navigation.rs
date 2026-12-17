@@ -10,6 +10,10 @@ pub struct Track {
 }
 impl Track {
     pub fn push(&mut self, pose: Option<Pose>) {
+        // Limit drawing work to the most recent trail on extended captures.
+        if self.path.len() >= 4096 {
+            self.path.drain(..1024);
+        }
         self.valid = pose.is_some();
         if let Some(p) = pose {
             self.path.push(Some(p.translation.vector.into()));

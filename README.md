@@ -1,5 +1,7 @@
 # DepthLab
 
+Studio supports [continuous USB recording](docs/continuous.md) with manual stop, an optional timer, selectable storage and offline reconstruction.
+
 An independent Rust scanner application for the EINSTAR 2. The goal is fresh capture and 3D reconstruction on clean Windows without SHINING 3D host software. Keep stock firmware and factory calibration. The first application is mapping a basement with structural beams, stairs and utilities.
 
 See [D36.11 SD adapter and EXStar comparison](docs/d36-physical.md) and [D36 stereo, volume and accuracy tests](docs/d36.md) for the current offline quality experiments and replay instructions. Inputs come from [D33 physical exposure trials](docs/d33-physical.md), [D34 surface reconstruction](docs/d34.md) and [D35 boundary and accuracy results](docs/d35.md).

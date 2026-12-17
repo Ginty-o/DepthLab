@@ -810,6 +810,22 @@ impl Mesh {
         self.vertices = v;
         self
     }
+    /// Neighbouring cells can land on the same point after a long fusion.
+    /// Check exactly the five-decimal PLY grid before counting components.
+    /// Never smooth, displace or weld the remaining measurements.
+    pub fn without_collapsed_faces(mut self) -> Self {
+        let before = self.faces.len();
+        self.faces.retain(|face| {
+            let [a, b, c] =
+                face.map(|i| self.vertices[i].map(|v| (f64::from(v) * 100_000.).round_ties_even()));
+            (b - a).cross(&(c - a)).norm_squared() > 0.
+        });
+        if self.faces.len() == before {
+            self
+        } else {
+            self.compact()
+        }
+    }
     /// Largest surface by triangle count. Keep the full scan separately.
     pub fn largest(&self) -> Self {
         self.components(None)
@@ -881,6 +897,24 @@ impl Mesh {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn retain_thin_geometry_but_drop_faces_that_collapse_on_export() {
+        let thin = V::new(0., 0.00001, 0.);
+        let mesh = Mesh {
+            vertices: vec![
+                V::zeros(),
+                V::x(),
+                V::x() * 2.,
+                V::zeros(),
+                V::y() * 0.000004,
+                thin,
+            ],
+            faces: vec![[0, 1, 2], [0, 1, 3], [0, 1, 4], [0, 1, 5]],
+        }
+        .without_collapsed_faces();
+        assert_eq!(mesh.vertices, [V::zeros(), V::x(), thin]);
+        assert_eq!(mesh.faces, [[0, 1, 2]]);
+    }
     #[test]
     fn largest_surface_keeps_valid_indices() {
         let mesh = Mesh {

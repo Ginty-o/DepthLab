@@ -326,7 +326,7 @@ fn run(
 
     const PERIOD25: &[u8] = &[48, 3, 16, 17, 10, 8, 0, 0, 97, 168, 63];
     let rapid = matches!(tap, Some(Tap::Depth(..)))
-        && matches!(monitor, Some(6 | 14 | 32))
+        && (matches!(monitor, Some(6 | 14 | 32)) || (fill && monitor == Some(0)))
         && light == Light::Infrared;
     let fast = rapid || plan == Some(crate::steps::Plan::Fast);
     let mut restore = RestorePeriod(&h, fast);
@@ -344,9 +344,11 @@ fn run(
     const BLOCK: usize = 256 * 1024;
     const CAP: usize = 384 * BLOCK;
     let seconds = monitor.unwrap_or(0);
-    // Only supervised ambient guide sessions can omit a deadline.
-    let continuous =
-        matches!(tap, Some(Tap::Guide(..))) && monitor == Some(0) && light == Light::Ambient;
+    // Only recorded dual-light sessions may use a manual optical stop. Still
+    // enforce both heartbeats, illumination response, cooling and drain checks.
+    let manual = rapid && fill && monitor == Some(0);
+    let continuous = manual
+        || (matches!(tap, Some(Tap::Guide(..))) && monitor == Some(0) && light == Light::Ambient);
     let stop_file = if seconds >= 15 || tap.is_some() {
         std::env::var_os("DEPTHLAB_STOP_FILE").map(std::path::PathBuf::from)
     } else {
@@ -474,7 +476,13 @@ fn run(
     let mut restart_step = 0;
     let mut wb = crate::white::Trial::new(&h);
     let optical = rapid || (monitor == Some(3) && light != Light::Ambient);
-    let duration = Duration::from_millis(if rapid { (seconds - 2) * 1000 } else { 400 });
+    let duration = if manual {
+        Duration::MAX
+    } else if rapid {
+        Duration::from_secs(seconds - 2)
+    } else {
+        Duration::from_millis(400)
+    };
     if steady
         && guide
             .unwrap()
@@ -669,9 +677,20 @@ fn run(
                 );
             }
         }
+        if manual && !ended {
+            if onset.is_none() && t.elapsed() >= Duration::from_millis(950) {
+                return Err("Missed continuous optical start window".into());
+            }
+            depth.unwrap().continuous_stop(
+                writer.unwrap().remaining(),
+                onset.map(|start| t.elapsed().saturating_sub(start)),
+            );
+        }
         if optical && !ended {
             if let Some(start) = onset {
-                if t.elapsed() >= start + duration || (rapid && depth.is_some_and(|d| d.paused())) {
+                if (!manual && t.elapsed().saturating_sub(start) >= duration)
+                    || (rapid && depth.is_some_and(|d| d.paused()))
+                {
                     let off = pulse.end();
                     let dark = white.end();
                     off?;
@@ -988,7 +1007,9 @@ fn run(
         if plan == Some(Plan::RapidTiming) && !bracket.complete() {
             return Err("Incomplete exposure schedule".into());
         }
-        if !crate::stream::window_complete(elapsed, seconds, drain_until) {
+        if (manual && drain_until.is_none_or(|until| elapsed < until))
+            || !crate::stream::window_complete(elapsed, seconds, drain_until)
+        {
             return Err("Early buffer limit".into());
         }
     }

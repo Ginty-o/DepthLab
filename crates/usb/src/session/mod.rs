@@ -1,8 +1,13 @@
 //! DLFR0002. Record native reads without re-encoding or synchronizing by receipt time.
+mod storage;
 #[cfg(test)]
 mod tests;
 mod timeline;
 use crate::Result;
+use std::sync::{
+    Arc,
+    atomic::{AtomicU64, Ordering},
+};
 use std::{
     fs::File,
     io::{BufWriter, Read, Write},
@@ -10,6 +15,7 @@ use std::{
     sync::mpsc::sync_channel,
     time::Instant,
 };
+pub(crate) use storage::RESERVE;
 pub use timeline::{Event, Index, Report};
 const MAGIC: &[u8; 8] = b"DLFR0002";
 const MAX: usize = 262144;
@@ -42,10 +48,14 @@ fn put(w: &mut impl Write, link: Link, n: u64, b: Block) -> std::io::Result<()> 
     w.write_all(&crate::recording::checksum(&bytes).to_le_bytes())
 }
 pub(crate) struct Writer {
+    remaining: Arc<AtomicU64>,
     start: Instant,
     tx: std::sync::mpsc::SyncSender<Block>,
 }
 impl Writer {
+    pub(crate) fn remaining(&self) -> u64 {
+        self.remaining.load(Ordering::Acquire)
+    }
     pub(crate) fn push(&self, kind: u8, data: &[u8]) -> Result<()> {
         if data.len() > MAX || data.is_empty() {
             return Err("invalid block size".into());
@@ -120,18 +130,44 @@ pub(crate) fn write_session(
     path: &Path,
     capture: impl FnOnce(&Writer) -> Result<()>,
 ) -> Result<Report> {
+    let continuous = link == Link::RapidFill && seconds == 0;
+    let folder = path.parent().unwrap_or(Path::new(".")).to_owned();
+    let remaining = Arc::new(AtomicU64::new(if continuous {
+        let available = storage::available(&folder)?;
+        if available < 2 * RESERVE {
+            return Err("Need at least 6 GiB free for continuous capture".into());
+        }
+        available
+    } else {
+        u64::MAX
+    }));
+    let space = remaining.clone();
     let file = File::create_new(path)?;
     let (tx, rx) = sync_channel::<Block>(256);
     let worker = std::thread::spawn(move || -> std::io::Result<()> {
         let mut out = BufWriter::new(file);
         out.write_all(MAGIC)?;
+        let mut pending = 0u64;
+        let mut next = 0;
+        let mut checkpoint = 0;
         for (i, b) in rx.into_iter().enumerate() {
+            pending += b.data.len() as u64 + 30;
             put(&mut out, link, i as u64, b)?;
+            if continuous && pending >= next {
+                next = pending + (64 << 20);
+                space.store(storage::available(&folder).unwrap_or(0), Ordering::Release);
+                if pending >= checkpoint {
+                    out.flush()?;
+                    out.get_ref().sync_data()?;
+                    checkpoint = pending + (512 << 20);
+                }
+            }
         }
         out.flush()?;
         out.get_ref().sync_all()
     });
     let w = Writer {
+        remaining,
         start: Instant::now(),
         tx,
     };
@@ -156,7 +192,7 @@ pub fn replay(input: impl Read, visit: impl FnMut(u64, Event<'_>) -> Result<()>)
 pub fn indexed(
     mut input: impl Read,
     mut visit: impl FnMut(u64, Event<'_>) -> Result<()>,
-    index: impl FnMut(Index) -> Result<()>,
+    mut index: impl FnMut(Index) -> Result<()>,
 ) -> Result<Report> {
     let mut magic = [0; 8];
     input.read_exact(&mut magic)?;
@@ -203,6 +239,7 @@ pub fn indexed(
             return state.finish(link, u64::from_le_bytes(data.try_into()?), index);
         }
         state.feed(link, buf[1], data, us, &mut visit)?;
+        state.drain_index(&mut index, false)?;
     }
     unreachable!()
 }

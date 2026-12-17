@@ -355,3 +355,7 @@ Retain reciprocal stereo and separate depth layers for offline evaluation. Keep 
 ## E149 - [D36.11](d36-physical.md)
 
 Keep wide stereo as the baseline. With identical poses, separate bright and dark support improved outer-band coverage but lost repeatability. Keep the strict addition experiment separate and retain all baseline vertices. Reject a global scale or height correction inferred from one plastic adapter on an unmeasured support. Treat multi-camera contours as boundary evidence only. Shared shadows, missing sides and the need for a side visibility model make them unsuitable as ground truth. Preserve independent vendor point and mesh exports for comparison only.
+
+## E150 - [Continuous USB scanning](continuous.md)
+
+A scheduled two-minute test exposed the cost of restarting the tracker and rebuilding four times. Keep the same live map and one uncompressed recording across movement cues. Use the existing pause marker for the actual end, with a zero trailer budget reserved for continuous dual-light takes. This avoids changing finite profiles and lets old readers reject the new case. Check remaining space on the writer thread. Keep the raw file for future reconstruction. A failed take can still require recovery of a partial recording. Do not treat partial files, disconnected sweeps or simulated data as a verified continuous hardware result.

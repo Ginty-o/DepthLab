@@ -51,7 +51,8 @@ impl Report {
         if self.link.is_some_and(Link::rapid) {
             let fill = self.link == Some(Link::RapidFill);
             let count = self.frames[1];
-            if !(self.seconds == 6 || fill && matches!(self.seconds, 14 | 32)) {
+            let manual = fill && self.seconds == 0 && self.pause_pair.is_some();
+            if !(manual || self.seconds == 6 || fill && matches!(self.seconds, 14 | 32)) {
                 return Err("invalid Rapid budget".into());
             }
             let max = self.seconds * 40;
@@ -60,6 +61,7 @@ impl Report {
                 Some(i) => fill && self.missing == [1, 1, 0] && i > 0 && i < count,
             };
             let length_ok = match self.pause_pair {
+                Some(at) if manual => at >= 64 && matches!(count.checked_sub(at), Some(32..=56)),
                 Some(at) if fill => {
                     (64..=max - 36).contains(&at)
                         && (at + 32..=at + 56).contains(&count)
@@ -74,7 +76,7 @@ impl Report {
             };
             if self
                 .start_pair
-                .is_some_and(|i| !fill || i < 35 || i >= self.mapping_end())
+                .is_some_and(|i| !fill || manual || i < 35 || i >= self.mapping_end())
             {
                 return Err("invalid mapping interval".into());
             }
@@ -188,6 +190,7 @@ impl State {
             if self.motion.len() >= 100000 {
                 return Err("motion index limit".into());
             }
+            self.r.samples += 1;
             self.motion.push(ticks);
             emit(Event::Motion(crate::wifi::images::Motion {
                 ticks,
@@ -221,7 +224,8 @@ impl State {
             4 if link.rapid() && self.r.pause_pair.is_none() => {
                 let at = u64::from_le_bytes(b.try_into()?);
                 if !matches!(self.r.frames[1].checked_sub(at), Some(0 | 1))
-                    || !(64..=if link == Link::RapidFill { 1244 } else { 204 }).contains(&at)
+                    || at < 64
+                    || (link != Link::RapidFill && at > 204)
                 {
                     return Err("invalid pause marker".into());
                 }
@@ -303,6 +307,34 @@ impl State {
         self.buf = buf;
         Ok(())
     }
+    // Release indexed frames once their upper IMU neighbour has arrived.
+    // Keep five seconds of history for interleaved USB endpoints.
+    pub(super) fn drain_index(
+        &mut self,
+        index: &mut impl FnMut(Index) -> Result<()>,
+        last: bool,
+    ) -> Result<()> {
+        if !last && self.motion.len() < 8192 {
+            return Ok(());
+        }
+        let n = if last {
+            self.images.len()
+        } else {
+            let end = *self.motion.last().unwrap();
+            self.images
+                .iter()
+                .take_while(|i| end.wrapping_sub(i.ticks) < 1 << 31)
+                .count()
+        };
+        for mut image in self.images.drain(..n) {
+            image.bracket = bracket(&self.motion, image.ticks);
+            self.r.uncovered += usize::from(image.bracket.is_none());
+            index(image)?;
+        }
+        let drop = self.motion.len().saturating_sub(4096);
+        self.motion.drain(..drop);
+        Ok(())
+    }
     pub(super) fn finish(
         mut self,
         link: Link,
@@ -316,12 +348,7 @@ impl State {
         self.r.unpaired_left = self.left.is_some();
         self.r.link = Some(link);
         self.r.seconds = seconds;
-        self.r.samples = self.motion.len();
-        for mut image in self.images {
-            image.bracket = bracket(&self.motion, image.ticks);
-            self.r.uncovered += usize::from(image.bracket.is_none());
-            index(image)?;
-        }
+        self.drain_index(&mut index, true)?;
         Ok(self.r)
     }
 }
@@ -339,6 +366,60 @@ pub(super) fn bracket(m: &[u32], t: u32) -> Option<(u32, u32)> {
 #[cfg(test)]
 mod pause_tests {
     use super::*;
+    #[test]
+    fn hour_of_rapid_indexes_stays_bounded_across_wrap() {
+        let mut s = State::default();
+        s.r.link = Some(Link::RapidFill);
+        let mut seen = 0;
+        let index = |image: Index| -> Result<()> {
+            let (a, b) = image.bracket.unwrap();
+            assert!(image.ticks.wrapping_sub(a) <= 13 && b.wrapping_sub(image.ticks) <= 13);
+            seen += 1;
+            Ok(())
+        };
+        let mut index = index;
+        let mut imu = [0u8; 228];
+        imu[..4].copy_from_slice(&[61, 64, 6, 0]);
+        imu[8..12].copy_from_slice(&164u32.to_be_bytes());
+        imu[56..64].copy_from_slice(&[254, 1].repeat(4));
+        imu[64..68].copy_from_slice(&[4, 61, 160, 0]);
+        let t0 = u32::MAX - 140001;
+        for i in 0..144079u32 {
+            let t = t0.wrapping_add(i * 250);
+            for ch in 0..2 {
+                s.image(ch, i, t.wrapping_add(14), 0).unwrap();
+            }
+            if i % 27 == 0 {
+                s.image(2, i / 27, t.wrapping_add(18), 0).unwrap();
+            }
+            for group in 0..2 {
+                for (j, raw) in imu[68..].chunks_exact_mut(16).enumerate() {
+                    let [a, b, c, d] = t
+                        .wrapping_add(group * 125 + (j as u32 * 25) / 2)
+                        .to_be_bytes();
+                    raw[..4].copy_from_slice(&[b, a, d, c]);
+                }
+                s.feed(Link::RapidFill, 2, &imu, 0, &mut |_, _| Ok(()))
+                    .unwrap();
+                s.drain_index(&mut index, false).unwrap();
+            }
+            if i == 144034 {
+                s.feed(
+                    Link::RapidFill,
+                    4,
+                    &144035u64.to_le_bytes(),
+                    0,
+                    &mut |_, _| Ok(()),
+                )
+                .unwrap();
+            }
+            assert!(s.images.len() < 900 && s.motion.len() < 8200);
+        }
+        s.r.cooling = 14408;
+        let report = s.finish(Link::RapidFill, 0, index).unwrap();
+        report.verify().unwrap();
+        assert_eq!(seen, report.frames.iter().sum::<u64>());
+    }
     #[test]
     fn wrap_and_skip() {
         let mut s = State::default();

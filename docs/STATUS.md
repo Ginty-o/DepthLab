@@ -1,6 +1,10 @@
 # Handoff · 2026-12-16
 
-## Current handoff - E149
+## Current handoff - E150
+
+[Continuous USB recording](continuous.md) adds one supervised RapidFill take with manual stop or a custom timer. Pick a library on a fast volume. Keep the two existing independent 30 s Shift and Arc PCB passes. Their separate recordings and the repeated-image 125 s disk test are different from the pending real 120 s experiment. The scanner was left idle. Recheck ownership and operator readiness before illumination. Next validate a single 120 s take with the PCB and flat label, save once, then Finish and compare geometry with the separate EXStar exports. Document drift and geometry independently from frame acceptance.
+
+## Previous handoff - E149
 
 [D36.11](d36-physical.md) completed six stationary IR captures, a four-second moving bracket and an independent EXStar ASC and PLY export. The scanner acknowledged shutdown after each DepthLab capture. Hub was left open at Mesh Editing after export. Check ownership before any new USB work. See local/final3611.png for the measured comparison, local/adapter3611.png for the shadow and local/fixed3611/wide.ply for the offline patch. Hub and wide central coverage were 72.66% and 99.94% on this adapter. Heights above backing were 2.111 and 2.139 mm against a 2.00 mm caliper thickness. No mesh produced reliable paired outside boundaries. A strict extension gained only 19 vertices. Keep live defaults. Next isolate mixed stereo support at occlusions on saved data. Absolute accuracy and general superiority remain open.
 

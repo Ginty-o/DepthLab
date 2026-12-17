@@ -90,8 +90,8 @@ pub fn cli(root: &Path, args: &[String]) -> Result<()> {
  [arg] if arg=="--detail-bench"=>depthlab_stereo::detail_bench::run()?,
  [arg,tail @ ..] if matches!(arg.as_str(),"--fine"|"--refine"|"--relief"|"--hq"|"--dual"|"--dual-fixed")=>crate::fine::run(root,tail,arg)?,
  [arg,path,index,out] if arg=="--texture-view"=>{
-     let take = crate::review::Take::open(Path::new(path))?;
-     let frame=take.cameras[2].get(index.parse::<usize>()?).ok_or("texture index out of range")?;
+     let take = crate::review::Take::read(Path::new(path),Some(index.parse::<usize>()?))?;
+     let frame=&take.cameras[2][0];
      let [w,h]=frame.size;
      let mut enc=png::Encoder::new(File::create_new(out)?,w as u32,h as u32);
      enc.set_color(png::ColorType::Grayscale);
@@ -99,7 +99,7 @@ pub fn cli(root: &Path, args: &[String]) -> Result<()> {
      let mut writer=enc.write_header()?;
      writer.write_image_data(&frame.pixels)?;
      writer.finish()?;
-     println!("texture tick {} nearest stereo pair {:?}", frame.tick, take.cameras[0].iter().enumerate().min_by_key(|(_,f)| (f.tick.wrapping_sub(frame.tick) as i32).unsigned_abs()).map(|(i,f)|(i,f.tick)));
+     println!("texture tick {} nearest cached stereo pair {:?}", frame.tick, take.cameras[0].iter().enumerate().min_by_key(|(_,f)| (f.tick.wrapping_sub(frame.tick) as i32).unsigned_abs()).map(|(_,f)|(f.ordinal,f.tick)));
  }
  [arg,path,out] if arg=="--illumination"=>crate::evidence::compare(Path::new(path),Path::new(out))?,
  [arg,path,out] if arg=="--mesh-including-preview"=>{let mut p=crate::project::Project::default();p.add(Path::new(path))?;let (msg,_)=crate::scan::reconstruct(root,&p,Path::new(out),true)?;println!("{msg}");}

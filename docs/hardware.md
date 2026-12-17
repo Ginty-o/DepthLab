@@ -1,5 +1,7 @@
 # EINSTAR 2 host interface
 
+[E150](continuous.md) adds a supervised continuous USB recording option in Studio. Timed 30 s dual-light operation has hardware evidence. The longer path has offline evidence only. Preserve explicit attendance, thermal and brightness monitoring and independent lights-off and idle checks.
+
 Hardware characterization precedes reconstruction. Maintain this inventory for each firmware and transport. A vendor label establishes intent, a reply establishes communication and a controlled observation establishes behavior. Track these separately. This is a working inventory, not a complete SDK.
 
 See [CLI validation procedures](hardware-trials.md) and [E19 onward](experiments.md) for live evidence and remaining limits.

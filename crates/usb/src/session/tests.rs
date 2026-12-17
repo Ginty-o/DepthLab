@@ -99,6 +99,7 @@ fn no_interpolation_across_gaps_or_boundaries() {
 fn queue_backpressure_fails_closed() {
     let (tx, _rx) = sync_channel(1);
     let w = Writer {
+        remaining: Arc::new(AtomicU64::new(u64::MAX)),
         start: Instant::now(),
         tx,
     };
@@ -215,4 +216,128 @@ fn continuous_budget_and_pause_tail() {
     r.pause_pair = Some(311);
     r.cooling = 5;
     assert!(r.verify().is_err());
+}
+
+#[test]
+fn manual_report_needs_explicit_end_and_sensor_coverage() {
+    for count in [4879u64, 108079, 144079] {
+        let mut r = Report {
+            link: Some(Link::RapidFill),
+            seconds: 0,
+            frames: [count, count, count / 27],
+            samples: count as usize * 20,
+            cooling: count as usize / 10,
+            ..Default::default()
+        };
+        assert!(r.verify().is_err());
+        r.pause_pair = Some(count - 44);
+        r.verify().unwrap();
+        assert_eq!(r.mapping_end() - r.mapping_start(), count - 79);
+        r.start_pair = Some(35);
+        assert!(r.verify().is_err());
+        r.start_pair = None;
+        r.seconds = 32;
+        assert!(r.verify().is_err());
+        r.seconds = 0;
+        for at in [count - 31, count - 57, u64::MAX] {
+            r.pause_pair = Some(at);
+            assert!(r.verify().is_err());
+        }
+        r.pause_pair = Some(count - 44);
+        r.motion_gaps = 1;
+        assert!(r.verify().is_err());
+    }
+}
+
+/// Hardware-free, opt-in throughput test. Generated timestamps, IMU and
+/// repeated images. Never treat this as a real sweep or a precision test.
+#[test]
+#[cfg(windows)]
+#[ignore = "needs verified RapidFill source, fresh test output, 25 GiB and 130 s"]
+fn long_writer_replay() -> Result<()> {
+    use std::time::Duration;
+    let source = std::env::var("DEPTHLAB_SOAK_SOURCE")?;
+    let dst = std::path::PathBuf::from(std::env::var("DEPTHLAB_SOAK_OUTPUT")?);
+    assert!(dst.ends_with("synthetic-125.dlfr"));
+    assert!(storage::available(dst.parent().unwrap())? > 25 << 30);
+    let mut frames: [Vec<Vec<u8>>; 3] = Default::default();
+    let mut counts = [0; 3];
+    let source_report = replay(File::open(source)?, |_, e| {
+        if let Event::Usb(f) = e {
+            let k = f.channel;
+            let n = counts[k];
+            if (k < 2 && ((2..4).contains(&n) || (54..62).contains(&n)))
+                || (k == 2 && (1..5).contains(&n))
+            {
+                frames[k].push(f.packet.to_vec());
+            }
+            counts[k] += 1;
+        }
+        Ok(())
+    })?;
+    source_report.verify()?;
+    assert_eq!(source_report.link, Some(Link::RapidFill));
+    assert_eq!(frames.each_ref().map(Vec::len), [10, 10, 4]);
+    let report = write_session(Link::RapidFill, 0, &dst, |w| {
+        let mut stream = crate::stream::Stream::rapid_fill();
+        let mut imu = packet(6, 0, &[0; 164]);
+        imu[64..68].copy_from_slice(&[4, 61, 160, 0]);
+        let clock = Instant::now();
+        let mut texture = 0;
+        let mut lag = Duration::ZERO;
+        for i in 0..5079u32 {
+            let target = Duration::from_millis(25 * i as u64);
+            std::thread::sleep(target.saturating_sub(clock.elapsed()));
+            lag = lag.max(clock.elapsed().saturating_sub(target));
+            let t = (u32::MAX - 510001).wrapping_add(i * 250);
+            for g in 0..2 {
+                for (j, s) in imu[68..].chunks_exact_mut(16).enumerate() {
+                    let [a, b, c, d] = t.wrapping_add(g * 125 + j as u32 * 25 / 2).to_be_bytes();
+                    s[..4].copy_from_slice(&[b, a, d, c]);
+                }
+                w.push(2, &imu)?;
+            }
+            if i % 10 == 0 {
+                w.push(3, &[0; 10])?;
+            }
+            if i % 400 == 0 {
+                println!("pair {i} max delay {lag:?} free {}", w.remaining());
+            }
+            if i == 5035 {
+                w.push(4, &5035u64.to_le_bytes())?;
+            }
+            let on = (35..5035).contains(&i);
+            for (ch, images) in frames.iter_mut().enumerate() {
+                let (slot, id) = if ch < 2 {
+                    (
+                        if on {
+                            2 + i as usize % 8
+                        } else {
+                            i as usize % 2
+                        },
+                        i,
+                    )
+                } else if i % 27 == 0 {
+                    texture += 1;
+                    (2 * usize::from(on) + texture as usize % 2, texture)
+                } else {
+                    continue;
+                };
+                let v = &mut images[slot];
+                v[4..8].copy_from_slice(&id.to_be_bytes());
+                v[12..16].copy_from_slice(&t.wrapping_add(14).to_be_bytes());
+                for b in v.chunks(MAX) {
+                    w.push(1, b)?;
+                    stream.push(b)?;
+                }
+            }
+        }
+        stream.finish_paused(5035)?;
+        println!("paced stream {:?} max delay {lag:?}", clock.elapsed());
+        Ok(())
+    })?;
+    println!("synthetic replay {report:?}");
+    report.verify()?;
+    assert_eq!(report.mapping_end() - report.mapping_start(), 5000);
+    Ok(())
 }

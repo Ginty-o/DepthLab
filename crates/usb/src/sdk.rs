@@ -189,7 +189,7 @@ pub fn board_preview(
     result
 }
 
-/// Depth preview runs in the USB owner thread. No unbounded optical mode.
+/// Untimed dual-light operation is exclusive to explicitly armed recordings.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum DepthMode {
     AmbientShort,
@@ -203,6 +203,8 @@ pub enum DepthMode {
 }
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum ScanLimit {
+    /// Explicitly armed recording, closed with a measured stop marker and dark tail.
+    UntilStop = 0,
     #[default]
     Check = 4,
     Short = 12,
@@ -210,7 +212,9 @@ pub enum ScanLimit {
 }
 impl DepthMode {
     pub fn session_seconds(self) -> u64 {
-        if let Self::RapidFill(limit) = self {
+        if self == Self::RapidFill(ScanLimit::UntilStop) {
+            0
+        } else if let Self::RapidFill(limit) = self {
             limit as u64 + 2
         } else {
             6
@@ -266,6 +270,10 @@ fn gyro_history_survives_lag_and_rejects_overflow() {
 }
 #[derive(Default)]
 pub struct DepthControl {
+    /// Optional operator deadline for an UntilStop take. Zero means manual stop.
+    pub stop_after_secs: std::sync::atomic::AtomicU64,
+    pub disk_stop: std::sync::atomic::AtomicBool,
+    pub free_bytes: std::sync::atomic::AtomicU64,
     pub preview_only: std::sync::atomic::AtomicBool,
     pub start_mapping: std::sync::atomic::AtomicBool,
     pub mapping_at: std::sync::OnceLock<std::time::Instant>,
@@ -290,6 +298,19 @@ pub struct DepthControl {
     progress: std::sync::atomic::AtomicUsize,
 }
 impl DepthControl {
+    #[cfg(windows)]
+    pub(crate) fn continuous_stop(&self, free: u64, elapsed: Option<std::time::Duration>) {
+        use std::sync::atomic::Ordering::{Acquire, Release};
+        self.free_bytes.store(free, Release);
+        if free < crate::session::RESERVE {
+            self.disk_stop.store(true, Release);
+            self.pause();
+        }
+        let seconds = self.stop_after_secs.load(Acquire);
+        if seconds > 0 && elapsed.is_some_and(|time| time.as_secs() >= seconds) {
+            self.pause();
+        }
+    }
     pub fn push_motion(&self, tick: u32, axes: [i16; 3]) {
         if self.gyro.send.try_send((tick, axes)).is_err() {
             self.gyro
@@ -436,6 +457,15 @@ pub fn record_rapid(
         DepthMode::RapidFill(_) => Link::RapidFill,
         _ => return Err("rapid mode required".into()),
     };
+    if mode.session_seconds() == 0 {
+        use std::sync::atomic::Ordering::Acquire;
+        if !c.key_start.load(Acquire)
+            || c.preview_only.load(Acquire)
+            || matches!(c.stop_after_secs.load(Acquire), 1..=3)
+        {
+            return Err("Continuous recording needs an attended Scan tap, direct mapping and a timer of at least four seconds or manual stop".into());
+        }
+    }
     write_session(link, mode.session_seconds(), path, |w| {
         let result = depth_inner(mode, c, Some(w), sink);
         if crate::status::StatusClient::open()?.imu_switch()? != 0 {
@@ -482,4 +512,31 @@ fn depth_inner(
         crate::optics::verify(live::Light::Infrared, None, burst)?;
     }
     Ok(())
+}
+
+#[cfg(all(test, windows))]
+#[test]
+fn until_stop_respects_timer_disk_and_explicit_operator_pause() {
+    use std::{
+        sync::atomic::Ordering::{Acquire, Release},
+        time::Duration,
+    };
+    let mode = DepthMode::RapidFill(ScanLimit::UntilStop);
+    assert_eq!(mode.session_seconds(), 0);
+    let c = DepthControl::default();
+    c.continuous_stop(u64::MAX, Some(Duration::from_secs(14400)));
+    assert!(!c.paused());
+    c.pause();
+    assert!(c.paused() && !c.stopped());
+    let timed = DepthControl::default();
+    timed.stop_after_secs.store(120, Release);
+    for t in [None, Some(Duration::from_millis(119999))] {
+        timed.continuous_stop(crate::session::RESERVE, t);
+        assert!(!timed.paused());
+    }
+    timed.continuous_stop(u64::MAX, Some(Duration::from_secs(120)));
+    assert!(timed.paused() && !timed.disk_stop.load(Acquire));
+    let disk = DepthControl::default();
+    disk.continuous_stop(crate::session::RESERVE - 1, None);
+    assert!(disk.paused() && disk.disk_stop.load(Acquire));
 }

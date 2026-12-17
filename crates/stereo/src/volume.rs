@@ -16,7 +16,7 @@ struct Sample {
     vote: f32,
     weight: f32,
     last_weight: f32,
-    first: u16,
+    first: u32,
     baseline: bool,
 }
 #[test]
@@ -139,13 +139,13 @@ impl Volume {
             return Err("mixed fusion modes".into());
         }
         if let Some(eyes) = &mut self.eyes {
-            if eyes.len() >= u16::MAX as usize {
-                return Err("camera limit".into());
-            }
             eyes.push(pose.translation.vector);
             self.views.add(pose, points);
         }
-        self.frames += 1;
+        self.frames = self
+            .frames
+            .checked_add(1)
+            .ok_or("volume frame counter overflow")?;
         let z = pose * V::z();
         let eye = pose.translation.vector / self.size;
         for (idx, &p) in points.iter().enumerate() {
@@ -192,7 +192,7 @@ impl Volume {
                 } else {
                     if let Some(eyes) = &self.eyes {
                         if s.n == 0 {
-                            s.first = (self.frames - 1) as u16
+                            s.first = self.frames - 1
                         } else if !s.baseline
                             && (eyes[s.first as usize] - pose.translation.vector).norm_squared()
                                 >= 144.
@@ -576,4 +576,23 @@ fn agreement_precedes_integration() {
     let (false_hit, n) = v.agreement(pose, &sheet(303.));
     assert!(n > 160 && false_hit * 3 < n);
     assert_eq!(v.agreement(pose, &sheet(330.)), (0, 0));
+}
+
+#[test]
+fn extended_baseline_does_not_alias_the_first_view() {
+    let mut vol = Volume::new(1.).unwrap();
+    vol.require_baseline();
+    vol.frames = 65536;
+    vol.eyes = Some(vec![V::new(60., 0., 0.); 65536]);
+    let point = [V::new(0., 0., 100.)];
+    vol.integrate(Pose::identity(), &point).unwrap();
+    vol.integrate(Pose::identity(), &point).unwrap();
+    let v = vol
+        .blocks
+        .values()
+        .flat_map(|b| b.iter())
+        .find(|v| v.n == 2)
+        .unwrap();
+    assert_eq!(v.first, 65536);
+    assert!(!v.baseline);
 }

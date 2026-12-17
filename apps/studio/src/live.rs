@@ -841,7 +841,19 @@ fn run(
         if !paced {
             c.stage.store(1, std::sync::atomic::Ordering::Release);
             if let Source::Usb(mode) = source {
-                super::capture::guard(&root, mode.session_seconds())?;
+                super::capture::guard_output(
+                    &root,
+                    if mode.session_seconds() == 0 {
+                        // Budget the requested mapping time plus controls and shutdown.
+                        c.stop_after_secs
+                            .load(std::sync::atomic::Ordering::Acquire)
+                            .saturating_add(2)
+                            .max(32)
+                    } else {
+                        mode.session_seconds()
+                    },
+                    record.and_then(Path::parent).unwrap_or(&root),
+                )?;
             }
         }
         if wait.recv().is_err() || c.stopped() {
@@ -1291,6 +1303,27 @@ impl DetailGuide {
         })
     }
 }
+// Cues are display-only. Never stop the tracker or restart the optical session.
+fn continuous_cue(second: u64, deadline: u64) -> &'static str {
+    if deadline > 0 && deadline.saturating_sub(second) <= 5 {
+        return "Return to start and hold";
+    }
+    let guide = if second % 60 < 30 {
+        DetailGuide::Shift
+    } else {
+        DetailGuide::Arc
+    };
+    guide.cue((second % 30) as u32).unwrap()
+}
+#[test]
+fn continuous_cues_do_not_end_at_thirty_seconds() {
+    for at in [5, 65, 3605] {
+        assert!(continuous_cue(at, 0).contains("RIGHT"));
+        assert!(continuous_cue(at + 30, 0).contains("circle"));
+    }
+    assert!(continuous_cue(35, 39).contains("Return"));
+    assert!(continuous_cue(119, 120).contains("Return"));
+}
 #[test]
 fn detail_guides_are_bounded() {
     use DetailGuide::*;
@@ -1300,6 +1333,13 @@ fn detail_guides_are_bounded() {
         assert_ne!(guide.cue(5), guide.cue(15));
     }
     assert!(Standard.cue(5).is_none());
+}
+pub struct Options {
+    pub dir: PathBuf,
+    pub key: bool,
+    pub feedback: bool,
+    pub lead: bool,
+    pub timer: u64,
 }
 pub struct Live {
     pub detail_guide: DetailGuide,
@@ -1328,19 +1368,54 @@ impl Live {
         root: PathBuf,
         source: Source,
         sweep: bool,
-        mut project: super::project::Project,
+        project: super::project::Project,
         key: bool,
         feedback: bool,
         lead: bool,
     ) -> Self {
+        let dir = match &source {
+            Source::Replay(p) => p.parent().map(Path::to_owned),
+            _ => None,
+        }
+        .unwrap_or_else(|| root.join("local"));
+        Self::start_in(
+            root,
+            source,
+            sweep,
+            project,
+            Options {
+                key,
+                feedback,
+                lead,
+                dir,
+                timer: 0,
+            },
+        )
+    }
+    pub fn start_in(
+        root: PathBuf,
+        source: Source,
+        sweep: bool,
+        mut project: super::project::Project,
+        Options {
+            key,
+            feedback,
+            lead,
+            dir,
+            timer,
+        }: Options,
+    ) -> Self {
         let stats = Shared::default();
         let control = Arc::<DepthControl>::default();
+        control
+            .stop_after_secs
+            .store(timer, std::sync::atomic::Ordering::Release);
         control
             .preview_only
             .store(lead, std::sync::atomic::Ordering::Release);
         let (c, s) = (control.clone(), stats.clone());
         let limit = match &source {
-            Source::Usb(m) => m.session_seconds() - 2,
+            Source::Usb(m) => m.session_seconds().saturating_sub(2),
             _ => 0,
         };
         let title = match &source {
@@ -1350,7 +1425,7 @@ impl Live {
             Source::Usb(DepthMode::RapidInfrared) => "USB · 40 fps IR".into(),
             Source::Usb(m) => format!("USB · {m:?}"),
         };
-        let dest = root.join("local").join(format!(
+        let dest = dir.join(format!(
             "preview-{}",
             std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
@@ -1373,7 +1448,7 @@ impl Live {
             if matches!(source, Source::Usb(DepthMode::RapidFill(_))) {
                 s.preview = project.preview.take();
                 s.keep_preview = true;
-                s.timed_seconds = (!lead).then_some(limit as u32);
+                s.timed_seconds = (!lead && limit > 0).then_some(limit as u32);
             }
             s.rapid = rapid;
             s.detail_retry = (rapid || matches!(source, Source::Replay(_))) && !s.hybrid;
@@ -1420,7 +1495,12 @@ impl Live {
                 s.lock().unwrap().project = Some(project.clone());
                 if c.paused() {
                     return Ok(format!(
-                        "{result} · Saved. Resume near this view or Finish to mesh."
+                        "{result} · Saved. Resume near this view or Finish to mesh.{}",
+                        if c.disk_stop.load(std::sync::atomic::Ordering::Acquire) {
+                            " Low disk space or space query failed."
+                        } else {
+                            ""
+                        }
                     ));
                 }
                 match super::scan::build_project(&root, &project, &dest_mesh) {
@@ -1484,6 +1564,11 @@ impl Live {
             if active {
                 ui.ctx().request_repaint_after(Duration::from_millis(15));
                 if !building
+                    && self
+                        .control
+                        .stage
+                        .load(std::sync::atomic::Ordering::Acquire)
+                        != 5
                     && (ui.button("Cancel take · Esc").clicked()
                         || closing
                         || ui.input(|i| i.key_pressed(Key::Escape)))
@@ -1545,7 +1630,7 @@ impl Live {
             });
         } else if active && stage == 4 {
             if let Some(start) = self.control.light_start.get() {
-                let t = start.elapsed().as_secs_f32().min(self.limit as f32);
+                let t = start.elapsed().as_secs_f32();
                 if self.sweep && self.limit == 30 {
                     let cue = self
                         .detail_guide
@@ -1568,12 +1653,36 @@ impl Live {
                         });
                     ui.label(RichText::new(cue).size(22.).strong().color(super::MINT));
                 }
-                ui.add(
-                    eframe::egui::ProgressBar::new(t / self.limit as f32).text(format!(
-                        "{t:.1} / {} s   ·   illuminated window",
-                        self.limit
-                    )),
-                );
+                if self.limit == 0 {
+                    use std::sync::atomic::Ordering::Acquire;
+                    let deadline = self.control.stop_after_secs.load(Acquire);
+                    if self.sweep {
+                        let cue = continuous_cue(t as u64, deadline);
+                        ui.label(RichText::new(cue).size(22.).strong().color(super::MINT));
+                    }
+                    let end = if deadline > 0 {
+                        format!(" / {:02}:{:02}", deadline / 60, deadline % 60)
+                    } else {
+                        String::new()
+                    };
+                    let free = self.control.free_bytes.load(Acquire) as f64 / 1e9;
+                    ui.label(
+                        RichText::new(format!(
+                            "{:02}:{:02}{end}   ·   {free:.1} GB free   ·   Scan or Space to save",
+                            t as u64 / 60,
+                            t as u64 % 60
+                        ))
+                        .size(20.)
+                        .color(super::MINT),
+                    );
+                } else {
+                    ui.add(
+                        eframe::egui::ProgressBar::new(t / self.limit as f32).text(format!(
+                            "{t:.1} / {} s   ·   illuminated window",
+                            self.limit
+                        )),
+                    );
+                }
             }
             let fill = self
                 .control
@@ -1594,7 +1703,16 @@ impl Live {
                 },
             );
         } else if settling {
-            ui.label("Lights off · checking shutdown and saving…");
+            if self
+                .control
+                .ir_ack_ms
+                .load(std::sync::atomic::Ordering::Acquire)
+                > 0
+            {
+                ui.label("Lights off · checking shutdown and verifying the recording…");
+            } else {
+                ui.label("Checking scanner shutdown…");
+            }
         }
         let preview = self
             .control
@@ -1617,15 +1735,25 @@ impl Live {
                 .active_ir
                 .load(std::sync::atomic::Ordering::Acquire)
             && !self.control.paused()
-            && (ui.button("Pause and save sweep · Space / Scan").clicked()
+            && (ui
+                .button(if self.limit == 0 {
+                    "Stop and save · Space / Scan"
+                } else {
+                    "Pause and save sweep · Space / Scan"
+                })
+                .clicked()
                 || ui.input(|i| i.key_pressed(Key::Space)))
         {
             self.control.pause();
         }
         if active && self.control.paused() {
-            ui.label("Pause requested · Wait for shutdown. Resume from the project panel.");
+            ui.label("Stopping and saving · Wait for shutdown and recording verification.");
         }
-        if self.sweep && self.limit != 30 && active && !self.stats.lock().unwrap().building {
+        if self.sweep
+            && !matches!(self.limit, 0 | 30)
+            && active
+            && !self.stats.lock().unwrap().building
+        {
             let n = self.stats.lock().unwrap().frames;
             let cue = match n {
                 0..=41 => "Hold still",

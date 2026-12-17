@@ -259,3 +259,7 @@ preserve36 derives the preferred moving export from the separate repeat36 result
 ## E149 - [D36.11](d36-physical.md)
 
 Offline reference3611 and sweep3611 fit measured face charts and optical contours on read-only stationary and moving captures. stereo36 adds an optional two-class support mode, off by default. step3611 aggregates one vote per view per bin and emits open patch meshes. paired3611 holds poses fixed across variants. hub3611 validates and crops this independent ASC/PLY pair. compare3611 uses a triangle depth buffer for coverage, view3611 explains shadow selection and test3611 provides synthetic cases. No new Rust or capture dependency.
+
+## E150 - [Continuous USB scanning](continuous.md)
+
+ScanLimit::UntilStop selects the recorded RapidFill path. The optional timer, Scan key, Space and storage reserve request the same measured stop. The USB owner handles both lights, the dark tail and sensor shutdown. The bounded disk worker publishes free space and syncs data. DLFR replay indexes with a rolling IMU window. Studio stores a recipe beside the verified take, keeps a bounded thumbnail cache with native ordinals and defers the expensive offline mesh until Finish. See the report for resource bounds.

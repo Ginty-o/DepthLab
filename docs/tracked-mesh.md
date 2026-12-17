@@ -1,5 +1,7 @@
 # D6.2 and D7.1 · Tracked USB sweeps
 
+For an operator-selected duration and one project rebuild see [Continuous USB scanning](continuous.md). The original short trials below still apply to their named profiles.
+
 ## Reproduce
 
 Build the locked release workspace. Studio opens the latest preview recording first. Select a native IR recording and use **Track + mesh · GPU**. Replay runs at the nominal native cadence, then an offline pass uses every complete pair. A live preview drop does not discard the recorded input. Use a fresh stem for CLI replay.

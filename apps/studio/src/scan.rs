@@ -351,7 +351,7 @@ pub fn reconstruct(
         tracker.bridged
     );
     if hybrid {
-        let clean = map.mesh(&model);
+        let clean = map.mesh(&model).without_collapsed_faces();
         if !clean.faces.is_empty() {
             clean.save(&out.with_extension("consistent.ply"))?;
             let mut scene = render(clean);
@@ -360,7 +360,7 @@ pub fn reconstruct(
         }
         map.include_all_views();
     }
-    let mesh = map.mesh(&model);
+    let mesh = map.mesh(&model).without_collapsed_faces();
     let msg = format!(
         "{} tracked / {} lost / {} excluded · {} triangles · {}",
         tracker.accepted,
@@ -415,19 +415,21 @@ pub fn gyro_step(gyro: &[(u32, [i16; 3])], start: u32, end: u32) -> [f32; 3] {
     let mut n = 0;
     let mut sum = [0.; 3];
     let mut prev = None;
-    for &(t, v) in gyro {
-        if t.wrapping_sub(start) < dt {
-            if let Some(p) = prev
-                && !matches!(t.wrapping_sub(p), 12 | 13)
-            {
-                return [0.; 3];
-            }
-            prev = Some(t);
-            for i in 0..3 {
-                sum[i] += v[i] as f32
-            }
-            n += 1;
+    let first = gyro.partition_point(|(t, _)| (t.wrapping_sub(start) as i32) < 0);
+    for &(t, v) in &gyro[first..] {
+        if t.wrapping_sub(start) >= dt {
+            break;
         }
+        if let Some(p) = prev
+            && !matches!(t.wrapping_sub(p), 12 | 13)
+        {
+            return [0.; 3];
+        }
+        prev = Some(t);
+        for i in 0..3 {
+            sum[i] += v[i] as f32
+        }
+        n += 1;
     }
     if !(19..=21).contains(&n) {
         return [0.; 3];
@@ -447,7 +449,8 @@ fn gyro_gap_ignored() {
 
 // Associate only within half a stereo interval. Never carry stale texture forward.
 fn texture_at(frames: &[(u32, u32)], tick: u32) -> Option<(u32, i32)> {
-    frames
+    let i = frames.partition_point(|(_, t)| (t.wrapping_sub(tick) as i32) < 0);
+    frames[i.saturating_sub(1)..(i + 1).min(frames.len())]
         .iter()
         .map(|&(id, t)| (id, t.wrapping_sub(tick) as i32))
         .filter(|(_, dt)| dt.unsigned_abs() < 125)
@@ -584,7 +587,8 @@ pub fn pose_mesh(
         mesh.components(Some(256))
     } else {
         map.mesh(&model)
-    };
+    }
+    .without_collapsed_faces();
     println!(
         "pose table · {n} integrated frames, {} triangles",
         mesh.faces.len()
