@@ -1,6 +1,10 @@
 # Handoff · 2026-12-18
 
-## Current handoff - E159
+## Current handoff - E160
+
+Restart Studio after saving edits to pick up the Windows rebuild fix. Reprocess still uses the original recording and leaves earlier layers intact. Worker diagnostics tolerate a closed output pipe, and a new failure should include the last stage and cause in Details and the layer history. The old generic warning does not identify a hardware fault. See [E160](experiments.md#e160--closed-output-during-replay).
+
+## Previous handoff - E159
 
 Read [Studio](studio.md), [the E159 pipeline and test plan](e159.md) and [GPU detail](dense-stereo.md). Restart Studio after saving edits. Use the new release executable with its matching scripts. The recording and previous outputs are retained. **Reprocess** builds another layer from the original capture. The repaired Windows worker launch was exercised through the editor, including reopening the new 8.4 million triangle layer. Trim uses left drag to select, right drag to orbit and middle drag to pan. The cube also orbits and snaps views.
 

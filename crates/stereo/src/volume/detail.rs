@@ -4,7 +4,7 @@ use crate::{Result, tracking::Mesh};
 use nalgebra::{Matrix3, Vector3};
 use std::{
     collections::HashMap,
-    io::{Read, Seek, SeekFrom},
+    io::{Read, Seek, SeekFrom, Write},
 };
 #[path = "fusion.rs"]
 mod fusion;
@@ -369,13 +369,18 @@ pub fn reconstruct_checked(
             }
         ]);
     }
-    println!(
+    let _ = writeln!(
+        std::io::stdout().lock(),
         "{} tiles, {} fine, {n} views",
         grid.fine.len(),
         grid.fine.iter().filter(|&&b| b).count()
     );
     reader.seek(SeekFrom::Start(16))?;
-    println!("tile selection {:?}", start.elapsed());
+    let _ = writeln!(
+        std::io::stdout().lock(),
+        "tile selection {:?}",
+        start.elapsed()
+    );
     let gpu = if std::env::var("DEPTHLAB_GPU_FUSION").as_deref() == Ok("1") {
         Some(fusion::Integrator::new(&grid)?)
     } else {
@@ -393,10 +398,14 @@ pub fn reconstruct_checked(
     if let Some(gpu) = gpu {
         gpu.finish(&mut grid)?;
     }
-    println!("votes ready {:?}", start.elapsed());
+    let _ = writeln!(
+        std::io::stdout().lock(),
+        "votes ready {:?}",
+        start.elapsed()
+    );
     check()?;
     let mesh = grid.extract()?;
-    println!("extracted {:?}", start.elapsed());
+    let _ = writeln!(std::io::stdout().lock(), "extracted {:?}", start.elapsed());
     let mesh = mesh.components(Some(96));
     if mesh.faces.is_empty() {
         return Err("no supported surface".into());

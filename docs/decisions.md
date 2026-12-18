@@ -409,3 +409,7 @@ Compare inputs, pose rows, held-out residuals, depth volume bytes and resulting 
 Allow a larger edge budget when vote storage is small. Limit large layers using free memory. A failed capacity check may retry at a coarser pitch, while failed geometry checks still stop. Keep GPU volume integration behind an explicit opt-in because differences in rare surface decisions exceeded the requested tolerance. Keep acquisition overlap opt-in until a live benchmark includes drops, latency and stop behavior. Preserve all on-device controls and scanner protections.
 
 Reprocessing creates another recorded layer, preserving trimmed copies and the recording. Keep left drag for selection in Trim, provide secondary drag and the cube for orbit, and reserve middle drag for pan. Consume both ends of a short drag even within one render frame. Explicitly isolate the worker's stdin when Studio has released its Windows console.
+
+## E160 / Keep diagnostics independent of reconstruction
+
+Printing the verification report can panic when the parent has closed stdout. Detaching a Windows console can also leave stale standard handle values that may be reused by unrelated files. Replace only the private console's handles before detaching and make human-readable progress best effort. Preserve the cause when a worker panics. Reserve scanner recovery guidance for actual capture failures.

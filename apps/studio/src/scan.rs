@@ -88,7 +88,7 @@ pub fn stages(root: &Path, recipe: &Path, out: &Path, seconds: &[String]) -> Res
         }
     }
     let (msg, _) = replay_with_stages(root, &project, out, false, &times, |_, _, _| Ok(()))?;
-    println!("{msg}");
+    crate::console::report!("{msg}");
     Ok(())
 }
 
@@ -228,7 +228,7 @@ fn replay_with_stages(
                     let stage = map.mesh(&model).without_collapsed_faces();
                     let target = out.with_extension(format!("{t}s.ply"));
                     stage.save(&target)?;
-                    println!(
+                    crate::console::report!(
                         "{}s: {} tracked, {} lost, {} triangles, {}",
                         t,
                         tracker.accepted,
@@ -380,7 +380,7 @@ fn replay_with_stages(
                         index,
                     )?
                 };
-                println!("{r:?}");
+                crate::console::report!("{r:?}");
                 r.verify()?;
             }
             _ => return Err("expected DLFR".into()),
@@ -471,7 +471,7 @@ fn replay_with_stages(
             tracker.accepted = accepted;
         }
     }
-    println!(
+    crate::console::report!(
         "model updates {} gyro seeds {} recoveries {} offset {} bridged {}",
         tracker.model_updates,
         tracker.predictions,
@@ -489,7 +489,7 @@ fn replay_with_stages(
         }
         map.include_all_views();
     }
-    println!("final volume blocks {}", map.block_count());
+    crate::console::report!("final volume blocks {}", map.block_count());
     let mesh = if project.layout.is_some() {
         map.world_mesh()
     } else {
@@ -729,20 +729,20 @@ pub fn pose_mesh(
     )?;
     let mesh = if matches!(mode, Mode::Quality(_) | Mode::Adaptive) {
         let (mesh, tiles) = map.frozen_mesh(&model)?;
-        println!("empty / planar / full tiles {tiles:?}");
-        println!("before pruning {}", mesh.faces.len());
+        crate::console::report!("empty / planar / full tiles {tiles:?}");
+        crate::console::report!("before pruning {}", mesh.faces.len());
         mesh.components(Some(256))
     } else {
         map.mesh(&model)
     }
     .without_collapsed_faces();
-    println!(
+    crate::console::report!(
         "pose table · {n} integrated frames, {} triangles",
         mesh.faces.len()
     );
     mesh.save(out)?;
     if let Some((object, n, d)) = mesh.tabletop() {
-        println!(
+        crate::console::report!(
             "table normal {n:?} distance {d:.2} isolated triangles {}",
             object.faces.len()
         );

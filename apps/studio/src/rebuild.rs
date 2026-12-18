@@ -14,6 +14,17 @@ use std::{
 };
 type Finished = std::result::Result<Volume, String>;
 
+pub(crate) fn panic_reason(payload: &(dyn std::any::Any + Send)) -> &str {
+    if let Some(reason) = payload.downcast_ref::<String>() {
+        reason
+    } else {
+        payload
+            .downcast_ref::<&str>()
+            .copied()
+            .unwrap_or("worker panic without a text message")
+    }
+}
+
 pub struct Worker {
     tx: Option<SyncSender<(Pose, Rectified)>>,
     job: Option<JoinHandle<Finished>>,
@@ -50,7 +61,9 @@ impl Worker {
                     }
                 }
                 drop(clouds);
-                let map = writer.join().map_err(|_| "Volume worker stopped")??;
+                let map = writer
+                    .join()
+                    .map_err(|p| format!("Volume integration failed. {}", panic_reason(&*p)))??;
                 if let Some(e) = error {
                     return Err(e);
                 }
@@ -83,7 +96,7 @@ impl Worker {
             .take()
             .ok_or("Worker closed")?
             .join()
-            .map_err(|_| "Stereo worker failed")??)
+            .map_err(|p| format!("Stereo matching failed. {}", panic_reason(&*p)))??)
     }
 }
 impl Drop for Worker {
@@ -143,7 +156,9 @@ pub fn decode(
             job().map_err(|e| e.to_string())
         });
         let result = rx.into_iter().try_for_each(|(p, f)| visit(p, f));
-        let report = producer.join().map_err(|_| "pose reader failed")?;
+        let report = producer
+            .join()
+            .map_err(|p| format!("Pose reader failed. {}", panic_reason(&*p)))?;
         result?;
         Ok(report?)
     })

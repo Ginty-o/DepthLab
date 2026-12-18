@@ -4,6 +4,7 @@ mod archive;
 mod capture;
 mod catalog;
 mod closure;
+mod console;
 mod dense;
 mod depth;
 mod detail;
@@ -52,23 +53,7 @@ mod zero;
 use eframe::egui::*;
 use review::Take;
 use std::path::PathBuf;
-// Explorer starts a new console for console-subsystem binaries. Keep the
-// existing CLI and inherited terminal intact, release only an unshared GUI console.
-#[cfg(windows)]
-fn detach_own_console() {
-    #[link(name = "kernel32")]
-    unsafe extern "system" {
-        fn GetConsoleProcessList(ids: *mut u32, len: u32) -> u32;
-        fn FreeConsole() -> i32;
-    }
-    let mut ids = [0u32; 2];
-    // SAFETY: kernel32 writes at most two process IDs into the provided buffer.
-    unsafe {
-        if GetConsoleProcessList(ids.as_mut_ptr(), 2) == 1 && ids[0] == std::process::id() {
-            FreeConsole();
-        }
-    }
-}
+
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .ancestors()
@@ -157,7 +142,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     std::fs::create_dir_all(&local)?;
     #[cfg(windows)]
     if std::env::args_os().len() == 1 {
-        detach_own_console();
+        console::detach_own_console();
     }
     let options = eframe::NativeOptions {
         depth_buffer: 24,

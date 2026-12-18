@@ -232,7 +232,7 @@ fn process(
     stats.lock().unwrap().name = gpu.name.clone();
     let blank = vec![0; 1536 * 1263];
     gpu.compute(&m, &blank, &blank)?;
-    println!("GPU and model ready_ms={}", prep.elapsed().as_millis());
+    crate::console::report!("GPU and model ready_ms={}", prep.elapsed().as_millis());
     // Overlap CPU rectification of the next pair with current GPU readback.
     let model = m.clone();
     let (tx, prepared) = mpsc::sync_channel(1);
@@ -684,10 +684,10 @@ fn process(
         }
         s.tracked = accepted;
         if misses == 1 {
-            println!("miss start {id}");
+            crate::console::report!("miss start {id}");
         }
         if misses == 0 && lost > 0 && stable == 1 {
-            println!("return {id}");
+            crate::console::report!("return {id}");
         }
         s.lost = lost;
         if !status.is_empty() {
@@ -734,7 +734,7 @@ fn process(
         s.held = median == 0.;
         if !s.held {
             if s.frames.is_multiple_of(40) {
-                println!("frame {} points {} median Z {:.2}", id, pts.len(), median);
+                crate::console::report!("frame {} points {} median Z {:.2}", id, pts.len(), median);
             }
             s.good += 1;
             s.id = id;
@@ -749,10 +749,10 @@ fn process(
     drop(show);
     let (coverage, displayed, elapsed) =
         display_worker.join().map_err(|_| "display worker panic")?;
-    println!("coverage {displayed} skipped {display_skipped} time {elapsed:?}");
+    crate::console::report!("coverage {displayed} skipped {display_skipped} time {elapsed:?}");
     let rescued = stereo.join().map_err(|_| "stereo worker panic")??;
-    println!("weak pairs replaced by checked detailed stereo {rescued}");
-    println!(
+    crate::console::report!("weak pairs replaced by checked detailed stereo {rescued}");
+    crate::console::report!(
         "natural keys/features/flow/recoveries {:?}",
         tracker.visual_stats()
     );
@@ -761,9 +761,14 @@ fn process(
         let skipped = w.skipped;
         let map = w.finish();
         let f = feed.lock().unwrap();
-        println!(
+        crate::console::report!(
             "live TSDF integrated {} skipped {} revisions {} triangles {} error {:?} withheld {}",
-            f.frames, skipped, f.revisions, f.triangles, f.error, f.withheld
+            f.frames,
+            skipped,
+            f.revisions,
+            f.triangles,
+            f.error,
+            f.withheld
         );
         map
     });
@@ -772,7 +777,7 @@ fn process(
         .unwrap_or_default();
     let mut s = stats.lock().unwrap();
     s.warm = cache;
-    println!(
+    crate::console::report!(
         "preview coarse/detail {:?} accepted {} lost {} returns {}",
         coverage.sizes(),
         s.tracked,
@@ -780,9 +785,13 @@ fn process(
         s.returns
     );
     if hybrid {
-        println!(
+        crate::console::report!(
             "hybrid sampled {} dots {} locks {} conflicts {} · {}",
-            s.sampled, s.markers, s.corrected, s.conflicts, s.quality
+            s.sampled,
+            s.markers,
+            s.corrected,
+            s.conflicts,
+            s.quality
         );
     }
     if stable > 0
@@ -986,7 +995,11 @@ fn run(
                     .and_then(|r| r.verify());
                     if let Some(f) = io.scratch {
                         f.sync_all()?;
-                        println!("mirrored {} bytes writes {:?}", io.bytes, io.write_time);
+                        crate::console::report!(
+                            "mirrored {} bytes writes {:?}",
+                            io.bytes,
+                            io.write_time
+                        );
                     }
                     report
                 } else {
@@ -1003,7 +1016,7 @@ fn run(
                     if let Some(path) = record {
                         let tmp = path.with_extension("partial");
                         let report = depthlab_usb::sdk::record_rapid(mode, &c, &tmp, submit)?;
-                        println!("{report:?}");
+                        crate::console::report!("{report:?}");
                         report.verify()?;
                         std::fs::hard_link(&tmp, path)?;
                         std::fs::remove_file(tmp)?;
@@ -1084,13 +1097,16 @@ fn run(
         p.unpaired + p.sides.iter().flatten().count(),
         s.peak_ms
     );
-    println!("{} / {}", s.label(), label);
+    crate::console::report!("{} / {}", s.label(), label);
     if let Some(path) = record
         && let Ok(mut log) = std::fs::File::create_new(path.with_extension("timing.txt"))
     {
         use std::io::Write;
         if let Err(e) = pressure::write(&s, path) {
-            eprintln!("performance log: {e}");
+            crate::console::line(
+                std::io::stderr().lock(),
+                format_args!("performance log: {e}"),
+            );
         }
         let _ = writeln!(
             log,
@@ -1151,7 +1167,7 @@ pub fn rate_test(root: &Path, path: &Path, start: usize) -> Result<()> {
         if s.frames + p.drops != hz * 3 || s.good == 0 {
             return Err("rate test failed".into());
         }
-        println!(
+        crate::console::report!(
             "input {hz} Hz slopes={slopes}, processed {} dropped {} rate {:.2} median/p95 {:.2}/{:.2} ms",
             s.frames,
             p.drops,
@@ -1230,7 +1246,7 @@ pub fn stress(root: &Path, path: &Path, dense: bool) -> Result<()> {
     worker.join().map_err(|_| "worker panic")??;
     let mut s = stats.lock().unwrap();
     s.times.sort_by(f32::total_cmp);
-    println!(
+    crate::console::report!(
         "30s real-pair stress · {} processed · {} dropped · {} tracked · {} lost · {} recoveries · p95 {:.2} ms",
         s.frames,
         pairs.drops,
@@ -1311,15 +1327,16 @@ pub fn audit_range(
             times.push(start.elapsed().as_secs_f32() * 1000.);
         }
         times.sort_by(f32::total_cmp);
-        println!(
+        crate::console::report!(
             "CPU raster 960x540 median {:.2} p95 {:.2} ms",
-            times[15], times[28]
+            times[15],
+            times[28]
         );
     }
     if s.good == 0 {
         return Err("No usable depth".into());
     }
-    println!(
+    crate::console::report!(
         "last frame {} points {} Z {:.3}",
         s.id,
         s.latest.as_ref().unwrap().len(),
@@ -1480,6 +1497,26 @@ fn phase(
     }
     "Preparing"
 }
+fn worker_failure(stats: &Stats, offline: bool, reason: &str) -> String {
+    if stats.detail_building {
+        return format!("Standard mesh retained. Detail processing stopped. {reason}");
+    }
+    if stats.building {
+        let stage = match stats.standard_progress {
+            Some((0, _, _)) => "extracting the standard mesh".into(),
+            Some((take, _, 0)) => format!("checking take {take}"),
+            Some((take, n, total)) => format!("rebuilding take {take} ({n} of {total} pairs)"),
+            None => "preparing the rebuild".into(),
+        };
+        return format!("Processing stopped while {stage}. {reason}");
+    }
+    if offline {
+        format!("Offline worker stopped. {reason}")
+    } else {
+        format!("Capture stopped unexpectedly. Check the scanner before retrying. {reason}")
+    }
+}
+
 impl Live {
     pub fn edited(&self) -> bool {
         self.scene
@@ -1501,11 +1538,19 @@ impl Live {
     pub fn poll(&mut self) {
         if self.job.as_ref().is_some_and(|j| j.is_finished()) {
             let result = self.job.take().unwrap().join();
+            if result.is_err() {
+                // The job has exited. Keep its last progress available to the UI and history.
+                self.stats.clear_poison();
+            }
             self.failed = !matches!(result, Ok(Ok(_))) || self.stats.lock().unwrap().mesh_failed;
             self.status = match result {
                 Ok(Ok(v)) => v,
                 Ok(Err(e)) => format!("{} failed / {e}", self.source),
-                Err(_) => "Worker stopped unexpectedly. Check device before retry.".into(),
+                Err(p) => worker_failure(
+                    &self.stats.lock().unwrap(),
+                    self.offline,
+                    super::rebuild::panic_reason(&*p),
+                ),
             };
             if self.dest.with_extension("dlproj").is_file() {
                 use std::io::Write;
@@ -2211,6 +2256,28 @@ impl Drop for Live {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn offline_failure_keeps_the_cause_and_last_stage_without_device_advice() {
+        let err = String::from("failed printing to stdout");
+        let mut stats = Stats {
+            building: true,
+            standard_progress: Some((1, 5850, 5850)),
+            ..Default::default()
+        };
+        let cause = crate::rebuild::panic_reason(&err);
+        let message = worker_failure(&stats, true, cause);
+        assert!(message.contains(&err));
+        assert!(message.contains("5850 of 5850"));
+        assert!(!message.contains("scanner"));
+        stats.standard_progress = Some((0, 0, 0));
+        assert!(worker_failure(&stats, true, cause).contains("extracting"));
+        stats.detail_building = true;
+        let detail = worker_failure(&stats, true, crate::rebuild::panic_reason(&"read error"));
+        assert!(detail.starts_with("Standard mesh retained. "));
+        assert!(detail.contains("read error"));
+        assert!(worker_failure(&Stats::default(), false, cause).contains("Check the scanner"));
+    }
+
     #[test]
     fn phases_do_not_report_ready_during_stop_or_processing() {
         use std::sync::atomic::Ordering::Release;

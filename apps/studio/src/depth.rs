@@ -78,7 +78,7 @@ pub fn cli(root: &Path, args: &[String]) -> Result<()> {
     }else{
         crate::detail::finish(root,Path::new(take),Path::new(trace),Path::new(out),pitch.parse()?)?
     };
-    println!("{} triangles",mesh.faces.len());
+    crate::console::report!("{} triangles",mesh.faces.len());
  },
  [arg,take,trace,out,rays] if arg=="--detail-inputs"=>crate::observations::detail_inputs(root,Path::new(take),Path::new(trace),Path::new(out),Path::new(rays),None)?,
  [arg,take,trace,out,rays,maps] if arg=="--detail-stream"=>crate::observations::detail_inputs(root,Path::new(take),Path::new(trace),Path::new(out),Path::new(rays),Some(Path::new(maps)))?,
@@ -87,7 +87,7 @@ pub fn cli(root: &Path, args: &[String]) -> Result<()> {
     let mut f=File::open(source)?;
     let mesh=depthlab_stereo::volume::detail::reconstruct(&mut f,pitch.parse()?)?;
     mesh.save(Path::new(out))?;
-    println!("{} triangles",mesh.faces.len());
+    crate::console::report!("{} triangles",mesh.faces.len());
  },
  [arg,take,out] if arg=="--motion-csv"=>crate::observations::motion(Path::new(take),Path::new(out))?,
  [arg,take,poses,out,far] if arg=="--point-replay"=>crate::samples::points(root,Path::new(take),Path::new(poses),Path::new(out),far.parse()?)?,
@@ -125,10 +125,10 @@ pub fn cli(root: &Path, args: &[String]) -> Result<()> {
      println!("texture tick {} nearest cached stereo pair {:?}", frame.tick, take.cameras[0].iter().enumerate().min_by_key(|(_,f)| (f.tick.wrapping_sub(frame.tick) as i32).unsigned_abs()).map(|(_,f)|(f.ordinal,f.tick)));
  }
  [arg,path,out] if arg=="--illumination"=>crate::evidence::compare(Path::new(path),Path::new(out))?,
- [arg,path,out] if arg=="--mesh-including-preview"=>{let mut p=crate::project::Project::default();p.add(Path::new(path))?;let (msg,_)=crate::scan::reconstruct(root,&p,Path::new(out),true)?;println!("{msg}");}
+ [arg,path,out] if arg=="--mesh-including-preview"=>{let mut p=crate::project::Project::default();p.add(Path::new(path))?;let (msg,_)=crate::scan::reconstruct(root,&p,Path::new(out),true)?;crate::console::report!("{msg}");}
  [arg,path,out,pitch] if arg=="--smooth-mesh"=>crate::fair::run(root,Path::new(path),Path::new(out),pitch.parse()?)?,
 [arg,recipe,out,times @ ..] if arg=="--mesh-stages"=>crate::scan::stages(root,Path::new(recipe),Path::new(out),times)?,
-[arg,path,out] if arg=="--mesh"=>{let (msg,_)=crate::scan::build(root,Path::new(path),Path::new(out))?;println!("{msg}");}
+[arg,path,out] if arg=="--mesh"=>{let (msg,_)=crate::scan::build(root,Path::new(path),Path::new(out))?;crate::console::report!("{msg}");}
         [arg,path,start] if arg=="--rate-test"=> crate::live::rate_test(root,Path::new(path),start.parse()?)?,
         [arg,path] if arg=="--stress-scan"||arg=="--stress-detail"=>crate::live::stress(root, Path::new(path),arg=="--stress-detail")?,
         [arg, path] if arg == "--replay-depth" => crate::live::audit(root, Path::new(path),false,None)?,
