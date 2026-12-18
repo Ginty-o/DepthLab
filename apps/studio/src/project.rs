@@ -14,6 +14,7 @@ pub struct PreviewState {
 }
 #[derive(Clone)]
 pub struct Project {
+    pub layout: Option<super::anchors::Layout>,
     pub dense_preview: bool,
     pub recovery: bool,
     pub preview: Option<std::sync::Arc<PreviewState>>,
@@ -27,6 +28,7 @@ pub struct Project {
 impl Default for Project {
     fn default() -> Self {
         Self {
+            layout: None,
             dense_preview: false,
             recovery: false,
             takes: vec![],
@@ -52,7 +54,19 @@ impl Project {
         Ok(())
     }
     pub fn save(&self, path: &Path) -> Result<()> {
-        let mut text = if self.recovery && !self.hybrid && !self.auto {
+        let mut text = if let Some(map) = &self.layout {
+            if self.hybrid || self.auto || self.recovery {
+                return Err("Cannot combine a surveyed layout with relative tracking.".into());
+            }
+            format!(
+                "DLPROJECT5 {} {} {} fixed {}\n{}",
+                self.voxel,
+                self.far,
+                self.gyro,
+                map.len(),
+                map.rows()
+            )
+        } else if self.recovery && !self.hybrid && !self.auto {
             format!(
                 "DLPROJECT4 {} {} {} recovery\n",
                 self.voxel, self.far, self.gyro
@@ -93,14 +107,15 @@ impl Project {
             .split_whitespace()
             .collect();
         let (size, far, gyro, hybrid, auto) = match parts[..] {
-            ["DLPROJECT4", s, f, g, "recovery"] | ["DLPROJECT1", s, f, g] => {
-                (s, f, g, false, false)
-            }
+            ["DLPROJECT5", s, f, g, "fixed", _]
+            | ["DLPROJECT4", s, f, g, "recovery"]
+            | ["DLPROJECT1", s, f, g] => (s, f, g, false, false),
             ["DLPROJECT2", s, f, g, h] => (s, f, g, h.parse()?, false),
             ["DLPROJECT3", s, f, g, h, a] => (s, f, g, h.parse()?, a.parse()?),
             _ => return Err("unknown project".into()),
         };
         let mut p = Self {
+            layout: None,
             dense_preview: false,
             recovery: parts[0] == "DLPROJECT4",
             takes: vec![],
@@ -114,6 +129,13 @@ impl Project {
         if (auto && !hybrid) || !(0.5..=4.).contains(&p.voxel) || !(150. ..=1000.).contains(&p.far)
         {
             return Err("invalid project settings".into());
+        }
+        if parts[0] == "DLPROJECT5" {
+            let n = parts[5].parse::<usize>()?;
+            if !(5..=16).contains(&n) {
+                return Err("Invalid marker count".into());
+            }
+            p.layout = Some(super::anchors::Layout::parse(lines.by_ref().take(n))?);
         }
         for name in lines {
             if Path::new(name).file_name().and_then(|x| x.to_str()) != Some(name) {

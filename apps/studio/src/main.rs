@@ -1,4 +1,5 @@
 mod alignment;
+mod anchors;
 mod archive;
 mod capture;
 mod catalog;
@@ -45,46 +46,23 @@ mod workspace;
 mod zero;
 use eframe::egui::*;
 use review::Take;
-use std::{
-    path::PathBuf,
-    thread,
-    time::{Duration, Instant},
-};
-// Presets change the initial selection only. They cannot arm a capture.
-fn continuous_preset(
-    mut args: impl Iterator<Item = std::ffi::OsString>,
-) -> Result<Option<u64>, &'static str> {
-    let Some(mode) = args.next() else {
-        return Ok(None);
-    };
-    let usage = "Use [--library ABSOLUTE_DIRECTORY] [--continuous [SECONDS]], 4 seconds minimum";
-    if mode != "--continuous" {
-        return Err(usage);
+use std::path::PathBuf;
+// Explorer starts a new console for console-subsystem binaries. Keep the
+// existing CLI and inherited terminal intact, release only an unshared GUI console.
+#[cfg(windows)]
+fn detach_own_console() {
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn GetConsoleProcessList(ids: *mut u32, len: u32) -> u32;
+        fn FreeConsole() -> i32;
     }
-    let Some(value) = args.next() else {
-        return Ok(Some(0));
-    };
-    let n = value
-        .to_str()
-        .and_then(|v| v.parse::<u32>().ok())
-        .filter(|n| *n >= 4)
-        .ok_or(usage)?;
-    if args.next().is_some() {
-        return Err(usage);
+    let mut ids = [0u32; 2];
+    // SAFETY: kernel32 writes at most two process IDs into the provided buffer.
+    unsafe {
+        if GetConsoleProcessList(ids.as_mut_ptr(), 2) == 1 && ids[0] == std::process::id() {
+            FreeConsole();
+        }
     }
-    Ok(Some(u64::from(n)))
-}
-
-#[test]
-fn presets_are_explicit() {
-    let parse = |a: &[&str]| continuous_preset(a.iter().map(std::ffi::OsString::from));
-    assert_eq!(parse(&[]), Ok(None));
-    assert_eq!(parse(&["--continuous"]), Ok(Some(0)));
-    assert_eq!(parse(&["--continuous", "120"]), Ok(Some(120)));
-    for bad in ["0", "3", "-1", "forever", "4294967296"] {
-        assert!(parse(&["--continuous", bad]).is_err());
-    }
-    assert!(parse(&["--continuous", "4", "5"]).is_err());
 }
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
@@ -105,19 +83,20 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         for path in library(&local) {
             let t = Take::open(&path)?;
             println!(
-                "{} {} {:?} IMU {} CPU {:?} timing {} tail {}",
+                "{} {} {:?} IMU {} CPU {:?} timing {} tail {} first ids {:?}",
                 path.display(),
                 t.source,
                 t.counts,
                 t.imu,
                 t.cpu,
                 t.timing,
-                t.tail
+                t.tail,
+                t.cameras.each_ref().map(|v| v.first().map(|f| f.id))
             )
         }
         return Ok(());
     }
-    // Offline shortcuts share the Library workflow. No implicit scanner ownership.
+    // Offline shortcuts never acquire hardware.
     let offline = if args
         .peek()
         .is_some_and(|a| a == "--rebuild-project" || a == "--playback")
@@ -129,11 +108,17 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
         local = p.parent().ok_or("No parent directory")?.to_owned();
         Some(if rebuild && p.extension().is_some_and(|e| e == "dlproj") {
-            catalog::Action::Build(project::Project::load(&p)?)
+            workspace::Offline::Build(project::Project::load(&p)?)
+        } else if !rebuild && p.extension().is_some_and(|e| e == "dlproj") {
+            let project = project::Project::load(&p)?;
+            if project.takes.len() != 1 {
+                return Err("Choose a single recording for playback.".into());
+            }
+            workspace::Offline::Recorded(project)
         } else if !rebuild && p.extension().is_some_and(|e| e == "dlfr") {
-            catalog::Action::Replay(p)
+            workspace::Offline::Replay(p)
         } else {
-            return Err("Use --rebuild-project PROJECT.dlproj or --playback TAKE.dlfr".into());
+            return Err("Use --rebuild-project PROJECT.dlproj, --playback PROJECT.dlproj or --playback TAKE.dlfr".into());
         })
     } else {
         None
@@ -156,8 +141,19 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     } else if args.peek().is_some_and(|arg| arg != "--continuous") {
         return depth::cli(&root, &std::env::args().skip(1).collect::<Vec<_>>());
     }
-    let timer = continuous_preset(args)?;
+    // Legacy shortcut is harmless. Timing and validation presets have been retired.
+    if let Some(arg) = args.next()
+        && (arg != "--continuous" || args.next().is_some())
+    {
+        return Err(
+            "Studio scans continuously. Use --library DIRECTORY without a duration.".into(),
+        );
+    }
     std::fs::create_dir_all(&local)?;
+    #[cfg(windows)]
+    if std::env::args_os().len() == 1 {
+        detach_own_console();
+    }
     let options = eframe::NativeOptions {
         depth_buffer: 24,
         viewport: ViewportBuilder::default()
@@ -166,45 +162,50 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         ..Default::default()
     };
     eframe::run_native(
-        "DepthLab Studio · IR Rapid",
+        "DepthLab Studio",
         options,
         Box::new(move |cc| {
             cc.egui_ctx.set_visuals(Visuals::dark());
+            if let Some(win) = std::env::var_os("WINDIR")
+                && let Ok(bytes) = std::fs::read(PathBuf::from(win).join("Fonts/segoeui.ttf"))
+            {
+                let mut fonts = FontDefinitions::default();
+                fonts
+                    .font_data
+                    .insert("Segoe UI".into(), FontData::from_owned(bytes).into());
+                fonts
+                    .families
+                    .entry(FontFamily::Proportional)
+                    .or_default()
+                    .insert(0, "Segoe UI".into());
+                cc.egui_ctx.set_fonts(fonts);
+            }
             let gpu = mesh_gpu::Device::default();
             if cc.gl.is_some() {
                 gpu.install(&cc.egui_ctx);
             }
+            cc.egui_ctx.all_styles_mut(|style| {
+                for (key, size) in [
+                    (TextStyle::Body, 15.),
+                    (TextStyle::Button, 15.),
+                    (TextStyle::Small, 13.),
+                    (TextStyle::Heading, 22.),
+                ] {
+                    style.text_styles.insert(key, FontId::proportional(size));
+                }
+            });
             let mut app = Studio {
                 gpu,
-                detail_finish: true,
                 root,
-                files: library(&local),
-                library: local,
-                timer_enabled: timer.is_some_and(|n| n > 0),
-                timer_secs: timer.filter(|&n| n > 0).unwrap_or(120),
-                seconds: 3,
-                contrast: true,
-                limit: if timer.is_some() {
-                    depthlab_usb::sdk::ScanLimit::UntilStop
-                } else {
-                    Default::default()
-                },
-                key_start: true,
-                lead: false,
+                home: home::Home::new(&local, offline.is_none() && mesh.is_none()),
                 sounds: true,
-                short_ir: true,
                 ..Default::default()
             };
-            app.home = home::Home::new(
-                &app.library,
-                offline.is_none() && mesh.is_none() && timer.is_none(),
-            );
             if let Some(action) = offline {
-                app.handle_library(action);
+                app.offline(action);
             }
             if let Some(p) = mesh {
-                app.meshes.refresh(&app.library);
-                app.meshes.open(p);
+                app.open_mesh(p);
             }
             Ok(Box::new(app))
         }),
@@ -224,767 +225,21 @@ fn library(local: &std::path::Path) -> Vec<PathBuf> {
     list
 }
 
-type Job = thread::JoinHandle<Result<(PathBuf, Take), String>>;
 #[derive(Default)]
 struct Studio {
     home: home::Home,
     gpu: mesh_gpu::Device,
     meshes: meshes::Viewer,
-    catalog: catalog::Library,
-    collapsed: bool,
-    browsing: bool,
     live: Option<live::Live>,
-    project: project::Project,
-    limit: depthlab_usb::sdk::ScanLimit,
-    timer_enabled: bool,
-    timer_secs: u64,
-    library: PathBuf,
-    key_start: bool,
-    lead: bool,
-    sounds: bool,
-    tools: bool,
-
-    mode: depthlab_usb::sdk::DepthMode,
     root: PathBuf,
-    files: Vec<PathBuf>,
-    path: PathBuf,
-    take: Option<Take>,
-    job: Option<Job>,
-    message: String,
-    seconds: u64,
     ready: bool,
-    channel: usize,
-    index: usize,
-    contrast: bool,
-    play: Option<Instant>,
-    texture: Option<TextureHandle>,
-    recording: bool,
-    ir: bool,
-    rapid: bool,
-    short_ir: bool,
-    sweep: bool,
-    continuous_guide: bool,
-    detail_guide: live::DetailGuide,
-    detail_finish: bool,
-    scene: Option<viewport::Scene>,
-    building: Option<thread::JoinHandle<Result<Vec<depthlab_stereo::Point>, String>>>,
+    sounds: bool,
+    setup: workspace::Setup,
+    leaving: Option<workspace::Leave>,
 }
 const MINT: Color32 = Color32::from_rgb(97, 225, 191);
 const MUTED: Color32 = Color32::from_rgb(159, 179, 197);
 const PANEL: Color32 = Color32::from_rgb(26, 35, 46);
-impl Studio {
-    fn start(&mut self, path: Option<PathBuf>) {
-        if self.job.is_some() {
-            return;
-        }
-        self.scene = None;
-        self.recording = path.is_none();
-        let ir = self.ir;
-        self.ir = false;
-        self.rapid = false;
-        self.message = if self.recording {
-            "Checking USB, recording and verifying shutdown…"
-        } else {
-            "Checking recording and decoding frames…"
-        }
-        .into();
-        self.take = None;
-        self.texture = None;
-        self.play = None;
-        self.index = 0;
-        self.ready = false;
-        let root = self.root.clone();
-        let seconds = self.seconds;
-        let library = self.library.clone();
-        self.job = Some(thread::spawn(move || {
-            let file = match path {
-                Some(p) => p,
-                None => capture::usb(&root, &library, seconds, ir).map_err(|e| e.to_string())?,
-            };
-            let take = Take::open(&file).map_err(|e| e.to_string())?;
-            Ok((file, take))
-        }));
-    }
-    fn poll(&mut self, ctx: &Context) {
-        if let Some(task) = &self.building {
-            ctx.request_repaint_after(Duration::from_millis(30));
-            if task.is_finished() {
-                match self
-                    .building
-                    .take()
-                    .unwrap()
-                    .join()
-                    .unwrap_or_else(|_| Err("Stereo worker failed".into()))
-                {
-                    Ok(p) => {
-                        self.scene = Some(viewport::Scene::new(p));
-                        self.message.clear();
-                    }
-                    Err(e) => self.message = e,
-                }
-            }
-        }
-        if self.job.is_none() {
-            return;
-        }
-        if self.recording && ctx.input(|i| i.viewport().close_requested()) {
-            ctx.send_viewport_cmd(ViewportCommand::CancelClose);
-        }
-        ctx.request_repaint_after(Duration::from_millis(50));
-        if !self.job.as_ref().unwrap().is_finished() {
-            return;
-        }
-        match self
-            .job
-            .take()
-            .unwrap()
-            .join()
-            .unwrap_or_else(|_| Err("Worker stopped unexpectedly".into()))
-        {
-            Ok((p, t)) => {
-                self.files = library(&self.library);
-                if p.file_stem()
-                    .is_some_and(|s| s.to_string_lossy().starts_with("IR-"))
-                {
-                    self.index = t.cameras[0]
-                        .iter()
-                        .enumerate()
-                        .max_by_key(|(_, v)| {
-                            v.pixels
-                                .windows(2)
-                                .map(|p| u64::from(p[0].abs_diff(p[1])))
-                                .sum::<u64>()
-                        })
-                        .map_or(0, |x| x.0);
-                }
-                self.path = p;
-                self.take = Some(t);
-                self.message.clear();
-            }
-            Err(e) => {
-                self.message = if self.recording {
-                    format!("USB capture failed. Check scanner state before retrying. {e}")
-                } else {
-                    e
-                };
-            }
-        }
-        self.recording = false;
-    }
-    fn scan_panel(&mut self, ui: &mut Ui) {
-        if self.library.join(".dlspace").is_file() {
-            ui.strong(self.library.file_name().unwrap().to_string_lossy());
-        }
-        let count = self.project.takes.len();
-        ui.horizontal(|ui| {
-            ui.label(
-                RichText::new(format!("PROJECT   /   {count} takes"))
-                    .strong()
-                    .color(MINT),
-            );
-            if ui.small_button("New").clicked() {
-                self.project = project::Project::default();
-                self.ready = false;
-            }
-        });
-        ui.small("IR + white   /   40 fps");
-        ui.label("Capture duration");
-        use depthlab_usb::sdk::ScanLimit::*;
-        ui.horizontal(|ui| {
-            for limit in [Check, Short, Extended] {
-                if ui
-                    .selectable_value(&mut self.limit, limit, format!("{} s", limit as u64))
-                    .changed()
-                {
-                    self.ready = false;
-                }
-            }
-        });
-        if ui
-            .selectable_value(&mut self.limit, UntilStop, "Continuous")
-            .changed()
-        {
-            self.ready = false;
-        }
-        let continuous = self.limit == UntilStop;
-        if continuous {
-            self.lead = false;
-            self.key_start = true;
-            if ui
-                .checkbox(&mut self.timer_enabled, "Auto-stop timer")
-                .changed()
-            {
-                self.ready = false;
-            }
-            if self.timer_enabled {
-                if ui
-                    .add(
-                        DragValue::new(&mut self.timer_secs)
-                            .range(4..=u32::MAX as u64)
-                            .suffix(" seconds"),
-                    )
-                    .changed()
-                {
-                    self.ready = false;
-                }
-                ui.small(format!(
-                    "About {:.1} GB raw",
-                    (self.timer_secs + 2) as f64 * 0.16
-                ));
-            }
-            ui.small("Scan or Space stops and saves. About 9.6 GB/min.");
-            ui.checkbox(&mut self.continuous_guide, "Alternate Shift and Arc cues");
-            if self.continuous_guide {
-                ui.small("New movement every 30 s. Recording stays active.");
-            }
-        } else {
-            ui.small(format!(
-                "~{:.1} GB per take · Space stops",
-                (self.limit as u64 + 2) as f32 * 0.16
-            ));
-        }
-        ui.add(
-            Label::new(RichText::new(format!("Save in {}", self.library.display())).small())
-                .truncate(),
-        )
-        .on_hover_text(self.library.display().to_string());
-        if self.limit != Check {
-            ui.colored_label(
-                Color32::YELLOW,
-                "Experimental · verify the shorter run first.",
-            );
-        }
-        ui.collapsing("Reconstruction settings", |ui| {
-            ui.horizontal_wrapped(|ui| {
-                ui.label("Standard (mm)");
-                for v in [0.75, 1., 1.5] {
-                    ui.selectable_value(&mut self.project.voxel, v, format!("{v}"));
-                }
-            });
-            ui.add(Slider::new(&mut self.project.far, 150.0..=1000.).text("Far limit"));
-            ui.checkbox(&mut self.project.gyro, "Gyro hints on rebuild");
-        });
-        ui.separator();
-        ui.label("IR tracking");
-        let previous = (self.project.hybrid, self.project.auto);
-        let mut mode = previous;
-        ui.horizontal_wrapped(|ui| {
-            ui.selectable_value(&mut mode, (false, false), "Markerless");
-            ui.selectable_value(&mut mode, (true, true), "Auto");
-            ui.selectable_value(&mut mode, (true, false), "Marker assist");
-        });
-        if previous != mode {
-            (self.project.hybrid, self.project.auto) = mode;
-            self.project.preview = None;
-            self.ready = false;
-        }
-        if self.project.auto {
-            ui.small(
-                "Starts markerless. Consistent dots enable assistance. Single take recommended.",
-            );
-        } else if self.project.hybrid {
-            ui.small("Optional · keep five or more irregularly spaced dots visible. Marker refinement on Finish is single-take only.");
-        } else {
-            ui.collapsing("Tracking options", |ui| {
-                if ui
-                    .checkbox(&mut self.project.recovery, "Experimental sparse recovery")
-                    .changed()
-                {
-                    self.project.preview = None;
-                    self.ready = false;
-                }
-                ui.small("No dots needed. Keep corners and surfaces at different depths in view.");
-            });
-        }
-        ui.collapsing("Preview and sound", |ui| {
-            if !continuous {
-                if ui
-                    .checkbox(&mut self.lead, "Live preview before mapping")
-                    .changed()
-                {
-                    self.ready = false;
-                }
-                if self.lead {
-                    ui.small("Starts lights and saves raw data. Tap Scan to map within the timer.");
-                } else {
-                    ui.checkbox(&mut self.key_start, "Prepare before Scan tap");
-                }
-            }
-            ui.add_enabled(
-                self.project.preview.is_none(),
-                eframe::egui::Checkbox::new(
-                    &mut self.project.dense_preview,
-                    "Detailed live mesh · 1.5 mm",
-                ),
-            );
-            ui.checkbox(&mut self.sounds, "Tracking sound alerts");
-        });
-        let eligible = !self.project.hybrid && !self.project.auto;
-        ui.add_enabled(eligible && count<=1,Checkbox::new(&mut self.detail_finish,"Full detail / 0.38 mm"))
-            .on_hover_text("One markerless take with color and IMU, up to 7,200 pose rows. Requires Python and several GB of scratch space. Standard mesh is retained.");
-        ui.small(if !eligible || count > 1 {
-            "Full detail requires one markerless take."
-        } else if !self.detail_finish {
-            "Stop to save. Use Finish to rebuild."
-        } else if count == 1 {
-            "Finish rebuilds full detail. Appending switches to standard."
-        } else {
-            "Auto-build after stop. Up to 7,200 pairs. Allow several GB of scratch space."
-        });
-        ui.separator();
-        ui.small(
-            "Scan starts when ready. Tap again to stop. + / \u{2212} adjusts stereo exposure.",
-        );
-        let guided = !self.lead && self.limit as u64 == 30;
-        if guided {
-            use live::DetailGuide::*;
-            ui.horizontal(|ui| {
-                ui.selectable_value(&mut self.detail_guide, Standard, "Standard");
-                ui.selectable_value(&mut self.detail_guide, Shift, "Shift");
-                ui.selectable_value(&mut self.detail_guide, Arc, "Arc");
-            });
-            if self.detail_guide == Standard {
-                ui.checkbox(&mut self.sweep, "Guide 30 s validation sweep");
-            }
-        }
-        ui.small("IR + white. Matte target, clear path. Stay behind scanner.");
-        ui.checkbox(
-            &mut self.ready,
-            "EXStar closed, vents clear, fan audible. I’m monitoring.",
-        );
-        let title = match (self.key_start, count) {
-            _ if self.lead => "Start lit preview",
-            (true, 0) => "Prepare scanner",
-            (true, _) => "Prepare to resume",
-            (false, 0) => "Start scan",
-            _ => "Resume scan",
-        };
-        if ui
-            .add_enabled(
-                self.ready && count < 16,
-                Button::new(RichText::new(title).strong().color(Color32::BLACK))
-                    .fill(MINT)
-                    .min_size(vec2(204., 36.)),
-            )
-            .clicked()
-        {
-            self.ready = false;
-            self.play = None;
-            let mut run = live::Live::start_in(
-                self.root.clone(),
-                live::Source::Usb(depthlab_usb::sdk::DepthMode::RapidFill(self.limit)),
-                (continuous && self.continuous_guide)
-                    || (guided && (self.sweep || self.detail_guide != live::DetailGuide::Standard)),
-                self.project.clone(),
-                live::Options {
-                    playback_only: false,
-                    detail: self.detail_finish && eligible && count == 0,
-                    key: self.key_start && !self.lead,
-                    feedback: self.sounds,
-                    lead: self.lead,
-                    timer: if continuous && self.timer_enabled {
-                        self.timer_secs
-                    } else {
-                        0
-                    },
-                    dir: self.library.clone(),
-                },
-            );
-            run.detail_guide = self.detail_guide;
-            self.live = Some(run);
-        }
-        if !self.project.takes.is_empty() {
-            if ui.button("Finish and rebuild").clicked() {
-                self.rebuild();
-            }
-            ui.small(if self.project.preview.is_some() {
-                "Previous view retained · resume near it. Finish rebuilds all takes."
-            } else {
-                "Resume near the previous view. Finish aligns the saved takes."
-            });
-        }
-    }
-    fn sidebar(&mut self, ui: &mut Ui) {
-        ui.set_width(222.);
-        if self.meshes.visible {
-            self.meshes.side(ui, &self.library);
-            return;
-        }
-        if !self.tools {
-            self.scan_panel(ui);
-            return;
-        }
-        ui.label(RichText::new("RECORDINGS").strong().color(MUTED));
-        ui.add_space(6.);
-        let mut chosen = None;
-        ScrollArea::vertical()
-            .max_height((ui.available_height() - 510.).max(75.))
-            .show(ui, |ui| {
-                for file in &self.files {
-                    let label = file.file_stem().unwrap().to_string_lossy();
-                    if ui
-                        .add_sized(
-                            [205., 31.],
-                            Button::selectable(
-                                self.take.is_some() && self.path == *file,
-                                label.as_ref(),
-                            ),
-                        )
-                        .clicked()
-                    {
-                        chosen = Some(file.clone());
-                    }
-                }
-            });
-        if let Some(file) = chosen {
-            self.ready = false;
-            self.start(Some(file))
-        }
-        if ui.small_button("Refresh library").clicked() {
-            self.files = library(&self.library);
-        }
-        ui.add_space(6.);
-        ui.separator();
-        ui.add_space(4.);
-        ui.label(RichText::new("USB CAPTURE").strong().color(MUTED));
-        if ui
-            .checkbox(&mut self.ir, "IR snapshot · brief dot pattern")
-            .changed()
-        {
-            self.ready = false;
-            self.seconds = 3;
-            self.rapid = false;
-            self.short_ir = false;
-            self.sweep = false;
-        }
-        if self.ir {
-            if ui
-                .checkbox(&mut self.rapid, "Record + mesh · 40 fps · 4 s IR")
-                .changed()
-            {
-                self.ready = false;
-            }
-            if self.rapid
-                && ui
-                    .checkbox(&mut self.short_ir, "Short exposure · 650")
-                    .changed()
-            {
-                self.ready = false;
-            }
-            if self.rapid
-                && ui
-                    .checkbox(&mut self.sweep, "Guide a slow depth sweep")
-                    .changed()
-            {
-                self.ready = false;
-            }
-            ui.label("Matte target. Clear light path. Stay behind scanner.");
-        } else {
-            ui.label("Ambient light  /  IMU on");
-            ui.horizontal(|ui| {
-                for s in [3, 5] {
-                    ui.selectable_value(&mut self.seconds, s, format!("{s} seconds"));
-                }
-            });
-            ui.add_space(6.);
-            ui.label(format!(
-                "Allow about {} MB. Stops automatically.",
-                self.seconds * 150
-            ));
-        }
-        use depthlab_usb::sdk::DepthMode::*;
-        if !self.ir {
-            ui.label("Live only · mono exposure");
-            ui.horizontal(|ui| {
-                for (mode, label) in [
-                    (AmbientShort, "650"),
-                    (Ambient, "2000"),
-                    (AmbientLong, "4000"),
-                ] {
-                    if ui.selectable_value(&mut self.mode, mode, label).changed() {
-                        self.ready = false;
-                    }
-                }
-            });
-        }
-        ui.checkbox(
-            &mut self.ready,
-            "EXStar closed, vents clear, fan audible. I’m monitoring.",
-        );
-        ui.add_space(6.);
-        if ui
-            .add_enabled(
-                self.ready,
-                Button::new(
-                    RichText::new(if self.ir {
-                        "Capture IR burst"
-                    } else {
-                        "Record USB take"
-                    })
-                    .strong()
-                    .color(Color32::BLACK),
-                )
-                .fill(MINT)
-                .min_size(vec2(205., 36.)),
-            )
-            .clicked()
-        {
-            self.start(None);
-        }
-        if ui
-            .add_enabled(
-                self.ready,
-                Button::new(if self.ir {
-                    if self.rapid {
-                        "Scan + mesh · 4 s IR at 40 fps"
-                    } else {
-                        "Live 3D · one IR pulse"
-                    }
-                } else {
-                    "Live 3D · 15 s ambient"
-                }),
-            )
-            .clicked()
-        {
-            self.play = None;
-            self.ready = false;
-            let mode = if self.ir && self.rapid {
-                if self.short_ir {
-                    RapidShort
-                } else {
-                    RapidInfrared
-                }
-            } else if self.ir {
-                Infrared
-            } else {
-                self.mode
-            };
-            self.rapid = false;
-            self.ir = false;
-            self.live = Some(live::Live::start_in(
-                self.root.clone(),
-                live::Source::Usb(mode),
-                self.sweep && matches!(mode, RapidShort | RapidInfrared),
-                self.project.clone(),
-                live::Options {
-                    playback_only: false,
-                    detail: false,
-                    dir: self.library.clone(),
-                    key: false,
-                    feedback: false,
-                    lead: false,
-                    timer: 0,
-                },
-            ));
-        }
-        ui.small("Rapid records stereo + IMU (~1 GB) and builds a mesh.");
-    }
-    fn viewer(&mut self, ui: &mut Ui) {
-        if self.meshes.visible {
-            self.meshes.ui(ui);
-            return;
-        }
-        if let Some(live) = &mut self.live {
-            if live.ui(ui, &self.root) {
-                if let Some(project) = live.project() {
-                    self.project = project;
-                }
-                self.files = library(&self.library);
-                self.ready = false;
-                self.live = None;
-            }
-            return;
-        }
-        if self.take.is_none() {
-            self.empty(ui);
-            return;
-        }
-        let t = self.take.as_ref().unwrap();
-        if let Some(scene) = &mut self.scene {
-            let back = ui
-                .horizontal(|ui| {
-                    let b = ui.button("Camera review").clicked();
-                    ui.heading(format!(
-                        "Stereo cloud    /    Pair {}",
-                        t.cameras[self.channel][self.index].ordinal + 1
-                    ));
-                    b
-                })
-                .inner;
-            scene.ui(
-                ui,
-                &self.path.with_extension(format!(
-                    "pair-{}.ply",
-                    t.cameras[self.channel][self.index].ordinal + 1
-                )),
-            );
-            if back {
-                self.scene = None;
-            }
-            return;
-        }
-        if self.building.is_some() {
-            ui.spinner();
-            ui.label("Rectifying stereo and checking matches…");
-            return;
-        }
-        if !self.message.is_empty() {
-            ui.colored_label(Color32::LIGHT_RED, &self.message);
-        }
-        ui.horizontal(|ui| {
-            ui.heading(self.path.file_stem().unwrap().to_string_lossy().as_ref());
-            ui.colored_label(MINT, format!("  {}   /   Camera review", t.source));
-            if t.source != "Wi-Fi"
-                && self.channel < 2
-                && ui.button("Build 3D from stereo pair").clicked()
-            {
-                self.play = None;
-                self.message.clear();
-                let path = self.path.clone();
-                let root = self.root.clone();
-                let index = t.cameras[self.channel]
-                    [self.index.min(t.cameras[self.channel].len() - 1)]
-                .ordinal;
-                self.building = Some(thread::spawn(move || {
-                    depth::cloud(&root, &path, index).map_err(|e| e.to_string())
-                }));
-            }
-        });
-        ui.add_space(8.);
-        ui.horizontal(|ui| {
-            for (i, name) in ["Left", "Right", "Texture"].iter().enumerate() {
-                if ui.selectable_value(&mut self.channel, i, *name).changed() {
-                    self.texture = None;
-                }
-            }
-            ui.separator();
-            if ui.checkbox(&mut self.contrast, "Auto contrast").changed() {
-                self.texture = None;
-            }
-            if matches!(t.source.as_str(), "USB legacy" | "USB Rapid")
-                && ui.button("Track + mesh · GPU").clicked()
-            {
-                self.play = None;
-                self.ready = false;
-                let mut project = self.project.clone();
-                project.takes.clear();
-                self.live = Some(live::Live::start_with_guide(
-                    self.root.clone(),
-                    live::Source::Replay(self.path.clone()),
-                    false,
-                    project,
-                    false,
-                    false,
-                    false,
-                ));
-            }
-        });
-        let views = &t.cameras[self.channel];
-        let end = views.len() - 1;
-        if t.stride[self.channel] > 1 {
-            ui.small(format!(
-                "Previewing every {} frames · reconstruction uses original recording",
-                t.stride[self.channel]
-            ));
-        }
-        self.index = self.index.min(end);
-        if let Some(at) = self.play {
-            ui.ctx().request_repaint_after(Duration::from_millis(15));
-            let delay = views
-                .get(self.index + 1)
-                .map_or(500, |v| v.tick.wrapping_sub(views[self.index].tick));
-            if at.elapsed() >= Duration::from_micros(100 * u64::from(delay.clamp(10, 10000))) {
-                self.index = (self.index + 1) % views.len();
-                self.play = Some(Instant::now());
-                self.texture = None;
-            }
-        }
-        let v = &views[self.index];
-        let tex = self.texture.get_or_insert_with(|| {
-            let mut pixels = v.pixels.clone();
-            if self.contrast {
-                let mut hist = [0usize; 256];
-                for &x in &pixels {
-                    hist[x as usize] += 1;
-                }
-                let mut n = 0;
-                let white = hist
-                    .iter()
-                    .position(|x| {
-                        n += x;
-                        n * 100 >= pixels.len() * 99
-                    })
-                    .unwrap_or(255)
-                    .max(5);
-                for x in &mut pixels {
-                    *x = (*x as usize * 235 / white).min(255) as u8;
-                }
-            }
-            ui.ctx().load_texture(
-                "camera",
-                ColorImage::from_gray(v.size, &pixels),
-                TextureOptions::LINEAR,
-            )
-        });
-        ui.add_space(8.);
-        let area = ui.available_size();
-        let (rect, _) =
-            ui.allocate_exact_size(vec2(area.x, (area.y - 138.).max(100.)), Sense::hover());
-        let size = tex.size_vec2();
-        let ratio = (rect.width() / size.x).min(rect.height() / size.y);
-        ui.painter()
-            .rect_filled(rect, 6., Color32::from_rgb(9, 14, 20));
-        ui.painter().image(
-            tex.id(),
-            Rect::from_center_size(rect.center(), size * ratio),
-            Rect::from_min_max(Pos2::ZERO, pos2(1., 1.)),
-            Color32::WHITE,
-        );
-        ui.add_space(6.);
-        ui.horizontal(|ui| {
-            if ui
-                .button(if self.play.is_some() { "Pause" } else { "Play" })
-                .clicked()
-            {
-                self.play = if self.play.is_some() {
-                    None
-                } else {
-                    Some(Instant::now())
-                };
-            }
-            ui.spacing_mut().slider_width = (ui.available_width() - 160.).max(60.);
-            if ui
-                .add(Slider::new(&mut self.index, 0..=end).show_value(false))
-                .changed()
-            {
-                self.play = None;
-                self.texture = None;
-            }
-            ui.monospace(format!("{} / {}", v.ordinal + 1, t.counts[self.channel]));
-        });
-        ui.colored_label(
-            MUTED,
-            format!(
-                "Frame {}    /    tick {}    /    {} timing outliers",
-                v.id, v.tick, t.timing
-            ),
-        );
-        ui.separator();
-        ui.horizontal_wrapped(|ui| {
-            ui.label(format!(
-                "Frames   {} L   /   {} R   /   {} T",
-                t.counts[0], t.counts[1], t.counts[2]
-            ));
-            if let (Some(cpu), Some(fan)) = (t.cpu, t.fan) {
-                ui.label(format!(
-                    "    {} IMU samples     ·     Final CPU {} °C     ·     Fan target {}",
-                    t.imu, cpu, fan
-                ));
-            }
-        });
-        ui.small(format!("Partial tail {} bytes.", t.tail));
-    }
-}
 impl eframe::App for Studio {
     fn on_exit(&mut self, gl: Option<&eframe::glow::Context>) {
         if let Some(gl) = gl {
@@ -992,27 +247,16 @@ impl eframe::App for Studio {
         }
     }
     fn ui(&mut self, ui: &mut Ui, _: &mut eframe::Frame) {
-        self.poll(ui.ctx());
-        if !self.home.locked()
-            && !self.home.visible
-            && self.live.is_none()
-            && self.job.is_none()
-            && self.building.is_none()
-            && let Some(p) =
-                ui.input(|i| i.raw.dropped_files.first().map(|f| f.path().to_path_buf()))
-            && p.extension().is_some_and(|e| e.eq_ignore_ascii_case("ply"))
-        {
-            self.ready = false;
-            self.play = None;
-            self.browsing = false;
-            self.meshes.refresh(&self.library);
-            self.meshes.open(p);
-        }
         *ui.visuals_mut() = Visuals::dark();
         ui.visuals_mut().override_text_color = Some(Color32::from_rgb(230, 238, 246));
         ui.spacing_mut().item_spacing = vec2(9., 8.);
         ui.visuals_mut().selection.bg_fill = Color32::from_rgb(24, 97, 89);
-        ui.spacing_mut().button_padding = vec2(9., 5.);
+        ui.spacing_mut().button_padding = vec2(10., 6.);
+        ui.visuals_mut().extreme_bg_color = Color32::from_rgb(11, 18, 26);
+        ui.visuals_mut().widgets.inactive.bg_fill = Color32::from_rgb(50, 67, 83);
+        ui.visuals_mut().widgets.hovered.bg_fill = Color32::from_rgb(45, 96, 104);
+        ui.visuals_mut().widgets.hovered.bg_stroke = Stroke::new(1., MINT);
+        ui.visuals_mut().selection.stroke = Stroke::new(2., MINT);
         ui.visuals_mut().widgets.inactive.weak_bg_fill = Color32::from_rgb(40, 53, 66);
         ui.visuals_mut().widgets.hovered.weak_bg_fill = Color32::from_rgb(47, 70, 84);
         Frame::NONE

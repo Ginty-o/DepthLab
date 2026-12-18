@@ -70,6 +70,7 @@ pub fn stages(root: &Path, recipe: &Path, out: &Path, seconds: &[String]) -> Res
         .map(|s| s.parse())
         .collect::<std::result::Result<_, _>>()?;
     if project.takes.len() != 1
+        || project.layout.is_some()
         || project.hybrid
         || project.auto
         || times.is_empty()
@@ -225,7 +226,8 @@ fn replay_with_stages(
             }
             let planes = model.prepare(&p.left.data, &p.right.data)?;
             // Match the live Rapid pose solver. Reserve detailed stereo for fusion.
-            let live_depth = (!hybrid || project.auto) && window.start >= 35;
+            let live_depth =
+                project.layout.is_none() && (!hybrid || project.auto) && window.start >= 35;
             let mut pts = if live_depth {
                 if pose_gpu.is_none() {
                     pose_gpu = Some(Preview::with_slopes(true)?);
@@ -245,7 +247,10 @@ fn replay_with_stages(
                 let cloud = rectified(&model, &pts);
                 let t = p.left.tick;
                 let from = last.replace(t);
-                let fix = if hybrid && (!project.auto || journal.nav.assist.locked()) {
+                let fix = if let Some(layout) = &project.layout {
+                    let dots = depthlab_stereo::markers::rapid(&model, &p.left.data, &p.right.data);
+                    layout.solve(&dots, &mut tracker)
+                } else if hybrid && (!project.auto || journal.nav.assist.locked()) {
                     let rotation = from.map_or([0.; 3], |start| {
                         if journal.nav.assist.map().is_empty() {
                             gyro_step(&gyro, start, t)
@@ -296,7 +301,7 @@ fn replay_with_stages(
                         cloud.into_iter().filter(|p| p.z <= project.far).collect();
                     map.integrate(fix.pose, &filtered)?;
                 }
-            } else if tracker.accepted > 0 {
+            } else if tracker.accepted > 0 && project.layout.is_none() {
                 row = "lost,0,,,,,,,,".into();
                 if !hybrid || project.auto {
                     let spin = last.and_then(|t| zero.step(&gyro, t, p.left.tick));
@@ -446,7 +451,17 @@ fn replay_with_stages(
         map.include_all_views();
     }
     println!("final volume blocks {}", map.block_count());
-    let mesh = map.mesh(&model).without_collapsed_faces();
+    let mesh = if project.layout.is_some() {
+        map.world_mesh()
+    } else {
+        map.mesh(&model)
+    }
+    .without_collapsed_faces();
+    if project.layout.is_some() && mesh.faces.is_empty() {
+        return Err(
+            "No surface supported by fixed markers. Keep at least five markers visible.".into(),
+        );
+    }
     let msg = format!(
         "{} tracked / {} lost / {} excluded · {} triangles · {}",
         tracker.accepted,
@@ -461,7 +476,9 @@ fn replay_with_stages(
     largest.save(&out.with_extension("largest.ply"))?;
     super::depth::save_image(&mut render(largest), &out.with_extension("largest.png"))?;
     let mut scene = render(mesh);
-    scene.scanner_view(model.view(depthlab_stereo::tracking::Pose::identity()));
+    if project.layout.is_none() {
+        scene.scanner_view(model.view(depthlab_stereo::tracking::Pose::identity()));
+    }
     super::depth::save_image(&mut scene, &out.with_extension("png"))?;
     Ok((msg, scene))
 }

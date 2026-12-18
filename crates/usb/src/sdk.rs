@@ -270,6 +270,8 @@ fn gyro_history_survives_lag_and_rejects_overflow() {
 }
 #[derive(Default)]
 pub struct DepthControl {
+    // One pending edge per capture. Only the USB owner sends reports.
+    tracking_cue: std::sync::atomic::AtomicU8,
     pub exposure: crate::exposure::Controls,
     /// Optional operator deadline for an UntilStop take. Zero means manual stop.
     pub stop_after_secs: std::sync::atomic::AtomicU64,
@@ -299,6 +301,23 @@ pub struct DepthControl {
     progress: std::sync::atomic::AtomicUsize,
 }
 impl DepthControl {
+    pub fn tracking_alert(&self, locked: bool) {
+        self.tracking_cue.store(
+            if locked { 2 } else { 1 },
+            std::sync::atomic::Ordering::Release,
+        );
+    }
+    #[cfg(any(test, windows))]
+    pub(crate) fn take_tracking_alert(&self) -> Option<bool> {
+        match self
+            .tracking_cue
+            .swap(0, std::sync::atomic::Ordering::AcqRel)
+        {
+            1 => Some(false),
+            2 => Some(true),
+            _ => None,
+        }
+    }
     #[cfg(windows)]
     pub(crate) fn continuous_stop(&self, free: u64, elapsed: Option<std::time::Duration>) {
         use std::sync::atomic::Ordering::{Acquire, Release};
@@ -539,4 +558,17 @@ fn until_stop_respects_timer_disk_and_explicit_operator_pause() {
     let disk = DepthControl::default();
     disk.continuous_stop(crate::session::RESERVE - 1, None);
     assert!(disk.paused() && disk.disk_stop.load(Acquire));
+}
+
+#[test]
+fn tracking_cues_are_session_local_and_coalesced() {
+    let c = DepthControl::default();
+    assert_eq!(c.take_tracking_alert(), None);
+    c.tracking_alert(false);
+    assert_eq!(c.take_tracking_alert(), Some(false));
+    c.tracking_alert(false);
+    c.tracking_alert(true);
+    assert_eq!(DepthControl::default().take_tracking_alert(), None);
+    assert_eq!(c.take_tracking_alert(), Some(true));
+    assert_eq!(c.take_tracking_alert(), None);
 }

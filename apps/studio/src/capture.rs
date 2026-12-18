@@ -1,33 +1,6 @@
-//! One supervised ambient take. Reuse SDK cooling, idle and quiet checks.
-use depthlab_usb::{Result, session};
-use std::{
-    path::{Path, PathBuf},
-    process::Command,
-    time::{SystemTime, UNIX_EPOCH},
-};
-pub fn usb(root: &Path, library: &Path, seconds: u64, ir: bool) -> Result<PathBuf> {
-    if !matches!(seconds, 3 | 5) {
-        return Err("Choose 3 or 5 seconds".into());
-    }
-    guard_output(root, 6, library)?;
-    let stamp = SystemTime::now().duration_since(UNIX_EPOCH)?.as_millis();
-    if ir {
-        #[cfg(windows)]
-        {
-            let dir = library.join(format!("IR-{stamp}"));
-            depthlab_usb::optics::ir_pair_burst(&dir)?;
-            let dest = dir.with_extension("dlfr");
-            depthlab_usb::recording::import(std::fs::File::open(dir.join("ep83.bin"))?, &dest)?;
-            return Ok(dest);
-        }
-        #[cfg(not(windows))]
-        return Err("IR capture requires Windows".into());
-    }
-    let dest = library.join(format!("take-{stamp}.dlfr"));
-    session::record(session::Link::Usb, seconds, &dest)?.verify()?;
-    Ok(dest)
-}
-
+//! Preflight before acquiring a scanner for a continuous scan.
+use depthlab_usb::Result;
+use std::{path::Path, process::Command};
 pub fn guard_output(root: &Path, seconds: u64, output: &Path) -> Result<()> {
     let mut guard = Command::new("powershell.exe");
     #[cfg(windows)]
@@ -45,12 +18,4 @@ pub fn guard_output(root: &Path, seconds: u64, output: &Path) -> Result<()> {
         return Err(String::from_utf8_lossy(&output.stderr).to_string().into());
     }
     Ok(())
-}
-#[cfg(test)]
-mod tests {
-    use super::*;
-    #[test]
-    fn unsupported_duration_never_opens_device() {
-        assert!(usb(Path::new("."), Path::new("."), 6, false).is_err());
-    }
 }

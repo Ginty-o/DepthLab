@@ -420,11 +420,16 @@ impl Volume {
         }
         Mesh { vertices, faces }.compact()
     }
-    pub fn mesh(&self, model: &Model) -> Mesh {
+    /// Preserve supplied world coordinates when registration already used surveyed poses.
+    pub fn world_mesh(&self) -> Mesh {
         let mut mesh = self.extract();
         if self.eyes.is_some() {
             mesh = self.views.filter(mesh)
         }
+        mesh
+    }
+    pub fn mesh(&self, model: &Model) -> Mesh {
+        let mut mesh = self.world_mesh();
         let r = model.axes.cast::<f32>();
         for v in &mut mesh.vertices {
             *v = r * *v

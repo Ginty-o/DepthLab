@@ -31,6 +31,90 @@ pub fn name(p: &Path) -> String {
         .to_string_lossy()
         .into_owned()
 }
+pub fn save_title(p: &Path, title: &str) {
+    use std::io::Write;
+    if let Ok(mut file) = File::create_new(p.with_extension("title.txt")) {
+        let _ = file.write_all(title.as_bytes());
+    }
+}
+pub fn title(p: &Path) -> String {
+    let base = if p.file_name().is_some_and(|s| s == "scene.ply")
+        && p.parent()
+            .and_then(Path::extension)
+            .is_some_and(|s| s == "detail")
+    {
+        p.parent().unwrap()
+    } else {
+        p
+    };
+    let file = base.with_extension("title.txt");
+    if file.metadata().is_ok_and(|m| m.is_file() && m.len() <= 256)
+        && let Ok(title) = fs::read_to_string(file)
+        && !title.trim().is_empty()
+        && !title.chars().any(char::is_control)
+    {
+        return title;
+    }
+    let stem = base.file_stem().unwrap_or_default().to_string_lossy();
+    if let Some((prefix, n)) = stem.split_once('-')
+        && let Ok(epoch) = n.parse::<u64>()
+        && (1_000_000_000_000..4_100_000_000_000).contains(&epoch)
+    {
+        let label = match prefix {
+            "Laser" => "Laser scan",
+            "IR" | "preview" => "IR scan",
+            "Assembly" => "Assembly",
+            _ => return stem.into_owned(),
+        };
+        let secs = epoch / 1000;
+        let mut days = secs / 86400;
+        for year in 1970..2100 {
+            let feb = if year % 4 == 0 { 29 } else { 28 };
+            for (month, n) in [31, feb, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31]
+                .into_iter()
+                .enumerate()
+            {
+                if days < n {
+                    return format!(
+                        "{label}   /   {year}-{:02}-{:02}   {:02}:{:02}:{:02} UTC",
+                        month + 1,
+                        days + 1,
+                        secs / 3600 % 24,
+                        secs / 60 % 60,
+                        secs % 60
+                    );
+                }
+                days -= n;
+            }
+        }
+    }
+    stem.into_owned()
+}
+pub fn next_name(dir: &Path) -> String {
+    let used: std::collections::HashSet<_> = fs::read_dir(dir)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter(|e| e.path().extension().is_some_and(|x| x == "dlproj"))
+        .map(|e| title(&e.path()))
+        .collect();
+    (1..)
+        .map(|i| format!("Scan {i:02}"))
+        .find(|s| !used.contains(s))
+        .unwrap()
+}
+pub fn surface(p: &Path) -> bool {
+    let stem = name(p);
+    ![
+        ".largest",
+        ".consistent",
+        ".smooth",
+        ".object",
+        ".corrected",
+    ]
+    .iter()
+    .any(|s| stem.ends_with(s))
+}
 pub fn choices(dir: &Path) -> Vec<PathBuf> {
     let mut list: Vec<_> = fs::read_dir(dir)
         .into_iter()
@@ -43,7 +127,7 @@ pub fn choices(dir: &Path) -> Vec<PathBuf> {
                 let q = p.join("scene.ply");
                 return q.is_file().then_some(q);
             }
-            (k.is_file() && p.extension()? == "ply" && !name(&p).ends_with(".largest")).then_some(p)
+            (k.is_file() && p.extension()? == "ply" && surface(&p)).then_some(p)
         })
         .collect();
     list.sort_by_key(|p| std::cmp::Reverse(p.metadata().and_then(|m| m.modified()).ok()));
@@ -146,6 +230,7 @@ pub fn import(input: &Path, dir: &Path, laser: bool) -> Result<PathBuf> {
         stamp()
     ));
     write(&mesh, &path)?;
+    save_title(&path, &name(input));
     thumbnail(mesh, &path);
     Ok(path)
 }
@@ -177,6 +262,8 @@ mod tests {
         fs::write(&stl, &b[..129]).unwrap();
         assert!(import(&stl, &folder, true).is_err());
         for f in [
+            a.with_extension("title.txt"),
+            copy.with_extension("title.txt"),
             a.with_extension("png"),
             copy.with_extension("png"),
             a,

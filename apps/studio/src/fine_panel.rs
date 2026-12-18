@@ -41,6 +41,9 @@ fn bounds([a, b]: [[f32; 3]; 2]) -> Region {
     }
 }
 impl Panel {
+    pub fn busy(&self) -> bool {
+        self.job.is_some()
+    }
     pub fn new(take: PathBuf, poses: PathBuf, picks: [[f32; 3]; 2]) -> Self {
         let colors = std::fs::read_to_string(&poses)
             .map(|text| super::fine::texture_ids(&text))

@@ -1,38 +1,33 @@
 # DepthLab Studio · Acquisition and review
 
-## E156 / Home
+## E157 / From project to mesh
 
-Click the logo to return to [Home and multi-scan projects](home.md). This is the default start page. The USB and calibration actions, saved-surface alignment, import restrictions and storage tradeoffs are covered there.
+Build from the repository with `cargo build --release --workspace --locked`. Launch `target/release/depthlab-studio.exe`. Only one Studio instance can use the scanner. The CLI remains the default Cargo target.
 
-## E155 / Scan, process and compare
+1. **Choose a project.** Create one or open an existing one. The header follows the current project and scan. Select the project name to return to that project, or the logo for all projects. The separate **Earlier scans** list holds older standalone recordings. [Home](home.md) covers storage, calibration, USB checks, imported meshes and alignment.
+2. **New IR scan.** Enter a name or keep the next suggested one. Use **Markerless** for a textured, shaped scene. Use **Marker assist** for extra dots without a surveyed layout. An imported [fixed marker setup](home.md#fixed-marker-setup) becomes the project default. Choosing a different mode gives the scan its own origin.
+3. **Prepare scanner.** Close EXStar and other Studio instances. Use SuperSpeed USB. Stay behind the scanner with the target steady, the light path and reflections clear and vents open. Confirm readiness. Wait for **Ready** and tap the center Scan button within 30 seconds. This is a start window. Capture has no duration limit. Cancel while waiting if the scene changes.
+4. **Scan.** Move slowly with overlapping views. The time shown is elapsed. The scanner chirp signals stable tracking or recovery. A lower sound signals sustained loss. Bring the last tracked view back into sight. Keep five or more fixed markers in view when using that mode. Scanner sound alerts default on. Tap the physical or on-screen + and minus buttons to step stereo exposure through Low, Medium and High. Release between presses.
+5. **Finish.** Tap Scan again, click **Stop and build mesh** or press Space. Esc during capture also requests a stop and save. Monitor until both lights are off. Power off the scanner if illumination remains on. Storage and device checks can stop acquisition early. A disk-reserve stop prioritizes saving. Let processing finish or use the available cancellation control before leaving.
+6. **Review.** The live 1.5 mm preview is for positioning. Studio builds a standard mesh first (1 mm for a new scan). Eligible single markerless takes then run full detail automatically. This requires the local [detail dependencies](d39-40.md), color, IMU, verified motion and overlap, at most 7,200 pose rows and scratch space. Recording can run longer. If detail fails, the saved standard mesh remains available. Marker modes currently build standard only. Voxel spacing describes the grid. See [D41](d41.md) for accuracy evidence.
 
-Read the [workspace guide](ui.md) for navigation, orbit, editing, measurement, exports, project history and cancellation.
+### Working with the surface
 
-Build with `cargo build --release --locked -p depthlab-studio`. Use the regular depthlab-studio.exe. Offline detail requires Python and the local dependencies in [D39 and D40](d39-40.md). This workflow supersedes the E153 opt-in setting.
+Open **View mesh** on the matching scan. If both versions exist, compare **Standard** and **Full detail** (0.38 mm) from the same viewpoint. Each keeps its own edits. The viewer accepts up to 4 million vertices and 8 million triangles.
 
-- **Prepare.** In Scan, choose a duration or Continuous, select Markerless and leave Full detail / 0.38 mm checked for a new single take. Close vendor apps, use a clear path and stock cooling, confirm readiness and click Prepare scanner. The center key is armed for 30 seconds.
-- **Capture.** Tap center once to start. While mapping, tap again or press Space to stop and save. With a lit preview selected, center first enters mapping. Esc cancels a take. Keep monitoring the scanner until lights are off.
-- **Exposure.** Tap + or minus to step through 650, 2000 and 4000 raw stereo settings. Use the same controls on screen. Requests while armed wait until the stream settles. Release between actions. A held or double gesture changes one level. Mixed keys are ignored. Manual steps override experimental Auto. The per-take exposure.csv records commands against completed pair counts. It does not label individual images.
-- **Processing.** Live preview uses 2.5 mm voxels or 1.5 mm with Detailed live mesh. The standard mesh uses the selected pitch, 1 mm by default. Full detail starts after standard for one eligible markerless take, including on physical stop. The progress bar uses take counts for standard and weighted stages for detail. Time estimates can change. The standard mesh stays available during processing and on detail failure. Detail requires color, IMU, sufficient verified overlap and motion, up to 7,200 pose rows and several GB of scratch space. A static view or short test may fail the checks. Longer recording still works. For multiple takes choose Pause for another take, return to the project, resume and select Finish and rebuild. This uses standard reconstruction. A disk-reserve stop prioritizes saving.
-- **Review.** Switch Standard and Full detail at matching zoom and orientation. Copy the shown mesh path. Open Meshes to revisit results without replaying. Select a file, drop a PLY, paste a path or use `depthlab-studio.exe --view PATH.ply`. Saved pairs use NAME.ply and NAME.detail/scene.ply. The viewer accepts native DepthLab ASCII triangle meshes and D38 local mm meshes, up to 4 million vertices and 8 million triangles. Use Ice, Clay, Metal, Depth or Normals on GPU. The wheel zooms at the cursor. Saved surfaces keep their triangles during orbit. Use Front or F to restore upright orientation. Fine crop requires standard coordinates. Voxel pitch describes the reconstruction grid. See [D41](d41.md) for measurement results.
+- **Orbit** with a drag, pan with right drag, zoom with the wheel. **Front** or F resets the view. **Appearance** controls shading, lighting and wireframe.
+- **Trim** by clicking a connected part or dragging a box through all layers. Shift adds and Ctrl subtracts. Inspect with **Frame selection**, then **Keep only** or **Remove selected**. Undo and redo work in memory.
+- **Measure** using surface picks. Follow the prompts for distance, angle, diameter, offset or step. **Section** intersects the retained triangles with an axis-aligned plane. Export section segments to CSV.
+- **Save to project** creates a new layer after trimming. **Export** writes PLY, OBJ or STL in mm. Both use retained triangles, regardless of highlight or section clipping. Source geometry stays intact. Save each edited version you want to keep before leaving.
+- **Recording** on the scan row gives playback, rebuild and storage review when available. A new scan creates an independent layer. Use **Align surfaces** to combine existing geometry.
 
-For long USB IR Rapid takes see [Continuous](continuous.md). The 4, 12 and 30 second presets remain available. Use --library with an absolute directory to store new recordings and derivatives on a suitable volume.
+### Offline entry points
 
-See [stationary 3D](stereo.md) for the E90 IR snapshot, geometry and exports. The ambient control remains separate.
+Use `--library ABSOLUTE_DIRECTORY` to start at another root, `--view MESH.ply` for a single surface, `--playback TAKE.dlfr` for default tracking or `--playback SCAN.dlproj` for a single take with its recorded settings. `--rebuild-project SCAN.dlproj` starts offline processing. Keep the source checkout at the build location. No device is needed for review or replay.
 
-## Running the development build
+## Historical development notes
 
-From the DepthLab root on Windows, run the following commands.
-
-~~~powershell
-cargo build --workspace --release --locked --offline
-./target/release/depthlab-studio.exe --audit
-./target/release/depthlab-studio.exe
-~~~
-
-Studio expects the source checkout at its build location. Its library lists private local/*.dlfr files. Startup lists recordings in descending filename order without talking to the scanner. Choose another take, switch between the two mono views and texture luma, play using cached timestamp intervals or scrub. The display uses quarter-size grayscale images with optional contrast adjustment. Playback by frame number is for inspection. Use native ticks for alignment. The stacked wireless views use provisional top/bottom ordering. Never feed the preview cache into geometry.
-
-Ambient USB recording is available for a supervised 3 or 5 seconds, with the scanner at SuperSpeed and EXStar closed. It uses Windows PowerShell, the existing link guard and the release CLI. Confirm airflow, unobstructed vents and a stable target first. A fresh take is written to local/ with native packets and telemetry. The SDK checks idle, cooling, stop and quiet USB. Remain present until verification ends. The recording opens after completion. No optical commands, automatic reconnection or calibration writes. If shutdown is uncertain check the scanner before another take. The Studio capture button has not been exercised on hardware.
+The entries below describe earlier experiments. Use the E157 instructions above for current controls.
 
 ## E89 decision
 

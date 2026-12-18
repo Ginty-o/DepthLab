@@ -2,16 +2,22 @@
 
 ## Start a project
 
-Launch `depthlab-studio.exe` normally. Click the DepthLab logo or wordmark to return to Home. The active capture keeps its controls visible until it can release the scanner. During reconstruction you can browse and inspect saved results. Click the job status to return to Scan.
+Launch `depthlab-studio.exe`. **Projects** shows named projects, their latest status and the amount of raw storage. Use **Change folder** to select another existing library. **Earlier scans** opens older standalone scans separately. Neither choice moves files. Search filters the current list.
 
-**Projects** lists legacy recipes and new project folders in the selected library, most recently updated first. Search filters the list. Each row shows its status, available thumbnail and raw size. A named project's status follows the latest layer. Open it to see each scan. Raw sizes on separate recipe rows may refer to the same recording. Avoid adding those numbers. The Library tab has a per-folder total.
+1. Click **New project**, enter a unique name and click **Create project**, or use **Open project**. Only its scans, edited copies and assemblies appear inside. Click the logo to return home. Active work must finish first.
+2. Choose **New IR scan** for a fresh capture and follow the [scan controls](studio.md). Each scan gets a new recording and recipe. To reuse a surveyed setup, import it before the first scan.
+3. Choose **Import scan**, select IR or Laser line and supply a binary STL in mm or supported DepthLab triangle PLY. Use Browse, drop or paste a path. For an existing surface use **View mesh**, then **Export** and **Copy source path**. Import writes a new copy. The source label is operator-supplied. Studio captures IR directly. Laser-line passes require an existing mesh.
+4. Choose **Align surfaces** for independently processed layers. Only saved surfaces are needed.
 
-1. Select **New project**, enter a unique name and choose **Create project**. To change the storage root first, use **Library** and switch to an existing absolute folder.
-2. Choose **New IR scan** for an independent acquisition. Review the [scan controls](studio.md) before preparing. This starts a new take in a new recipe in the same folder. Existing project surfaces stay available.
-3. Alternatively choose **Import scan**, select IR or Laser line, and drop a binary STL in mm or a supported DepthLab triangle PLY. A typed or pasted full path also works. Studio writes a new mesh copy. For a previous project use **View mesh**, **Copy path**, then import that mesh into the named project.
-4. Choose **Align surfaces** for independently processed scans. This procedure needs saved meshes only. A pause and resume inside a single raw acquisition still uses the separate multi-take reconstruction path.
+Keep the folder with its `.dlspace` file together on a local filesystem that supports hard links. Older files need no migration.
 
-The project folder has an empty `.dlspace` marker. Keep all of its contents together. No migration of existing files is required. Imported geometry is labeled by the operator. A label does not validate the scanner mode. Studio acquires IR directly. Independent laser-line acquisition, line identification and triangulation are not implemented. Use an exported surface to bring a laser pass into the same project. Import requires a supported triangle mesh and currently uses a local filesystem supporting hard links.
+## Fixed marker setup
+
+Use **Marker setup** inside a project. Supply a UTF-8 CSV file up to 8 KiB with header `id,x_mm,y_mm,z_mm` followed by one row per measured marker center. For example, `A1,42.1,-8.5,0` describes one center. Use 5 to 16 distinct centers at least 6 mm apart. Each coordinate must be finite and within 10,000 mm of zero. Use unique short IDs made of ASCII letters, numbers, dashes, underscores or dots. Avoid regular grids, symmetry and near-collinear arrangements.
+
+Review the coordinates and choose **Save marker setup**. The saved project copy is `markers.csv`. **Fixed markers** now defaults on for new scans. Use the same survey in another project by importing that file. Start a new project if you move the markers. Historical scans carry their own coordinate snapshot. Importing a setup cannot place old scans retroactively.
+
+These stickers look identical to the cameras. Their IDs are labels for the survey. A single dot cannot determine a unique camera orientation or correspondence. Keep at least five recognizably arranged centers visible. Studio estimates each pose against the fixed coordinates and skips integration when the match fails. Return to a recognizable subset to continue. **Marker assist** uses unsurveyed dots and does not establish an absolute origin.
 
 ## Scanner and calibration
 
@@ -29,7 +35,7 @@ The landmark solve allows rotation and translation only. Optional refinement use
 
 ## Reclaim storage deliberately
 
-**Storage** beside an eligible single-take scan reviews its DLFR and all local recipes that reference it. The review lists retained files and raw bytes. Closing it without confirming changes nothing. Back up a take if you may need new calibration, tracking, fusion or detail processing. A scan stored elsewhere or a script outside the folder cannot be checked.
+**Recording** then **Review storage** on an eligible single-take scan reviews its DLFR and all local recipes that reference it. The review lists retained files and raw bytes. Closing it without confirming changes nothing. Back up a take if you may need new calibration, tracking, fusion or detail processing. A scan stored elsewhere or a script outside the folder cannot be checked.
 
 - The original raw file must be a regular Studio capture in this folder with a valid recording header. Studio rejects unreadable recipes, multi-take dependencies, incomplete stages and failed or cancelled jobs. A pre-history capture needs its original recipe, idle timing evidence, poses, preview and readable standard mesh. Detail folders need a final stage and readable scene.
 - Every dependent standard and detail surface is parsed and checked for usable faces. Successful parsing does not guarantee a correct or complete reconstruction. Inspect it first.

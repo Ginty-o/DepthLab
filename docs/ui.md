@@ -1,5 +1,7 @@
 # Studio workspace / E155
 
+> Historical controls. Follow the [current Studio workflow](studio.md) for project navigation, untimed capture, scanner feedback and mesh editing.
+
 Build with `cargo build --release --locked -p depthlab-studio`. Run `target/release/depthlab-studio.exe`. The CLI remains the default Cargo target. The review and replay steps below work with a disconnected scanner.
 
 ## UI1 / Find your work

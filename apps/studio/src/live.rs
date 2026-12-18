@@ -103,6 +103,7 @@ impl Pairer {
 }
 #[derive(Default)]
 struct Stats {
+    layout: Option<super::anchors::Layout>,
     stages: Vec<[Duration; 9]>,
     mirror: Option<std::fs::File>,
     burst: bool,
@@ -141,7 +142,7 @@ struct Stats {
     far: f32,
     rapid: bool,
     feedback: bool,
-    cue_lost: bool,
+    alerts: Alerts,
 
     building: bool,
     started: Option<Instant>,
@@ -218,14 +219,16 @@ fn process(
     let (tx, prepared) = mpsc::sync_channel(1);
     let auto = stats.lock().unwrap().auto;
     let hybrid = stats.lock().unwrap().hybrid && track;
+    let layout = stats.lock().unwrap().layout.clone();
+    let fixed = layout.is_some();
     let cpu = thread::spawn(move || -> std::result::Result<(), String> {
         let mut rectifier = depthlab_stereo::gpu::Rectifier::default();
         for pair in rx {
             let started = Instant::now();
-            let dots = hybrid.then(|| {
+            let dots = (hybrid || fixed).then(|| {
                 depthlab_stereo::markers::rapid(&model, &pair.left.data, &pair.right.data)
             });
-            let secondary = dots.as_ref().map(|_| {
+            let secondary = hybrid.then(|| {
                 depthlab_stereo::markers::oblique(&model, &pair.left.data, &pair.right.data)
             });
             let planes = rectifier
@@ -417,11 +420,14 @@ fn process(
         let backlogged = at.elapsed() > Duration::from_millis(75);
         let mut solved = received;
         let mut pose = None;
+        let mut matched = 0;
         if track && lit && pts.len() >= 4000 && median > 0. {
             let cloud = depthlab_stereo::tracking::rectified(&m, &pts);
             let gyro = control.recent_motion();
             let from = previous.replace(tick);
-            let mut fix = if hybrid && (!auto || nav.assist.locked()) {
+            let mut fix = if let Some(map) = &layout {
+                map.solve(dots.as_deref().unwrap_or_default(), &mut tracker)
+            } else if hybrid && (!auto || nav.assist.locked()) {
                 let hint = from.map_or([0.; 3], |t| {
                     if nav.assist.map().is_empty() {
                         super::scan::gyro_step(&gyro, t, tick)
@@ -460,6 +466,7 @@ fn process(
                     stable += 1;
                     accepted += 1;
                     pose = Some(f.pose);
+                    matched = f.support;
                     monitor.depth(tick, f.pose, &pts, tracker.constraint().0);
                     if (stable == 1 || accepted.is_multiple_of(if backlogged { 12 } else { 4 }))
                         && let Some(w) = worker.as_mut()
@@ -500,7 +507,9 @@ fn process(
             };
         }
         if lit && track && tracker.accepted > 0 && (pts.len() < 4000 || median <= 0.) {
-            if !hybrid || auto {
+            if fixed {
+                tracker.failures += 1;
+            } else if !hybrid || auto {
                 let spin = previous.and_then(|t| zero.step(&control.recent_motion(), t, tick));
                 if tracker.recovery_experiment && !hybrid && pts.len() >= 2500 && median > 0. {
                     tracker.sparse_hint(&depthlab_stereo::tracking::rectified(&m, &pts), spin)
@@ -546,7 +555,7 @@ fn process(
         let mut camera = None;
         if lit && track {
             trajectory.push(pose);
-            if !hybrid && id.is_multiple_of(if backlogged { 12 } else { 3 }) {
+            if !fixed && !hybrid && id.is_multiple_of(if backlogged { 12 } else { 3 }) {
                 camera = Some(super::navigation::camera(&m, &pts));
             }
         }
@@ -567,7 +576,13 @@ fn process(
             s.corrected += usize::from(estimate.obs.is_some());
             s.conflicts += usize::from(estimate.conflict);
             let (strength, axis) = tracker.constraint();
-            let quality = if estimate.blocked {
+            let quality = if fixed {
+                if pose.is_some() {
+                    format!("{matched} fixed markers matched")
+                } else {
+                    "Show 5 or more markers".into()
+                }
+            } else if estimate.blocked {
                 "paused · uncertain".to_owned()
             } else if estimate.measured.is_some() && estimate.obs.is_none() && estimate.count >= 3 {
                 format!("{} mapped · short recovery", estimate.count)
@@ -586,12 +601,16 @@ fn process(
             } else {
                 "no lock".into()
             };
-            let warning = if strength < 0.035 && !preview {
+            let warning = if !fixed && strength < 0.035 && !preview {
                 format!(" · weak {}", ["X", "Y", "Z"][axis])
             } else {
                 String::new()
             };
-            s.quality = format!("{} dots · {quality}{warning} · fill {fill}%", d.len());
+            s.quality = if fixed {
+                quality
+            } else {
+                format!("{} dots · {quality}{warning} · fill {fill}%", d.len())
+            };
         }
         if lit && track {
             if pose.is_some() {
@@ -599,7 +618,10 @@ fn process(
             } else if accepted > 0 {
                 misses += 1;
             }
-            if !hybrid && pose.is_some() && tracker.constraint().0 < 0.035 {
+            if fixed && pose.is_none() {
+                status = "Waiting for a unique marker match. Keep at least 5 in view.".into();
+            }
+            if !fixed && !hybrid && pose.is_some() && tracker.constraint().0 < 0.035 {
                 status.push_str(&format!(
                     " · weak {} axis",
                     ["X", "Y", "Z"][tracker.constraint().1]
@@ -618,7 +640,10 @@ fn process(
         if camera.is_some() {
             s.camera = camera;
         }
-        if stable == 1 && s.tracking.starts_with("Tracking lost") {
+        if stable == 1
+            && (s.tracking.starts_with("Tracking lost")
+                || s.tracking.starts_with("Waiting for a unique"))
+        {
             s.returns += 1;
         }
         s.tracked = accepted;
@@ -630,24 +655,13 @@ fn process(
         }
         s.lost = lost;
         if !status.is_empty() {
-            if misses >= 3 {
-                s.cue_lost = true;
-            }
-            if s.feedback && (misses == 3 || (stable == 1 && s.cue_lost)) {
-                #[cfg(windows)]
-                {
-                    #[link(name = "user32")]
-                    unsafe extern "system" {
-                        fn MessageBeep(sound: u32) -> i32;
-                    }
-                    // Standard asynchronous system cue, no volume or device changes.
-                    unsafe {
-                        MessageBeep(if misses > 0 { 48 } else { 64 });
-                    }
-                }
-            }
-            if stable == 1 {
-                s.cue_lost = false;
+            if s.feedback
+                && lit
+                && track
+                && control.active_ir.load(std::sync::atomic::Ordering::Acquire)
+                && let Some(locked) = s.alerts.transition(stable, misses)
+            {
+                control.tracking_alert(locked);
             }
             s.tracking = status;
         }
@@ -778,7 +792,11 @@ fn run(
     let (tx, rx) = mpsc::sync_channel(if complete { 2 } else { 32 });
     let (ready, wait) = mpsc::channel();
     let control = c.clone();
-    let (monitor, job) = if stats.lock().unwrap().rapid {
+    let monitor_relative = {
+        let s = stats.lock().unwrap();
+        s.rapid && s.layout.is_none()
+    };
+    let (monitor, job) = if monitor_relative {
         let state = stats.lock().unwrap();
         let (watch, job) = super::revisit::Monitor::start(
             Arc::new(super::depth::model(&root)?),
@@ -1307,82 +1325,57 @@ fn write_trace(stats: &Stats, path: &Path) -> Result<()> {
     out.flush()?;
     Ok(())
 }
-#[derive(Default, PartialEq, Clone, Copy)]
-pub enum DetailGuide {
-    #[default]
-    Standard,
-    Shift,
-    Arc,
+#[derive(Default)]
+struct Alerts {
+    locked: Option<bool>,
 }
-impl DetailGuide {
-    fn cue(self, second: u32) -> Option<&'static str> {
-        use DetailGuide::*;
-        Some(match (self, second) {
-            (Standard, _) => return None,
-            (_, 0..=4) => "Hold still · keep all four corners in view",
-            (Shift, 5..=9) => "Slide RIGHT slowly · 12 mm (½ inch)",
-            (Shift, 10..=14) => "Slide LEFT back to center",
-            (Shift, 15..=19) => "Slide UP slowly · 12 mm (½ inch)",
-            (Shift, 20..=24) => "Slide DOWN back to center",
-            (Arc, 5..=12) => "Small slow circle · 1 inch across",
-            (Arc, 13..=18) => "Arc left 1 inch · aim at center",
-            (Arc, 19..=24) => "Arc right past center 1 inch",
-            _ => "Return to start and hold",
-        })
+impl Alerts {
+    fn transition(&mut self, stable: usize, misses: usize) -> Option<bool> {
+        let next = if stable >= 4 {
+            true
+        } else if misses >= 4 && self.locked.is_some() {
+            false
+        } else {
+            return None;
+        };
+        if self.locked == Some(next) {
+            return None;
+        }
+        self.locked = Some(next);
+        Some(next)
     }
-}
-// Cues are display-only. Never stop the tracker or restart the optical session.
-fn continuous_cue(second: u64, deadline: u64) -> &'static str {
-    if deadline > 0 && deadline.saturating_sub(second) <= 5 {
-        return "Return to start and hold";
-    }
-    let guide = if second % 60 < 30 {
-        DetailGuide::Shift
-    } else {
-        DetailGuide::Arc
-    };
-    guide.cue((second % 30) as u32).unwrap()
 }
 #[test]
-fn continuous_cues_do_not_end_at_thirty_seconds() {
-    for at in [5, 65, 3605] {
-        assert!(continuous_cue(at, 0).contains("RIGHT"));
-        assert!(continuous_cue(at + 30, 0).contains("circle"));
+fn scanner_feedback_debounces_and_skips_startup_loss() {
+    let mut alerts = Alerts::default();
+    for (stable, misses, want) in [
+        (0, 8, None),
+        (1, 0, None),
+        (4, 0, Some(true)),
+        (20, 0, None),
+        (0, 2, None),
+        (0, 5, Some(false)),
+        (0, 8, None),
+        (4, 0, Some(true)),
+    ] {
+        assert_eq!(alerts.transition(stable, misses), want)
     }
-    assert!(continuous_cue(35, 39).contains("Return"));
-    assert!(continuous_cue(119, 120).contains("Return"));
-}
-#[test]
-fn detail_guides_are_bounded() {
-    use DetailGuide::*;
-    for guide in [Arc, Shift] {
-        assert!(guide.cue(4).unwrap().starts_with("Hold"));
-        assert!(guide.cue(25).unwrap().starts_with("Return"));
-        assert_ne!(guide.cue(5), guide.cue(15));
-    }
-    assert!(Standard.cue(5).is_none());
 }
 pub struct Options {
     pub detail: bool,
     pub playback_only: bool,
+    pub name: String,
     pub dir: PathBuf,
     pub key: bool,
     pub feedback: bool,
-    pub lead: bool,
-    pub timer: u64,
 }
 pub struct Live {
-    pub detail_guide: DetailGuide,
     crop: Option<super::fine_panel::Panel>,
     fused: Option<super::viewport::Scene>,
     inset: Option<eframe::egui::TextureHandle>,
     sensors: super::sensors::Panel,
     use_fused: bool,
-    corrected: Option<super::viewport::Scene>,
-    show_corrected: bool,
     isolation: String,
-    limit: u64,
-    sweep: bool,
     control: Arc<DepthControl>,
     stats: Shared,
     job: Option<thread::JoinHandle<std::result::Result<String, String>>>,
@@ -1447,17 +1440,18 @@ fn phase(
     "Preparing"
 }
 impl Live {
-    pub fn destination(&self) -> &std::path::Path {
-        &self.dest
-    }
-    pub fn source_label(&self) -> &str {
-        &self.source
+    pub fn edited(&self) -> bool {
+        self.scene
+            .iter()
+            .chain(&self.other_mesh)
+            .any(|s| s.edited())
     }
     pub fn running(&self) -> bool {
         self.job.is_some()
-    }
-    pub fn can_browse(&self) -> bool {
-        !self.running() || self.stats.lock().unwrap().building
+            || self
+                .crop
+                .as_ref()
+                .is_some_and(super::fine_panel::Panel::busy)
     }
     pub fn poll(&mut self) {
         if self.job.as_ref().is_some_and(|j| j.is_finished()) {
@@ -1499,59 +1493,21 @@ impl Live {
     pub fn project(&self) -> Option<super::project::Project> {
         self.stats.lock().unwrap().project.clone()
     }
-    pub fn start_with_guide(
-        root: PathBuf,
-        source: Source,
-        sweep: bool,
-        project: super::project::Project,
-        key: bool,
-        feedback: bool,
-        lead: bool,
-    ) -> Self {
-        let dir = match &source {
-            Source::Replay(p) => p.parent().map(Path::to_owned),
-            _ => None,
-        }
-        .unwrap_or_else(|| root.join("local"));
-        Self::start_in(
-            root,
-            source,
-            sweep,
-            project,
-            Options {
-                playback_only: false,
-                detail: false,
-                key,
-                feedback,
-                lead,
-                dir,
-                timer: 0,
-            },
-        )
-    }
     pub fn start_in(
         root: PathBuf,
         source: Source,
-        sweep: bool,
         mut project: super::project::Project,
         Options {
+            name,
             playback_only,
             detail,
             key,
             feedback,
-            lead,
             dir,
-            timer,
         }: Options,
     ) -> Self {
         let stats = Shared::default();
         let control = Arc::<DepthControl>::default();
-        control
-            .stop_after_secs
-            .store(timer, std::sync::atomic::Ordering::Release);
-        control
-            .preview_only
-            .store(lead, std::sync::atomic::Ordering::Release);
         let (c, s) = (control.clone(), stats.clone());
         let limit = match &source {
             Source::Usb(m) => m.session_seconds().saturating_sub(2),
@@ -1580,10 +1536,11 @@ impl Live {
             let mut s = stats.lock().unwrap();
             s.detail_requested = detail;
             s.show_sensors = true;
+            s.layout = project.layout.clone();
             s.hybrid = project.hybrid;
             s.recovery_experiment = project.recovery && !project.hybrid;
             s.auto = project.auto;
-            s.dense_preview = project.dense_preview;
+            s.dense_preview = project.dense_preview || playback_only;
             if rapid || matches!(source, Source::Replay(_)) {
                 s.far = project.far;
             }
@@ -1591,7 +1548,7 @@ impl Live {
                 control.exposure.enable();
                 s.preview = project.preview.take();
                 s.keep_preview = true;
-                s.timed_seconds = (!lead && limit > 0).then_some(limit as u32);
+                s.timed_seconds = (limit > 0).then_some(limit as u32);
             }
             s.rapid = rapid;
             s.detail_retry = (rapid || matches!(source, Source::Replay(_))) && !s.hybrid;
@@ -1610,7 +1567,7 @@ impl Live {
         let requests = super::processing::Requests::default();
         let r = requests.clone();
         let job = thread::spawn(move || {
-            let finish_only = replay && project.takes.contains(&path);
+            let finish_only = replay && !playback_only && project.takes.contains(&path);
             let mut result = if finish_only {
                 "Offline rebuild".to_owned()
             } else {
@@ -1633,15 +1590,13 @@ impl Live {
             if rapid && let Err(e) = write_trace(&s.lock().unwrap(), &log) {
                 result.push_str(&format!(" · CSV failed: {e}"));
             }
-            if lead && c.preview_only.load(std::sync::atomic::Ordering::Acquire) && !c.stopped() {
-                return Ok(format!("{result} · preview saved, no mapping requested"));
-            }
             if replay && playback_only {
                 return Ok(result);
             }
             if (rapid || replay) && !c.stopped() && path.exists() {
+                let save_only = c.disk_stop.load(std::sync::atomic::Ordering::Acquire);
                 let full = detail
-                    && !r.pause.load(std::sync::atomic::Ordering::Acquire)
+                    && project.layout.is_none()
                     && (rapid || finish_only)
                     && !project.hybrid
                     && !project.auto
@@ -1649,7 +1604,7 @@ impl Live {
                     && (project.takes.is_empty() || (finish_only && project.takes.len() == 1));
                 {
                     let mut state = s.lock().unwrap();
-                    state.building = !c.paused() || full;
+                    state.building = !save_only;
                     state.started = Some(Instant::now());
                     state.detail_requested = full;
                 }
@@ -1659,16 +1614,10 @@ impl Live {
                 }
                 let recipe = dest_mesh.with_extension("dlproj");
                 project.save(&recipe).map_err(|e| e.to_string())?;
+                super::layers::save_title(&recipe, &name);
                 s.lock().unwrap().project = Some(project.clone());
-                if c.paused() && !full {
-                    return Ok(format!(
-                        "{result} · Saved. Resume near this view or Finish to mesh.{}",
-                        if c.disk_stop.load(std::sync::atomic::Ordering::Acquire) {
-                            " Low disk space or space query failed."
-                        } else {
-                            ""
-                        }
-                    ));
+                if save_only {
+                    return Ok("Low disk space or free space unavailable. Recording saved. Free space and rebuild from the project.".into());
                 }
                 match super::scan::build_project(&root, &project, &dest_mesh, |take, n, total| {
                     s.lock().unwrap().standard_progress = Some((take, n, total));
@@ -1725,15 +1674,11 @@ impl Live {
         });
         Self {
             use_fused: true,
-            corrected: None,
-            show_corrected: false,
             isolation: String::new(),
             crop: None,
             fused: None,
             inset: None,
             sensors: Default::default(),
-            limit,
-            sweep,
             progress: None,
             requests,
             since: Instant::now(),
@@ -1741,7 +1686,6 @@ impl Live {
             offline: replay,
             other_mesh: None,
             showing_detail: false,
-            detail_guide: DetailGuide::Standard,
             control,
             stats,
             job: Some(job),
@@ -1767,14 +1711,9 @@ impl Live {
             ui.ctx().send_viewport_cmd(ViewportCommand::CancelClose);
         }
         let mut back = false;
-        let (building, requested, detail, dense) = {
+        let (building, requested, detail) = {
             let s = self.stats.lock().unwrap();
-            (
-                s.building,
-                s.detail_requested,
-                s.detail_building,
-                s.dense_preview,
-            )
+            (s.building, s.detail_requested, s.detail_building)
         };
         if active && building {
             let (standard, start, started_detail) = {
@@ -1785,262 +1724,133 @@ impl Live {
             progress.set_times(start, started_detail);
             progress.ui(ui, &self.dest, &self.requests, detail, requested, standard);
         }
-        ui.horizontal_wrapped(|ui| {
-            if !building || !active {
-                ui.heading(&self.source);
-            }
-            if active {
-                ui.ctx().request_repaint_after(Duration::from_millis(15));
-                if !building
-                    && self
-                        .control
-                        .stage
-                        .load(std::sync::atomic::Ordering::Acquire)
-                        != 5
-                    && (ui
-                        .button(if self.offline {
-                            "End replay / Esc"
-                        } else {
-                            "Cancel take / Esc"
-                        })
-                        .clicked()
-                        || closing
-                        || ui.input(|i| i.key_pressed(Key::Escape)))
-                {
-                    self.control.stop();
-                }
-                if self.control.stopped() {
-                    ui.label("Stopping…");
-                }
-            } else {
-                back = ui
-                    .button(if self.control.paused() && self.project().is_some() {
-                        "Back to resume or finish"
-                    } else {
-                        "Back to project"
-                    })
-                    .clicked();
-            }
-            if let Some((cpu, fan)) = self.control.cooling() {
-                ui.label(format!(
-                    "CPU {cpu} °C · peak {} °C   Fan target {fan}",
-                    self.control.peak_cpu()
-                ));
-                let ms = self
-                    .control
-                    .ir_ack_ms
-                    .load(std::sync::atomic::Ordering::Relaxed);
-                if ms > 0 {
-                    ui.label(format!("Lights off ACK · {ms} ms"));
-                }
-            }
-        });
-        let (label, pts, id, z, held) = {
+        use std::sync::atomic::Ordering::Acquire;
+        let (pts, id, z, held, tracking) = {
             let mut s = self.stats.lock().unwrap();
-            (s.label(), s.latest.take(), s.id, s.median, s.held)
+            (s.latest.take(), s.id, s.median, s.held, s.tracking.clone())
         };
-        let stage = self
-            .control
-            .stage
-            .load(std::sync::atomic::Ordering::Acquire);
-        let preparing = active
-            && self.source.starts_with("USB")
-            && self.stats.lock().unwrap().rapid
-            && stage < 4;
+        let stage = self.control.stage.load(Acquire);
+        let preparing = active && !self.offline && !building && stage < 4;
         let settling = active && !building && stage == 5;
-        if active
-            && self
-                .control
-                .armed
-                .load(std::sync::atomic::Ordering::Acquire)
-        {
-            ui.colored_label(super::MINT, "Ready · Tap Scan within 30 seconds");
-        } else if preparing {
-            ui.label(match stage {
-                1 => "Preparing GPU and checking USB ownership…",
-                2 => "Preparing scanner · lights off…",
-                3 => "Measuring ambient baseline…",
-                _ => "Preparing…",
-            });
-        } else if active && stage == 4 {
-            if let Some(start) = self.control.light_start.get() {
-                let t = start.elapsed().as_secs_f32();
-                if self.sweep && self.limit == 30 {
-                    let cue = self
-                        .detail_guide
-                        .cue(t as u32)
-                        .unwrap_or_else(|| match t as u32 {
-                            0..=2 => "Hold still",
-                            3..=9 => "Slide sideways 4–6 inches",
-                            10..=16 => "Slowly arc around the object",
-                            17..=22 => "Move closer, then back",
-                            23..=27
-                                if {
-                                    let s = self.stats.lock().unwrap();
-                                    s.hybrid && !s.auto
-                                } =>
-                            {
-                                "Pan to hide a few dots, then return"
-                            }
-                            23..=27 => "Pan slightly, keep a corner in view, then return",
-                            _ => "Return to start and hold",
-                        });
-                    ui.label(RichText::new(cue).size(22.).strong().color(super::MINT));
-                }
-                if self.limit == 0 {
-                    use std::sync::atomic::Ordering::Acquire;
-                    let deadline = self.control.stop_after_secs.load(Acquire);
-                    if self.sweep {
-                        let cue = continuous_cue(t as u64, deadline);
-                        ui.label(RichText::new(cue).size(22.).strong().color(super::MINT));
-                    }
-                    let end = if deadline > 0 {
-                        format!(" / {:02}:{:02}", deadline / 60, deadline % 60)
-                    } else {
-                        String::new()
-                    };
-                    let free = self.control.free_bytes.load(Acquire) as f64 / 1e9;
-                    ui.label(
-                        RichText::new(format!(
-                            "{:02}:{:02}{end}   ·   {free:.1} GB free   ·   Scan or Space to save",
-                            t as u64 / 60,
-                            t as u64 % 60
-                        ))
-                        .size(20.)
-                        .color(super::MINT),
-                    );
-                } else {
-                    ui.add(
-                        eframe::egui::ProgressBar::new(t / self.limit as f32).text(format!(
-                            "{t:.1} / {} s   ·   illuminated window",
-                            self.limit
-                        )),
-                    );
-                }
-            }
-            let fill = self
-                .control
-                .fill_ack
-                .load(std::sync::atomic::Ordering::Acquire);
-            ui.colored_label(
-                super::MINT,
-                if self
-                    .control
-                    .optical_response
-                    .load(std::sync::atomic::Ordering::Acquire)
-                {
-                    "IR + white · brightness rise on all three cameras"
-                } else if fill {
-                    "IR + white · commands acknowledged"
-                } else {
-                    "IR · command acknowledged"
-                },
-            );
-        } else if settling {
-            if self
-                .control
-                .ir_ack_ms
-                .load(std::sync::atomic::Ordering::Acquire)
-                > 0
-            {
-                ui.label("Lights off · checking shutdown and verifying the recording…");
-            } else {
-                ui.label("Checking scanner shutdown…");
-            }
-        }
-        let preview = self
-            .control
-            .preview_only
-            .load(std::sync::atomic::Ordering::Acquire);
-        if active
-            && stage == 4
-            && preview
-            && (ui.button("Start mapping · Scan / Space").clicked()
-                || ui.input(|i| i.key_pressed(Key::Space)))
-        {
-            self.control
-                .start_mapping
-                .store(true, std::sync::atomic::Ordering::Release);
-        }
-        ui.horizontal_wrapped(|ui|{
-        if active && !preview && !building && !settling && !self.control.paused()
-            && self.control.active_ir.load(std::sync::atomic::Ordering::Acquire)
-            && ui.button("Pause for another take").on_hover_text("Stop lights and save now. Resume or finish from the project. Multiple takes use standard reconstruction.").clicked(){
-                self.requests.pause.store(true,std::sync::atomic::Ordering::Release);
-                self.control.pause();
-        }
-        if active
-            && !preview
-            && self
-                .control
-                .active_ir
-                .load(std::sync::atomic::Ordering::Acquire)
-            && !self.control.paused()
-            && (ui
-                .button(if self.limit == 0 || requested {
-                    "Stop and save · Space / Scan"
-                } else {
-                    "Pause and save sweep · Space / Scan"
-                })
-                .clicked()
-                || ui.input(|i| i.key_pressed(Key::Space)))
-        {
-            self.control.pause();
-        }
-        });
-        if active
+        let scanning = active
+            && !self.offline
             && !building
             && !settling
-            && !self.control.paused()
-            && let Some((ack, request, mut auto)) = self.control.exposure.status()
-        {
+            && self.control.active_ir.load(Acquire);
+        if active {
+            ui.ctx().request_repaint_after(Duration::from_millis(15));
+        }
+        if active && !building {
+            let escape = closing || ui.input(|i| i.key_pressed(Key::Escape));
             ui.horizontal_wrapped(|ui| {
-                ui.label("Stereo exposure");
-                if ui.button("\u{2212}").clicked() {
-                    self.control.exposure.step(false);
-                }
-                ui.strong(format!("{request} raw"));
-                if ui.button("+").clicked() {
-                    self.control.exposure.step(true);
-                }
-                if ui.checkbox(&mut auto, "Auto (experimental)").changed() {
-                    self.control.exposure.automatic(auto);
-                }
-                if request != ack {
-                    ui.label(format!("Pending / last setting {ack}"));
+                if self.control.paused() || self.control.stopped() || settling {
+                    ui.spinner();
+                    ui.label(if self.control.ir_ack_ms.load(Acquire) > 0 {
+                        "Lights off. Checking the recording..."
+                    } else {
+                        "Stopping the scanner..."
+                    });
+                } else if scanning {
+                    if ui
+                        .add(
+                            Button::new(
+                                RichText::new("Stop and build mesh")
+                                    .strong()
+                                    .color(Color32::BLACK),
+                            )
+                            .fill(super::MINT)
+                            .min_size(vec2(184., 36.)),
+                        )
+                        .clicked()
+                        || escape
+                        || ui.input(|i| i.key_pressed(Key::Space))
+                    {
+                        self.control.pause();
+                    }
+                    if let Some(start) = self.control.light_start.get() {
+                        let t = start.elapsed().as_secs();
+                        ui.strong(format!("{:02}:{:02}", t / 60, t % 60));
+                    }
+                    ui.colored_label(super::MUTED, "Scan or Space to stop");
+                    if let Some((ack, request, _)) = self.control.exposure.status() {
+                        ui.separator();
+                        ui.label("Exposure");
+                        if ui
+                            .add_enabled(request > 650, Button::new("\u{2212}"))
+                            .clicked()
+                        {
+                            self.control.exposure.step(false);
+                        }
+                        ui.label(if ack != request {
+                            "Adjusting..."
+                        } else {
+                            match ack {
+                                650 => "Low",
+                                2000 => "Medium",
+                                _ => "High",
+                            }
+                        });
+                        if ui.add_enabled(request < 4000, Button::new("+")).clicked() {
+                            self.control.exposure.step(true);
+                        }
+                    }
+                    let free = self.control.free_bytes.load(Acquire) as f64 / 1e9;
+                    if free > 0. {
+                        ui.colored_label(super::MUTED, format!("{free:.1} GB free"));
+                    }
                 } else {
-                    ui.small("Scanner + / \u{2212} overrides Auto");
+                    if ui
+                        .button(if self.offline {
+                            "End replay"
+                        } else {
+                            "Cancel preparation"
+                        })
+                        .clicked()
+                        || escape
+                    {
+                        self.control.stop();
+                    }
+                    if self.control.armed.load(Acquire) {
+                        ui.label(
+                            RichText::new(
+                                "Ready   /   Press Scan on the scanner within 30 seconds",
+                            )
+                            .color(super::MINT)
+                            .strong()
+                            .size(18.),
+                        );
+                    } else if !self.offline {
+                        ui.spinner();
+                        ui.label(match stage {
+                            1 => "Checking USB connection...",
+                            2 => "Preparing cameras...",
+                            3 => "Checking room light...",
+                            _ => "Preparing scanner...",
+                        });
+                    }
                 }
             });
-        }
-        if active && self.control.paused() && !building && !settling {
-            ui.label("Stopping and saving · Wait for shutdown and recording verification.");
-        }
-        if self.sweep
-            && !matches!(self.limit, 0 | 30)
-            && active
-            && !self.stats.lock().unwrap().building
-        {
-            let n = self.stats.lock().unwrap().frames;
-            let cue = match n {
-                0..=41 => "Hold still",
-                42..=104 => "Slowly pull back 1–2 inches",
-                105..=171 => "Return to start",
-                _ => "Hold still until USB idle",
-            };
-            ui.label(RichText::new(cue).size(22.).strong().color(super::MINT));
-        }
-        if !building {
-            ui.label(label);
-        }
-        let tracking = self.stats.lock().unwrap().tracking.clone();
-        if active
-            && !preparing
-            && !settling
-            && !tracking.is_empty()
-            && !self.stats.lock().unwrap().building
-        {
-            ui.label(tracking);
+            if (scanning || self.offline) && !tracking.is_empty() {
+                let tracking = if tracking.starts_with("Tracking \u{b7}") {
+                    if tracking.contains("beyond far limit") {
+                        "Move closer to the object"
+                    } else {
+                        "Tracking"
+                    }
+                } else {
+                    tracking.as_str()
+                };
+                ui.colored_label(
+                    if tracking == "Tracking" {
+                        super::MINT
+                    } else {
+                        Color32::YELLOW
+                    },
+                    RichText::new(tracking).strong().size(17.),
+                );
+            }
+        } else if !active {
+            back = ui.button("Back to project").clicked();
         }
         if !self.status.is_empty() && self.requests.cancelled() && self.failed {
             ui.colored_label(
@@ -2052,20 +1862,27 @@ impl Live {
                 },
             );
         } else if !self.status.is_empty() {
-            if self.scene.as_ref().is_some_and(|s| !s.faces.is_empty()) {
-                if self.status.contains("Standard mesh retained") {
-                    ui.colored_label(
-                        Color32::YELLOW,
-                        "Detail checks failed. Standard mesh retained.",
-                    );
-                } else if self.other_mesh.is_some() {
-                    ui.colored_label(super::MINT, "Reconstruction complete");
-                }
-                ui.collapsing("Processing log", |ui| {
+            if self.failed || self.control.disk_stop.load(Acquire) {
+                let warning = if self.status.contains("Standard mesh retained") {
+                    "Detail processing stopped. Your standard mesh is saved."
+                } else if self.status.contains("Arm cancelled") {
+                    "Preparation cancelled or timed out. Return to your project to try again."
+                } else if self.status.contains("mesh error") {
+                    "Recording saved. Mesh reconstruction failed. Check the details before retrying."
+                } else if self.control.disk_stop.load(Acquire) {
+                    "Recording stopped for low disk space. Free space before rebuilding."
+                } else {
+                    self.status
+                        .lines()
+                        .next()
+                        .unwrap_or("The scan stopped. Check the scanner before restarting.")
+                };
+                ui.colored_label(Color32::YELLOW, warning);
+                ui.collapsing("Details", |ui| {
                     ui.label(&self.status);
                 });
-            } else {
-                ui.label(&self.status);
+            } else if self.dest.with_extension("ply").is_file() {
+                ui.colored_label(super::MINT, "Mesh saved to project");
             }
         }
         if let Some(pts) = pts {
@@ -2104,19 +1921,9 @@ impl Live {
                     .load_texture("instant depth", img, TextureOptions::NEAREST),
             );
         }
-        let (scene, count, revisions, err, (hits, total), withheld) = {
+        let (scene, err) = {
             let mut f = feed.lock().unwrap();
-            if let Some(snapshot) = f.corrected.take() {
-                self.corrected = Some(snapshot);
-            }
-            (
-                f.surface.take(),
-                f.frames,
-                f.revisions,
-                f.error.clone(),
-                f.overlap,
-                f.withheld,
-            )
+            (f.surface.take(), f.error.clone())
         };
         if let Some(surface) = scene {
             if let Some(old) = &mut self.fused {
@@ -2157,16 +1964,6 @@ impl Live {
                     ui.ctx().copy_text(file.display().to_string());
                 }
             });
-        } else if self.use_fused
-            && self.fused.is_some()
-            && (track.valid || building)
-            && !self.show_corrected
-        {
-            ui.small(if dense {
-                "Live preview  /  1.5 mm voxels"
-            } else {
-                "Live preview  /  2.5 mm voxels"
-            });
         }
         ui.horizontal_top(|ui| {
         if !final_mesh && (track.locked > 0 || self.inset.is_some() || (active&&!building&&!preparing&&!settling)) {
@@ -2186,7 +1983,7 @@ impl Live {
             if track.locked>0||self.inset.is_some(){
                 ui.vertical(|ui| {
                     ui.strong(if track.valid {
-                        "Last accepted pose"
+                        "Scanner view"
                     } else {
                         "Tracking interrupted"
                     });
@@ -2209,50 +2006,9 @@ impl Live {
                             revisit,
                         );
                     }
-                    let summary = self.stats.lock().unwrap().quality.clone();
-                    if summary.is_empty() {
-                        ui.small("Depth and camera path");
-                    } else {
-                        let color = if summary.contains("paused") || summary.contains("no lock") {
-                            Color32::LIGHT_RED
-                        } else if summary.contains("weak") || summary.contains("conflict") {
-                            Color32::YELLOW
-                        } else {
-                            Color32::LIGHT_GREEN
-                        };
-                        ui.colored_label(color, summary);
-                    }
-                    ui.label(format!(
-                        "{} poses · {} fused views · {revisions} updates",
-                        track.locked, count
-                    ));
-                    if !final_mesh && count > 0 {
-                        let score = hits as f32 / total.max(1) as f32;
-                        let (color, label) = if total < 160 {
-                            (Color32::GRAY, "Limited overlap".to_owned())
-                        } else {
-                            (
-                                if score < 0.67 {
-                                    Color32::YELLOW
-                                } else {
-                                    Color32::LIGHT_GREEN
-                                },
-                                format!("Map agreement {:.0}% of {total} samples", 100. * score),
-                            )
-                        };
-                        ui.small(label);
-                        ui.add(ProgressBar::new(if total<160{0.}else{score}).desired_height(4.).fill(color));
-                        ui.small(format!("{withheld} views withheld"));
-                    }
-                    if !final_mesh && self.fused.is_some() {
-                        ui.checkbox(&mut self.use_fused, "Live fused mesh");
-                        if self.corrected.is_some() && self.use_fused {
-                            ui.checkbox(
-                                &mut self.show_corrected,
-                                "Experimental · last corrected snapshot",
-                            );
-                        }
-                    }
+                    let summary=self.stats.lock().unwrap().quality.clone();
+                    if !summary.is_empty(){ui.colored_label(super::MUTED,summary);}
+                    if self.fused.is_some(){ui.checkbox(&mut self.use_fused,"Show live surface");}
                     if let Some(e) = err {
                         ui.colored_label(Color32::YELLOW, e);
                     }
@@ -2264,9 +2020,13 @@ impl Live {
             ui.separator();
         }
         ui.vertical(|ui|{
+        if !active && final_mesh && !self.edited(){
+        ui.collapsing("Additional processing",|ui|{
+        ui.small("These operations use the original mesh.");
         if !active
             && final_mesh
             && let Some(project) = self.project()
+            && project.layout.is_none()
             && !self.showing_detail
             && let [take] = project.takes.as_slice()
         {
@@ -2326,11 +2086,10 @@ impl Live {
         if !self.isolation.is_empty() {
             ui.small(&self.isolation);
         }
+        });}
         let show_mesh =
             self.use_fused && self.fused.is_some() && !final_mesh && (track.valid || building);
-        if let Some(scene) = if show_mesh && self.show_corrected && self.corrected.is_some() {
-            &mut self.corrected
-        } else if show_mesh {
+        if let Some(scene) = if show_mesh {
             &mut self.fused
         } else {
             &mut self.scene
@@ -2338,19 +2097,7 @@ impl Live {
             if !final_mesh && let Some(v) = view {
                 scene.scanner_view(v);
             }
-            if scene.faces.is_empty() && !settling && !preparing {
-                ui.colored_label(
-                    if held { Color32::YELLOW } else { super::MINT },
-                    format!(
-                        "{}Frame {id}   /   median Z {z:.1} native units",
-                        if held {
-                            "Low texture · holding last cloud · "
-                        } else {
-                            ""
-                        }
-                    ),
-                );
-            }
+            if held && active && !settling && !preparing && !building {ui.colored_label(Color32::YELLOW,"Low texture. Holding the last view.");}
             let start = Instant::now();
             if final_mesh {
                 let path = if self.showing_detail {
@@ -2360,7 +2107,7 @@ impl Live {
                 };
                 scene.inspect(ui, &path);
             } else {
-                scene.ui(ui, &self.dest.with_extension(format!("{id}.ply")));
+                scene.preview(ui, &self.dest.with_extension(format!("{id}.ply")));
             }
             let elapsed = start.elapsed();
             if active && let Ok(mut s) = self.stats.try_lock() {
@@ -2370,10 +2117,10 @@ impl Live {
         } else if building && active {
             ui.add_space(26.);
             ui.heading("Rebuilding from the recording");
-            ui.label("You can review saved surfaces in Meshes or Library while this runs.");
-            ui.small("Return to Scan for progress and cancellation.");
+            ui.label("Your mesh will open automatically when it is ready.");
+
         } else if preparing || settling {
-            ui.spinner();
+            ui.add_space(10.);
         } else if held || !active {
             ui.label(if active {
                 "Acquiring initial geometry · keep the target centered"
@@ -2386,7 +2133,7 @@ impl Live {
             });
         } else {
             ui.spinner();
-            ui.label("Preparing GPU and waiting for synchronized frames…");
+            ui.label("Waiting for the first view...");
         }
         });
         });

@@ -10,13 +10,12 @@ use std::{
 #[derive(Default)]
 pub struct Viewer {
     pub visible: bool,
-    entry: String,
     loaded: Option<(PathBuf, Scene)>,
     paired: Option<(PathBuf, Scene)>,
     counterpart: Option<PathBuf>,
     error: String,
+    title: String,
     job: Option<thread::JoinHandle<Result<(PathBuf, Scene), String>>>,
-    files: Vec<PathBuf>,
 }
 fn companion(path: &Path) -> Option<PathBuf> {
     if path.file_name()? == "scene.ply" && path.parent()?.extension().is_some_and(|x| x == "detail")
@@ -27,19 +26,6 @@ fn companion(path: &Path) -> Option<PathBuf> {
     }
 }
 
-fn catalog(dir: &Path) -> Vec<PathBuf> {
-    let mut files = Vec::new();
-    for item in std::fs::read_dir(dir).into_iter().flatten().flatten() {
-        let p = item.path();
-        if p.extension().is_some_and(|x| x == "detail") && p.join("scene.ply").is_file() {
-            files.push(p.join("scene.ply"));
-        } else if p.extension().is_some_and(|x| x == "ply") && p.is_file() {
-            files.push(p);
-        }
-    }
-    files.sort_unstable_by(|a, b| b.cmp(a));
-    files
-}
 impl Viewer {
     pub fn open(&mut self, p: PathBuf) {
         if self.job.is_some() {
@@ -47,7 +33,7 @@ impl Viewer {
         }
         self.visible = true;
         self.error.clear();
-        self.entry = p.display().to_string();
+
         if self.paired.as_ref().is_some_and(|(file, _)| *file == p) {
             let (p, scene) = self.paired.take().unwrap();
             self.install(p, scene);
@@ -70,59 +56,20 @@ impl Viewer {
         if let Some((_, prev)) = &self.paired {
             prev.copy_view(&mut scene);
         }
+        self.title = super::layers::title(&p);
         self.loaded = Some((p, scene));
     }
-    pub fn refresh(&mut self, dir: &Path) {
-        self.files = catalog(dir);
+    pub fn edited(&self) -> bool {
+        self.loaded
+            .iter()
+            .chain(&self.paired)
+            .any(|(_, s)| s.edited())
     }
-    pub fn side(&mut self, ui: &mut Ui, dir: &Path) {
-        ui.label(RichText::new("SAVED MESHES").strong().color(super::MINT));
-        ui.small("Drop a DepthLab mesh here or paste its PLY path.");
-        let input = ui.add(
-            TextEdit::singleline(&mut self.entry)
-                .desired_width(200.)
-                .hint_text("Path to .ply"),
-        );
-        let enter = input.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));
-        ui.horizontal(|ui| {
-            if ui
-                .add_enabled(
-                    self.job.is_none() && !self.entry.is_empty(),
-                    Button::new("Open mesh"),
-                )
-                .clicked()
-                || enter
-            {
-                self.open(self.entry.trim().trim_matches('"').into());
-            }
-            if ui.button("Refresh").clicked() {
-                self.refresh(dir);
-            }
-        });
-        ui.separator();
-        let mut next = None;
-        for p in &self.files {
-            let mut label = p.file_name().unwrap().to_string_lossy().to_string();
-            if label == "scene.ply" {
-                label = format!(
-                    "Full / {}",
-                    p.parent()
-                        .unwrap()
-                        .file_stem()
-                        .unwrap_or_default()
-                        .to_string_lossy()
-                );
-            }
-            if ui
-                .selectable_label(self.loaded.as_ref().is_some_and(|(a, _)| a == p), label)
-                .on_hover_text(p.display().to_string())
-                .clicked()
-            {
-                next = Some(p.clone());
-            }
-        }
-        if let Some(p) = next {
-            self.open(p);
+    pub fn name(&self) -> String {
+        if self.title.is_empty() {
+            "Mesh".into()
+        } else {
+            self.title.clone()
         }
     }
     pub fn ui(&mut self, ui: &mut Ui) {
@@ -151,7 +98,7 @@ impl Viewer {
                 ui.horizontal(|ui| {
                     ui.selectable_value(&mut show, false, "Standard");
                     ui.selectable_value(&mut show, true, "Full detail");
-                    ui.small("Same viewpoint");
+                    ui.small("Same viewpoint. Each version has its own edits.");
                 })
             });
             if old != show {
@@ -159,20 +106,12 @@ impl Viewer {
             }
         }
         if let Some((path, scene)) = &mut self.loaded {
-            ui.horizontal_wrapped(|ui| {
-                ui.heading(path.file_name().unwrap().to_string_lossy())
-                    .on_hover_text(path.display().to_string());
-                if ui.small_button("Copy path").clicked() {
-                    ui.ctx().copy_text(path.display().to_string());
-                }
-            });
             scene.inspect(ui, path);
         } else if self.job.is_none() {
             ui.add_space(70.);
             ui.vertical_centered(|ui| {
-                ui.heading("Inspect a reconstruction");
-                ui.label("Open a standard, full-detail or local DepthLab triangle mesh.");
-                ui.small("The original recording is optional.");
+                ui.heading("Mesh unavailable");
+                ui.label("Return to the project and choose a different surface or rebuild this recording.");
             });
         }
     }

@@ -1,66 +1,137 @@
-//! Desktop shell. Capture controls and scanner ownership always stay with the active run.
-use super::{
-    MINT, MUTED, PANEL, Studio,
-    catalog::{self, Action},
-    library, live,
-    project::Project,
-};
+//! A single visible context. Home > project > capture or one surface.
+use super::{MINT, MUTED, PANEL, Studio, anchors, layers, live, project::Project};
 use eframe::egui::*;
-use std::time::Duration;
+use std::{path::PathBuf, time::Duration};
 
+pub enum Offline {
+    Build(Project),
+    Replay(PathBuf),
+    Recorded(Project),
+}
+#[derive(Clone, Copy)]
+pub enum Leave {
+    Home,
+    Project,
+    Close,
+}
+#[derive(Default)]
+pub struct Setup {
+    name: String,
+    mode: usize,
+    layout: Option<anchors::Layout>,
+    error: String,
+}
+impl Setup {
+    pub fn new(folder: &std::path::Path) -> Self {
+        let mut setup = Self::default();
+        let file = folder.join(anchors::FILE);
+        if file.exists() {
+            match anchors::Layout::read(&file) {
+                Ok(layout) => {
+                    setup.layout = Some(layout);
+                    setup.mode = 2;
+                }
+                Err(e) => {
+                    setup.error = format!(
+                        "Cannot load fixed markers. {e} Choose another tracking mode or check markers.csv."
+                    );
+                    setup.mode = 2;
+                }
+            }
+        }
+        setup.name = layers::next_name(folder);
+        setup
+    }
+    fn project(&self) -> Option<Project> {
+        let mut p = Project {
+            dense_preview: true,
+            ..Default::default()
+        };
+        match self.mode {
+            0 => (),
+            1 => p.hybrid = true,
+            2 => p.layout = Some(self.layout.clone()?),
+            _ => return None,
+        }
+        Some(p)
+    }
+}
 impl Studio {
-    pub(super) fn switch(&mut self, tab: usize) {
-        self.home.visible = tab == 4;
-        if self.home.visible {
-            self.home.enter(&self.library);
-        } else {
-            self.home.leave();
-        }
+    pub fn offline(&mut self, action: Offline) {
+        let (file, p, playback_only) = match action {
+            Offline::Build(p) => (p.takes.last().unwrap().clone(), p, false),
+            Offline::Recorded(p) => (p.takes[0].clone(), p, true),
+            Offline::Replay(path) => (path, Project::default(), true),
+        };
         self.ready = false;
-        self.play = None;
-        self.tools = tab == 3;
-        self.meshes.visible = tab == 1;
-        self.browsing = tab == 2;
-        if self.meshes.visible {
-            self.meshes.refresh(&self.library);
+        self.home.visible = false;
+        self.setup.name = layers::title(&file);
+        if playback_only {
+            self.setup.name.push_str(" / Replay");
         }
-        if self.browsing {
-            self.catalog.refresh(&self.library);
+        if !playback_only {
+            self.setup.name.push_str(" / Rebuild");
+        }
+        let dir = file.parent().unwrap().to_owned();
+        let detail =
+            !playback_only && p.takes.len() == 1 && !p.hybrid && !p.auto && p.layout.is_none();
+        self.live = Some(live::Live::start_in(
+            self.root.clone(),
+            live::Source::Replay(file),
+            p,
+            live::Options {
+                name: self.setup.name.clone(),
+                dir,
+                detail,
+                feedback: false,
+                key: false,
+                playback_only,
+            },
+        ));
+    }
+    pub fn open_mesh(&mut self, path: PathBuf) {
+        self.home.visible = false;
+        self.ready = false;
+        self.meshes = Default::default();
+        self.meshes.open(path)
+    }
+    fn edited(&self) -> bool {
+        self.meshes.edited() || self.live.as_ref().is_some_and(live::Live::edited)
+    }
+    fn navigate(&mut self, to: Leave, ctx: &Context) {
+        if self.edited() {
+            self.leaving = Some(to)
+        } else {
+            self.leave(to, ctx)
         }
     }
-    fn header(&mut self, ui: &mut Ui) {
-        let status = self.live.as_ref().map_or_else(
-            || {
-                if self.recording {
-                    "Recording"
-                } else if self.building.is_some() {
-                    "Processing"
-                } else if self.job.is_some() {
-                    "Loading"
-                } else {
-                    "Idle"
-                }
-            },
-            live::Live::state,
-        );
-        let safe = !self.home.locked()
-            && self.job.is_none()
-            && self.building.is_none()
-            && self.live.as_ref().is_none_or(live::Live::can_browse);
-        let tab = if self.home.visible {
-            4
-        } else if self.browsing {
-            2
+    fn leave(&mut self, to: Leave, ctx: &Context) {
+        self.ready = false;
+        self.live = None;
+        self.meshes = Default::default();
+        self.setup = Default::default();
+        self.leaving = None;
+        self.home.visible = true;
+        match to {
+            Leave::Home => self.home.show_root(),
+            Leave::Project => self.home.back(),
+            Leave::Close => ctx.send_viewport_cmd(ViewportCommand::Close),
+        }
+    }
+    fn header(&mut self, ui: &mut Ui, busy: bool) {
+        let project = self.home.project_dir().map(super::shelf::label);
+        let title = if self.home.visible {
+            String::new()
         } else if self.meshes.visible {
-            1
-        } else if self.tools {
-            3
+            self.meshes.name()
+        } else if self.live.is_some() {
+            self.setup.name.clone()
         } else {
-            0
+            "New IR scan".into()
         };
         ui.horizontal(|ui| {
-            ui.set_height(37.);
-            let (r, _) = ui.allocate_exact_size(vec2(29., 30.), Sense::hover());
+            ui.set_height(39.);
+            let (r, _) = ui.allocate_exact_size(vec2(31., 31.), Sense::hover());
             let c = r.center();
             for i in -1..=1 {
                 let v = c + vec2(0., i as f32 * 6.);
@@ -74,312 +145,253 @@ impl Studio {
                     Stroke::new(1.6, MINT),
                 ));
             }
-            ui.strong(RichText::new("DepthLab").size(19.));
-            let end = ui.colored_label(MUTED, "Studio").rect;
+            let end = ui.strong(RichText::new("DepthLab").size(20.)).rect;
             let home = ui
-                .interact(r.union(end), Id::unique("studio-home"), Sense::click())
-                .on_hover_text(if safe {
-                    "Home"
+                .interact(r.union(end), Id::unique("home"), Sense::click())
+                .on_hover_text(if busy {
+                    "Finish the current operation first"
                 } else {
-                    "Finish the current operation to return Home"
+                    "All projects"
                 });
-            if safe && home.hovered() {
-                ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
+            if home.hovered() && !busy {
+                ui.ctx().set_cursor_icon(CursorIcon::PointingHand)
             }
-            if home.clicked() && safe {
-                self.switch(4);
-                self.home.show_root();
+            if home.clicked() && !busy {
+                self.navigate(Leave::Home, ui.ctx());
             }
-            if tab == 4 {
-                ui.painter().hline(
-                    r.left()..=end.right(),
-                    r.bottom() + 2.,
-                    Stroke::new(2., MINT),
+            ui.add_space(12.);
+            if ui
+                .add_enabled(!busy, Button::new("Projects").frame(false))
+                .clicked()
+            {
+                self.navigate(Leave::Home, ui.ctx());
+            }
+            if let Some(name) = project {
+                ui.colored_label(MUTED, "/");
+                if ui
+                    .scope(|ui| {
+                        ui.set_max_width(196.);
+                        ui.add_enabled(
+                            !busy,
+                            Button::new(RichText::new(&name).strong().color(MINT))
+                                .truncate()
+                                .frame(false),
+                        )
+                        .on_hover_text(&name)
+                        .clicked()
+                    })
+                    .inner
+                {
+                    self.navigate(Leave::Project, ui.ctx())
+                }
+            }
+            if !title.is_empty() {
+                ui.colored_label(MUTED, "/");
+                ui.allocate_ui_with_layout(
+                    vec2((ui.available_width() - 182.).clamp(70., 350.), 30.),
+                    Layout::left_to_right(Align::Center),
+                    |ui| {
+                        ui.add(Label::new(RichText::new(title).strong()).truncate());
+                    },
                 );
             }
-            ui.add_space(16.);
-            for (i, title) in ["Scan", "Meshes", "Library", "Diagnostics"]
-                .iter()
-                .enumerate()
-            {
-                if ui
-                    .add_enabled(
-                        safe && (i != 3 || self.live.is_none()),
-                        Button::selectable(tab == i, RichText::new(*title).size(14.))
-                            .min_size(vec2(68., 29.)),
-                    )
-                    .clicked()
-                {
-                    self.switch(i);
-                }
-            }
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                if tab != 2
-                    && tab != 4
-                    && (self.live.is_none() || tab == 1)
-                    && ui
-                        .button(if self.collapsed {
-                            "Show panel"
-                        } else {
-                            "Hide panel"
-                        })
-                        .clicked()
-                {
-                    self.collapsed = !self.collapsed;
-                }
-                if ui
-                    .button(RichText::new(status).strong().color(
-                        if matches!(status, "Check log" | "Cancelled") {
+                if let Some(run) = &self.live {
+                    let status = run.state();
+                    ui.colored_label(
+                        if status == "Check log" {
                             Color32::YELLOW
                         } else {
                             MINT
                         },
-                    ))
-                    .on_hover_text("Scan workspace and current job")
-                    .clicked()
-                    && safe
-                    && self.live.is_some()
+                        if status == "Check log" {
+                            "Needs attention"
+                        } else {
+                            status
+                        },
+                    );
+                } else if self.edited() {
+                    ui.colored_label(MINT, "Edited copy");
+                } else if !self.home.visible
+                    && ui
+                        .add_enabled(
+                            !busy,
+                            Button::new(if self.home.project_dir().is_some() {
+                                "Back to project"
+                            } else {
+                                "All projects"
+                            }),
+                        )
+                        .clicked()
                 {
-                    self.switch(0);
+                    self.navigate(Leave::Project, ui.ctx())
                 }
-                ui.colored_label(
-                    MUTED,
-                    self.live
-                        .as_ref()
-                        .map_or("EINSTAR 2", live::Live::source_label),
-                );
             });
         });
         ui.separator();
     }
-    pub(super) fn handle_library(&mut self, action: catalog::Action) {
-        match action {
-            Action::Mesh(p) => {
-                self.switch(1);
-                self.meshes.open(p);
-            }
-            Action::Folder(d) => {
-                self.home.set_root(&d);
-                self.library = d;
-                self.catalog.refresh(&self.library);
-                self.files = library(&self.library);
-                self.project = Project::default();
-                self.take = None;
-                self.scene = None;
-                self.texture = None;
-                self.message.clear();
-                self.ready = false;
-            }
-            Action::Open(p) => {
-                self.switch(0);
-                self.start(p.takes.last().cloned());
-                self.project = p;
-            }
-            Action::Build(p) => {
-                self.switch(0);
-                self.project = p;
-                self.rebuild();
-            }
-            Action::Replay(p) => {
-                self.switch(0);
-                self.live = Some(live::Live::start_in(
-                    self.root.clone(),
-                    live::Source::Replay(p),
-                    false,
-                    Project::default(),
-                    live::Options {
-                        dir: self.library.clone(),
-                        playback_only: true,
-                        key: false,
-                        feedback: false,
-                        lead: false,
-                        detail: false,
-                        timer: 0,
-                    },
-                ));
-            }
-        }
-    }
-    pub(super) fn rebuild(&mut self) {
-        let Some(last) = self.project.takes.last() else {
-            return;
-        };
-        self.ready = false;
-        self.play = None;
-        self.live = Some(live::Live::start_in(
-            self.root.clone(),
-            live::Source::Replay(last.clone()),
-            false,
-            self.project.clone(),
-            live::Options {
-                playback_only: false,
-                dir: self.library.clone(),
-                key: false,
-                feedback: false,
-                lead: false,
-                timer: 0,
-                detail: self.detail_finish
-                    && self.project.takes.len() == 1
-                    && !self.project.hybrid
-                    && !self.project.auto,
-            },
-        ));
-    }
-    pub(super) fn workspace(&mut self, ui: &mut Ui) {
+    pub fn workspace(&mut self, ui: &mut Ui) {
         if let Some(run) = &mut self.live {
-            let active = run.running();
             run.poll();
-            if active && !run.running() && self.home.visible {
-                self.home.refresh();
-            }
-            if active && !run.running() && self.browsing {
-                self.catalog.refresh(&self.library);
-            }
-            if run.running() && (self.home.visible || self.browsing || self.meshes.visible) {
-                ui.ctx().request_repaint_after(Duration::from_millis(200));
-                if ui.input(|i| i.viewport().close_requested()) {
-                    ui.ctx().send_viewport_cmd(ViewportCommand::CancelClose);
-                    self.switch(0);
-                }
+        }
+        let busy = self.home.locked()
+            || self.live.as_ref().is_some_and(live::Live::running)
+            || super::mesh_export::busy();
+        if ui.input(|i| i.viewport().close_requested()) && (busy || self.edited()) {
+            ui.ctx().send_viewport_cmd(ViewportCommand::CancelClose);
+            if !busy {
+                self.leaving = Some(Leave::Close);
             }
         }
-        self.header(ui);
+        self.header(ui, busy);
         if super::mesh_export::busy() {
-            if ui.input(|i| i.viewport().close_requested()) {
-                ui.ctx().send_viewport_cmd(ViewportCommand::CancelClose);
-            }
             ui.ctx().request_repaint_after(Duration::from_millis(150));
-            ui.small("Export running. Please keep Studio open.");
         }
         if self.home.visible {
-            let idle =
-                self.live.as_ref().is_none_or(|l| !l.running()) && !super::mesh_export::busy();
-            let active = self
-                .live
-                .as_ref()
-                .filter(|l| l.running())
-                .map(|l| l.destination());
-            let action = self.home.ui(ui, &self.root, &self.library, idle, active);
-            if let Some(a) = action {
-                self.home_action(a);
+            if let Some(a) = self.home.ui(ui, &self.root, !busy) {
+                self.home_action(a)
             }
-            return;
+        } else if self.meshes.visible {
+            self.meshes.ui(ui);
+        } else if let Some(run) = &mut self.live {
+            if run.ui(ui, &self.root) && !busy {
+                self.navigate(Leave::Project, ui.ctx())
+            }
+        } else if self.home.project_dir().is_some() {
+            self.prepare(ui);
+        } else {
+            self.leave(Leave::Home, ui.ctx());
         }
-        if self.browsing {
-            if let Some(act) = self.catalog.ui(ui, &self.library, self.live.is_none()) {
-                self.handle_library(act);
-            }
-            return;
-        }
-        ui.horizontal_top(|ui| {
-            if !self.collapsed && (self.live.is_none() || self.meshes.visible) {
-                Frame::NONE
-                    .fill(PANEL)
-                    .inner_margin(14.)
-                    .corner_radius(6.)
-                    .show(ui, |ui| {
-                        ui.set_min_height((ui.available_height() - 3.).max(20.));
-                        ui.vertical(|ui| {
-                            ui.set_width(228.);
-                            ScrollArea::vertical()
-                                .id_salt(("sidebar", self.tools, self.meshes.visible))
-                                .show(ui, |ui| {
-                                    ui.add_enabled_ui(
-                                        self.job.is_none()
-                                            && self.building.is_none()
-                                            && (self.live.is_none() || self.meshes.visible),
-                                        |ui| self.sidebar(ui),
-                                    );
-                                });
-                        });
-                    });
-            }
-            ui.vertical(|ui| self.viewer(ui));
-        });
-    }
-    pub(super) fn empty(&mut self, ui: &mut Ui) {
-        if self.job.is_some() || !self.message.is_empty() {
-            ui.vertical_centered(|ui| {
-                ui.add_space(46.);
-                if self.job.is_some() {
-                    ui.spinner();
-                }
-                ui.label(&self.message);
+        if let Some(target) = self.leaving {
+            Modal::new(Id::unique("unsaved")).show(ui, |ui|{
+                ui.set_width(378.);
+                ui.heading("Leave this mesh?");
+                ui.label("Your original is safe. Save or export a copy before leaving to keep your trims. Leaving closes both mesh versions.");
+                ui.horizontal(|ui|{
+                    if super::home::primary(ui,"Keep editing",true) || ui.input(|i| i.key_pressed(Key::Escape)){self.leaving=None;}
+                    if ui.button("Leave without saving").clicked(){self.leave(target,ui.ctx())}
+                });
             });
-            return;
         }
-        let last = self.files.iter().find_map(|f| {
-            [
-                f.with_extension("detail").join("scene.ply"),
-                f.with_extension("ply"),
-            ]
-            .into_iter()
-            .find(|p| p.is_file())
-        });
-        let (rect, _) = ui.allocate_exact_size(
-            vec2(
-                ui.available_width(),
-                (ui.available_height() * 0.46).clamp(115., 335.),
-            ),
-            Sense::hover(),
-        );
-        // Illustrative point lattice, never shown in place of an acquired scene.
-        let painter = ui.painter_at(rect);
-        let radius = (rect.height() / 3.).min(rect.width() / 5.);
-        for y in -25..=25 {
-            for x in -32..=32 {
-                let (a, b) = (x as f32 / 27., y as f32 / 27.);
-                let h = 0.52 * (-4. * ((a + 0.42).powi(2) + (b - 0.1).powi(2))).exp()
-                    + 0.34 * (3. * a - 1.5 * b).sin() * (b * 2.).cos();
-                let pos = rect.center() + radius * vec2((a - b) * 0.98, (a + b) * 0.37 - h + 0.23);
-                let col = Color32::from_rgb(90, (183. + h * 86.) as u8, 211)
-                    .gamma_multiply(0.32 + (b + 1.) * 0.30);
-                painter.circle_filled(pos, (radius * 0.012).clamp(0.7, 1.5), col);
-            }
-        }
-        ui.vertical_centered(|ui| {
-            ui.label(
-                RichText::new(if self.tools {
-                    "Camera diagnostics"
-                } else if self.project.takes.is_empty() {
-                    "Start a scan"
-                } else {
-                    "Continue your project"
-                })
-                .strong()
-                .size(24.),
-            );
-            ui.colored_label(
-                MUTED,
-                if self.tools {
-                    "Choose a recording or a camera check in the panel."
-                } else {
-                    "Prepare the scanner in the panel or review a saved reconstruction."
-                },
-            );
-            ui.add_space(8.);
-            if let Some(p) = last
-                && ui
-                    .add(
-                        Button::new(
-                            RichText::new("View latest mesh")
-                                .strong()
-                                .color(Color32::BLACK),
-                        )
-                        .fill(MINT)
-                        .min_size(vec2(175., 34.)),
-                    )
-                    .on_hover_text(p.display().to_string())
-                    .clicked()
-            {
-                self.switch(1);
-                self.meshes.open(p);
-            }
-            if ui.button("Open library").clicked() {
-                self.switch(2);
-            }
-            ui.add_space(12.);
-            ui.small("Drop a DepthLab PLY here to inspect it");
+    }
+    fn prepare(&mut self, ui: &mut Ui) {
+        let dir = self.home.project_dir().unwrap().to_owned();
+        let width = ui.available_width().min(982.);
+        let margin = ((ui.available_width() - width) / 2.).max(0.) as i8;
+        Frame::NONE.inner_margin(Margin::symmetric(margin,18)).show(ui,|ui|{
+            ScrollArea::vertical().show(ui,|ui|{
+                ui.label(RichText::new("New IR scan").strong().size(26.));
+                ui.colored_label(MUTED,"USB   /   Infrared depth and white fill   /   Continuous capture");
+                ui.add_space(10.);
+                let w=ui.available_width().min(width);
+                ui.horizontal_top(|ui|{
+                    ui.vertical(|ui|{
+                        ui.set_width(w*0.53);
+                        ui.strong("Scan name");
+                        ui.add(TextEdit::singleline(&mut self.setup.name).char_limit(60).desired_width(w*0.48).margin(Margin::symmetric(9,7)));
+                        ui.add_space(10.);
+                        ui.label(RichText::new("Tracking").strong().size(17.));
+                        let names=[("Markerless","Follow the shape of the scene. No stickers needed."),("Marker assist","Add five or more dots to help track smooth surfaces."),("Fixed markers","Keep the scan in your imported coordinate system.")];
+                        for (i,(name,note)) in names.into_iter().enumerate(){
+                            if i==2 && self.setup.layout.is_none(){continue}
+                            let selected=i==self.setup.mode;
+                            let row=Frame::NONE.inner_margin(12.).corner_radius(7.).fill(if selected{Color32::from_rgb(24,61,62)}else{PANEL})
+                                .stroke(Stroke::new(1.,if selected{MINT}else{PANEL})).show(ui,|ui|{
+                                ui.set_width(w*0.53-30.);
+                                let clicked=ui.radio(selected,RichText::new(name).strong().size(15.)).clicked();
+                                ui.colored_label(MUTED,note);
+                                clicked
+                            });
+                            if row.inner || row.response.interact(Sense::click()).on_hover_cursor(CursorIcon::PointingHand).clicked(){
+                                self.setup.mode=i; self.ready=false;
+                            }
+                        }
+                        if let Some(layout)=&self.setup.layout{
+                            if self.setup.mode==2 {ui.colored_label(MINT,format!("{} fixed markers. Keep at least five in view.",layout.len()));}
+                            else{ui.colored_label(Color32::YELLOW,"This scan will use its own origin.");}
+                        }else if self.setup.error.is_empty(){
+                            ui.colored_label(MUTED,"Have surveyed markers? Import a marker setup from the project first.");
+                        }
+                        if !self.setup.error.is_empty(){ui.colored_label(Color32::YELLOW,&self.setup.error);}
+                        ui.add_space(6.);
+                        ui.checkbox(&mut self.sounds,"Scanner sound alerts").on_hover_text("The scanner chirps on lock and plays a lower tone on loss.");
+                    });
+                    ui.add_space(12.);
+                    ui.vertical(|ui|{Frame::NONE.inner_margin(19.).corner_radius(9.).fill(PANEL).show(ui,|ui|{
+                        ui.set_width(w*0.47-76.);
+                        ui.label(RichText::new("Using the scanner").size(17.).strong());
+                        for (key,tip) in [("1","Prepare here, then wait for Ready."),("2","Press Scan to start. Use + and \u{2212} for exposure."),("3","Press Scan again to stop and build your mesh.") ]{
+                            ui.horizontal_top(|ui|{ui.colored_label(MINT,RichText::new(key).strong());ui.add(Label::new(tip).wrap());});
+                        }
+                        ui.separator();
+                        ui.label(if self.setup.mode==0{"Full detail runs automatically on eligible scans. A standard mesh is saved first."}else{"Marker tracking builds a standard mesh automatically."});
+                        ui.add_space(6.);
+                        ui.checkbox(&mut self.ready,"EXStar is closed. I am behind the scanner with a clear light path and open vents.");
+                        let name=self.setup.name.trim();
+                        let valid=!name.is_empty() && !name.chars().any(char::is_control);
+                        if !valid{ui.colored_label(Color32::YELLOW,"Enter a scan name.");}
+                        let project=self.setup.project();
+                        ui.add_space(4.);
+                        if super::home::primary(ui,"Prepare scanner",self.ready && valid && project.is_some()){
+                            let p=project.unwrap();
+                            self.ready=false;
+                            let detail=self.setup.mode==0;
+                            let run=live::Live::start_in(self.root.clone(),live::Source::Usb(depthlab_usb::sdk::DepthMode::RapidFill(depthlab_usb::sdk::ScanLimit::UntilStop)),p,
+                                live::Options{dir,name:name.to_owned(),detail,key:true,feedback:self.sounds,playback_only:false});
+                            self.live=Some(run);
+                        }
+                        ui.colored_label(MUTED,"Lights stay off until you press Scan.");
+                    });
+                    });
+                });
+            });
         });
     }
+}
+#[test]
+fn fixed_tracking_never_falls_back_to_relative() {
+    let mut setup = Setup::default();
+    assert!(!setup.project().unwrap().hybrid);
+    setup.mode = 1;
+    assert!(setup.project().unwrap().hybrid);
+    setup.mode = 2;
+    assert!(setup.project().is_none());
+}
+
+#[test]
+fn project_boundary_clears_the_active_file_and_arming_state() {
+    let root = std::env::temp_dir().join(format!(
+        "dl-navigation-{}-{}",
+        std::process::id(),
+        layers::stamp()
+    ));
+    std::fs::create_dir(&root).unwrap();
+    let a = layers::new_folder(&root, "First").unwrap();
+    let b = layers::new_folder(&root, "Second").unwrap();
+    let ctx = Context::default();
+    let mut app = Studio {
+        home: super::home::Home::new(&root, false),
+        ..Default::default()
+    };
+    app.home.enter(&a);
+    app.home.wait_for_index();
+    app.home_action(super::home::Action::Scan);
+    app.ready = true;
+    app.setup.mode = 1;
+    app.meshes.visible = true;
+    app.leave(Leave::Home, &ctx);
+    app.home.wait_for_index();
+    assert!(!app.meshes.visible && !app.ready && app.home.project_dir().is_none());
+    app.home.enter(&b);
+    app.home_action(super::home::Action::Scan);
+    assert_eq!(app.home.project_dir(), Some(b.as_path()));
+    assert_eq!(app.setup.mode, 0);
+    assert!(!app.ready && !app.meshes.visible && app.live.is_none());
+    // Let the read-only indexer release its directory handle before cleanup.
+    app.home.wait_for_index();
+    for d in [a, b] {
+        std::fs::remove_file(d.join(".dlspace")).unwrap();
+        std::fs::remove_dir(d).unwrap();
+    }
+    std::fs::remove_dir(root).unwrap();
 }

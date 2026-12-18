@@ -73,7 +73,7 @@ impl Panel {
         if depth > 0. && depth.is_finite() {
             let outside = far > 0. && depth > far;
             let color = if outside { Color32::YELLOW } else { MINT };
-            ui.colored_label(color, format!("Median {depth:.0} mm"));
+            ui.colored_label(color, format!("Distance   {depth:.0} mm"));
             if far > 0. {
                 ui.small(if outside {
                     format!("Beyond {far:.0} mm limit")
@@ -87,28 +87,41 @@ impl Panel {
         if self.hide {
             return;
         }
-        for (i, name) in ["Left", "Right", "Texture Y"].iter().enumerate() {
+        for (i, name) in ["Left", "Right", "Color"].iter().enumerate() {
             let (Some(t), Some(s)) = (&self.textures[i], &self.samples[i]) else {
                 continue;
             };
             ui.horizontal(|ui| {
-                let width=if i==2 {100.} else {81.};
-                ui.image((t.id(),vec2(width,62.))).on_hover_ui(|ui| {
-                    ui.image((t.id(),vec2(width*3.,186.)));
+                let width = if i == 2 { 100. } else { 81. };
+                ui.image((t.id(), vec2(width, 62.))).on_hover_ui(|ui| {
+                    ui.image((t.id(), vec2(width * 3., 186.)));
                 });
                 ui.vertical(|ui| {
                     ui.set_width(79.);
                     ui.label(*name);
-                    let (r,_)=ui.allocate_exact_size(vec2(76.,20.),Sense::hover());
-                    let peak=(*s.bins.iter().max().unwrap() as f32).sqrt();
-                    for (j,&bin) in s.bins.iter().enumerate() {
-                        let x=r.left()+j as f32*r.width()/32.+1.;
-                        let height=(bin as f32).sqrt()/peak*r.height();
-                        let color=if j==31 {Color32::YELLOW} else {MINT};
-                        ui.painter().line_segment([pos2(x,r.bottom()),pos2(x,r.bottom()-height)],(1.7,color));
+                    let (r, _) = ui.allocate_exact_size(vec2(76., 20.), Sense::hover());
+                    let peak = (*s.bins.iter().max().unwrap() as f32).sqrt();
+                    for (j, &bin) in s.bins.iter().enumerate() {
+                        let x = r.left() + j as f32 * r.width() / 32. + 1.;
+                        let height = (bin as f32).sqrt() / peak * r.height();
+                        let color = if j == 31 { Color32::YELLOW } else { MINT };
+                        ui.painter().line_segment(
+                            [pos2(x, r.bottom()), pos2(x, r.bottom() - height)],
+                            (1.7, color),
+                        );
                     }
-                    let label = format!("{:.0}% / {:.0}%",s.low as f32/102.4,s.high as f32/102.4);
-                    ui.small(label).on_hover_text("Near black (0 to 4) / near white (251 to 255). Sampled pixels, square-root bin scale.");
+                    let label = if s.high > 1024 {
+                        "Bright"
+                    } else if s.low > 3072 {
+                        "Dark"
+                    } else {
+                        "Exposure"
+                    };
+                    ui.small(label).on_hover_text(format!(
+                        "Near black {:.0}%   /   Near white {:.0}%",
+                        s.low as f32 / 102.4,
+                        s.high as f32 / 102.4
+                    ));
                 });
             });
         }

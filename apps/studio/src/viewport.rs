@@ -344,6 +344,9 @@ impl Scene {
         }
         img
     }
+    pub fn edited(&self) -> bool {
+        self.review.as_ref().is_some_and(|b| b.edited())
+    }
     pub fn inspect(&mut self, ui: &mut Ui, path: &Path) {
         match super::mesh_gpu::Device::get(ui.ctx()) {
             Ok(device) if !self.faces.is_empty() => {
@@ -361,68 +364,86 @@ impl Scene {
         self.ui(ui, path);
     }
     pub fn ui(&mut self, ui: &mut Ui, base: &Path) {
-        ui.horizontal_wrapped(|ui| {
-            if !self.faces.is_empty() {
-                self.dirty |= ui.selectable_value(&mut self.mode, 3, "Surface").changed();
-            }
-            for (i, label) in ["Depth", "Match score", "Intensity"].iter().enumerate() {
-                if !self.faces.is_empty() && i > 2 * usize::from(self.has_support) {
-                    break;
+        self.display(ui, base, false)
+    }
+    pub fn preview(&mut self, ui: &mut Ui, base: &Path) {
+        self.display(ui, base, true)
+    }
+    fn display(&mut self, ui: &mut Ui, base: &Path, preview: bool) {
+        if !preview {
+            ui.horizontal_wrapped(|ui| {
+                if !self.faces.is_empty() {
+                    self.dirty |= ui.selectable_value(&mut self.mode, 3, "Surface").changed();
+                }
+                for (i, label) in ["Depth", "Match score", "Intensity"].iter().enumerate() {
+                    if !self.faces.is_empty() && i > 2 * usize::from(self.has_support) {
+                        break;
+                    }
+                    self.dirty |= ui
+                        .selectable_value(
+                            &mut self.mode,
+                            i,
+                            if self.has_support && i == 2 {
+                                "Open edges"
+                            } else if self.has_support && i == 1 {
+                                "Surface support"
+                            } else {
+                                *label
+                            },
+                        )
+                        .changed();
+                }
+                if self.camera.is_some() {
+                    self.dirty |= ui.checkbox(&mut self.follow, "Scanner view").changed();
+                }
+                if self.camera.is_none() || !self.follow {
+                    self.dirty |= ui.checkbox(&mut self.perspective, "Perspective").changed();
+                }
+                if ui.button("Reset").clicked() {
+                    self.follow = true;
+                    self.yaw = 0.;
+                    self.pitch = 0.;
+                    self.zoom = 1.;
+                    self.pan = Vec2::ZERO;
+                    self.clip = 1000.;
+                    self.picks.clear();
+                    self.dirty = true;
+                }
+                if self.faces.is_empty() && ui.button("Export full PLY").clicked() {
+                    self.message = match depthlab_stereo::export(base, &self.points) {
+                        Ok(()) => format!("Saved {}", base.display()),
+                        Err(e) => e.to_string(),
+                    };
+                }
+            });
+            ui.horizontal(|ui| {
+                if self.faces.is_empty() {
+                    self.dirty |= ui
+                        .add(Slider::new(&mut self.size, 1..=5).text("Point size"))
+                        .changed();
+                } else {
+                    ui.label(format!("{} triangles", self.faces.len()));
                 }
                 self.dirty |= ui
-                    .selectable_value(
-                        &mut self.mode,
-                        i,
-                        if self.has_support && i == 2 {
-                            "Open edges"
-                        } else if self.has_support && i == 1 {
-                            "Surface support"
-                        } else {
-                            *label
-                        },
-                    )
+                    .add(Slider::new(&mut self.clip, 150.0..=1000.).text("Far clip"))
                     .changed();
-            }
-            if self.camera.is_some() {
-                self.dirty |= ui.checkbox(&mut self.follow, "Scanner view").changed();
-            }
-            if self.camera.is_none() || !self.follow {
-                self.dirty |= ui.checkbox(&mut self.perspective, "Perspective").changed();
-            }
-            if ui.button("Reset").clicked() {
-                self.follow = true;
-                self.yaw = 0.;
-                self.pitch = 0.;
-                self.zoom = 1.;
-                self.pan = Vec2::ZERO;
-                self.clip = 1000.;
-                self.picks.clear();
-                self.dirty = true;
-            }
-            if self.faces.is_empty() && ui.button("Export full PLY").clicked() {
-                self.message = match depthlab_stereo::export(base, &self.points) {
-                    Ok(()) => format!("Saved {}", base.display()),
-                    Err(e) => e.to_string(),
-                };
-            }
-        });
-        ui.horizontal(|ui| {
-            if self.faces.is_empty() {
-                self.dirty |= ui
-                    .add(Slider::new(&mut self.size, 1..=5).text("Point size"))
-                    .changed();
-            } else {
-                ui.label(format!("{} triangles", self.faces.len()));
-            }
-            self.dirty |= ui
-                .add(Slider::new(&mut self.clip, 150.0..=1000.).text("Far clip"))
-                .changed();
-            ui.colored_label(super::MINT, format!("{} points", self.points.len()));
-        });
+                ui.colored_label(super::MINT, format!("{} points", self.points.len()));
+            });
+        } else {
+            ui.horizontal(|ui| {
+                if self.camera.is_some() {
+                    self.dirty |= ui.checkbox(&mut self.follow, "Follow scanner").changed();
+                }
+                ui.colored_label(
+                    super::MUTED,
+                    "Live preview only. Measure on the finished mesh.",
+                );
+            });
+        }
         let (rect, response) = ui.allocate_exact_size(
             vec2(
                 ui.available_width(),
-                (ui.available_height() - 86.).max(100.),
+                (ui.available_height() - if preview { 0. } else { 86. }).max(100.),
             ),
             Sense::click_and_drag(),
         );
@@ -477,6 +498,9 @@ impl Scene {
             Rect::from_min_max(Pos2::ZERO, pos2(1., 1.)),
             Color32::WHITE,
         );
+        if preview {
+            return;
+        }
         if response.clicked()
             && let Some(pos) = response.interact_pointer_pos()
         {

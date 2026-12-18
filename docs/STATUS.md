@@ -1,6 +1,12 @@
 # Handoff · 2026-12-18
 
-## Current handoff - E156
+## Current handoff - E157
+
+[Studio](studio.md) and [Home](home.md) describe the shipping project workflow. Earlier scan lists, diagnostic screens, timed presets and guided test sweeps have been superseded. Open a named project and choose New IR scan. Use the physical key when Ready. Stop to save and build. Scanner sound alerts default on. Fixed markers require a surveyed layout of 5 to 16 centers, at least five matched. See [experiments](experiments.md) for E157 offline replay and UI verification. Live USB remains untested in this revision. Preserve prior Studio sessions with unsaved work. Multiple instances block device use.
+
+Next operator check when requested: save any previous edits and close older windows, then confirm vendor apps closed, clear scene and operator readiness for IR and white light. Use one short manually stopped pass to check physical start, exposure steps, sustained lock, loss, reacquisition sounds, clean stop and automatic processing. Verify shutdown, USB idle and recording continuity. A separate known survey and repeated views are needed to quantify fixed registration accuracy. Raw captures stay read-only. Tracking and reconstruction experiments remain separate from this workflow work.
+
+## Previous handoff - E156
 
 [Home and projects](home.md) describes the logo, USB check, calibration launcher, independent IR layers, imported laser surfaces, landmark alignment and manual recording retirement. Use the regular depthlab-studio.exe. No hardware operation or user recording removal in E156. The previous process was kept open because its offline result had selected triangles. Export any edits before closing it. Multiple Studio clients block physical use. Private Next156 has controls, the EXStar IR adapter import, alternative.txt landmark list and Assembly-1797581838766.ply with its alignment report. Do not mistake the EXStar IR reference for a laser capture. Native laser-line acquisition remains unimplemented. The new USB and calibration buttons still need an operator test. Tracking work stays paused. Do not delete captures autonomously.
 

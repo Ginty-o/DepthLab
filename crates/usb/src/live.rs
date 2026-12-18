@@ -523,6 +523,8 @@ fn run(
     let mut response_at = Duration::ZERO;
     let mut responding_texture = 0;
     let mut next_key = Duration::ZERO;
+    let mut next_alert = Duration::ZERO;
+    let mut last_alert = None;
     let mut key_poll =
         matches!(profile, crate::camera::Profile::KeyStream).then(key_stream::Poll::default);
     let mut next_sample = Duration::from_millis(100);
@@ -812,6 +814,18 @@ fn run(
                     send(&h, &crate::camera::report(18, 8, value))?;
                     c.exposure.ack(n, value);
                     println!("stereo exposure pairs={n} command_ack_raw={value}");
+                } else if t.elapsed() >= next_alert
+                    && let Some(locked) = c.take_tracking_alert()
+                    && last_alert != Some(locked)
+                {
+                    let packet = if locked {
+                        crate::status::CALIBRATION_CUE
+                    } else {
+                        crate::status::FAILURE_CUE
+                    };
+                    send(&h, packet)?;
+                    last_alert = Some(locked);
+                    next_alert = t.elapsed() + Duration::from_millis(800);
                 }
             }
             next_key = t.elapsed() + Duration::from_millis(50);

@@ -2,12 +2,12 @@
 use super::{
     MINT, MUTED, PANEL, Studio,
     alignment::Pair,
-    catalog::Action as LibraryAction,
-    layers,
+    anchors, layers,
     project::Project,
     retention::{self, Review},
     shelf::{self, Shelf},
     station,
+    workspace::{Offline, Setup},
 };
 use eframe::egui::*;
 use std::{
@@ -17,12 +17,11 @@ use std::{
 };
 
 pub enum Action {
-    Reset,
     Folder(PathBuf),
-    Scan(PathBuf),
-    Open(PathBuf),
+    Scan,
+    Build(PathBuf),
+    Replay(PathBuf),
     Mesh(PathBuf),
-    Library,
 }
 #[derive(Default, PartialEq, Eq, Clone, Copy)]
 enum Page {
@@ -33,9 +32,12 @@ enum Page {
     Guide,
     Import,
     Align,
+    Markers,
+    Location,
     Storage,
 }
 enum ResultItem {
+    Picked(Option<String>),
     Link(String),
     Report(String),
     Review(Review),
@@ -62,11 +64,11 @@ pub struct Home {
     connection: Option<(Instant, String)>,
     confirmed: bool,
     white: bool,
-    retired: bool,
+    earlier: bool,
     plan: Option<Review>,
     erase: String,
 }
-fn primary(ui: &mut Ui, text: &str, enable: bool) -> bool {
+pub fn primary(ui: &mut Ui, text: &str, enable: bool) -> bool {
     ui.add_enabled(
         enable,
         Button::new(
@@ -90,44 +92,31 @@ fn size(n: u64) -> String {
 impl Studio {
     pub(super) fn home_action(&mut self, action: Action) {
         match action {
-            Action::Reset => self.reset_project(self.library.clone()),
-            Action::Library => self.switch(2),
-            Action::Mesh(path) => self.handle_library(LibraryAction::Mesh(path)),
-            Action::Open(path) => match Project::load(&path) {
-                Ok(p) => {
-                    self.reset_project(path.parent().unwrap().to_owned());
-                    self.handle_library(LibraryAction::Open(p));
-                }
+            Action::Mesh(file) => self.open_mesh(file),
+            Action::Build(path) => match Project::load(&path) {
+                Ok(project) => self.offline(Offline::Build(project)),
                 Err(e) => self.home.message = e.to_string(),
             },
-            Action::Folder(dir) => {
-                if self.library != dir {
-                    self.reset_project(dir);
+            Action::Replay(file) => match Project::load(&file) {
+                Ok(p) if p.takes.len() == 1 => self.offline(Offline::Recorded(p)),
+                _ => self.home.message = "Open a single scan to replay it.".into(),
+            },
+            Action::Folder(dir) => self.home.enter(&dir),
+            Action::Scan => {
+                if let Some(dir) = self.home.project_dir() {
+                    self.setup = Setup::new(dir);
+                    self.ready = false;
+                    self.home.visible = false;
                 }
-                self.home.enter(&self.library);
-            }
-            Action::Scan(dir) => {
-                self.reset_project(dir);
-                self.switch(0);
-                self.collapsed = false;
             }
         }
     }
-    fn reset_project(&mut self, dir: PathBuf) {
-        self.live = None;
-        self.project = Project::default();
-        self.library = dir;
-        self.files = super::library(&self.library);
-        self.ready = false;
-        self.scene = None;
-        self.take = None;
-        self.play = None;
-        self.texture = None;
-        self.message.clear();
-        self.meshes.refresh(&self.library);
-    }
 }
 impl Home {
+    #[cfg(test)]
+    pub fn wait_for_index(&mut self) {
+        self.shelf.wait_for_index()
+    }
     pub fn new(root: &Path, visible: bool) -> Self {
         let mut h = Self {
             visible,
@@ -146,7 +135,10 @@ impl Home {
             p
         }
         .to_owned();
-        self.folder = None;
+        self.folder = p.join(".dlspace").is_file().then(|| p.to_owned());
+    }
+    pub fn project_dir(&self) -> Option<&Path> {
+        self.folder.as_deref()
     }
     fn dir(&self) -> &Path {
         self.folder.as_deref().unwrap_or(&self.root)
@@ -157,6 +149,7 @@ impl Home {
     }
     fn reset(&mut self, page: Page) {
         self.page = page;
+        self.import.clear();
         self.message.clear();
         self.plan = None;
         self.erase.clear();
@@ -164,23 +157,21 @@ impl Home {
         self.white = false;
         self.pair = None;
     }
-    pub fn leave(&mut self) {
+    pub fn back(&mut self) {
         self.reset(Page::List);
+        self.query.clear();
+        self.shelf = Shelf::default();
+        self.refresh();
     }
     pub fn enter(&mut self, active: &Path) {
-        self.reset(Page::List);
-        self.query.clear();
-        self.folder = active.join(".dlspace").is_file().then(|| active.to_owned());
-        self.shelf = Shelf::default();
-        self.refresh()
+        self.folder = Some(active.to_owned());
+        self.earlier = false;
+        self.back();
     }
     pub fn show_root(&mut self) {
-        if self.folder.take().is_some() {
-            self.shelf = Shelf::default();
-            self.refresh()
-        }
-        self.reset(Page::List);
-        self.query.clear();
+        self.folder = None;
+        self.earlier = false;
+        self.back();
     }
     pub fn locked(&self) -> bool {
         self.task.is_some() || self.pair.as_ref().is_some_and(Pair::busy)
@@ -202,6 +193,11 @@ impl Home {
                 .join()
                 .unwrap_or_else(|_| Err("Operation stopped".into()))
             {
+                Ok(ResultItem::Picked(file)) => {
+                    if let Some(p) = file {
+                        self.import = p;
+                    }
+                }
                 Ok(ResultItem::Link(s)) => self.connection = Some((Instant::now(), s)),
                 Ok(ResultItem::Report(m)) => {
                     self.message = m;
@@ -211,11 +207,10 @@ impl Home {
                 Ok(ResultItem::Imported(path)) => {
                     self.reset(Page::List);
                     self.refresh();
-                    self.message = format!("Added {}", shelf::label(&path));
+                    self.message = format!("Added {}", layers::title(&path));
                     self.import.clear();
                 }
                 Ok(ResultItem::Retired(m)) => {
-                    self.retired = true;
                     self.reset(Page::List);
                     self.refresh();
                     self.message = m;
@@ -234,18 +229,8 @@ impl Home {
             }
         }
     }
-    pub fn ui(
-        &mut self,
-        ui: &mut Ui,
-        root: &Path,
-        active: &Path,
-        idle: bool,
-        job: Option<&Path>,
-    ) -> Option<Action> {
+    pub fn ui(&mut self, ui: &mut Ui, root: &Path, idle: bool) -> Option<Action> {
         self.poll(ui);
-        if std::mem::take(&mut self.retired) {
-            return Some(Action::Reset);
-        }
         let loading = self.shelf.poll(ui);
         let folder_path = self.dir().to_owned();
         if let Some(pair) = self.pair.as_mut() {
@@ -256,19 +241,16 @@ impl Home {
             return None;
         }
         let mut action = None;
-        Frame::NONE.inner_margin(14.).show(ui, |ui| {
-            self.page_ui(ui, root, active, idle, job, loading, &mut action)
-        });
+        Frame::NONE
+            .inner_margin(14.)
+            .show(ui, |ui| self.page_ui(ui, root, idle, loading, &mut action));
         action
     }
-    #[allow(clippy::too_many_arguments)]
     fn page_ui(
         &mut self,
         ui: &mut Ui,
         root: &Path,
-        active: &Path,
         idle: bool,
-        job: Option<&Path>,
         loading: bool,
         result: &mut Option<Action>,
     ) {
@@ -284,7 +266,14 @@ impl Home {
             return;
         }
         if self.page != Page::List {
-            if ui.button("Back to projects").clicked() {
+            if ui
+                .button(if self.folder.is_some() {
+                    "Back to project"
+                } else {
+                    "All projects"
+                })
+                .clicked()
+            {
                 self.reset(Page::List);
                 return;
             }
@@ -297,50 +286,32 @@ impl Home {
             });
             return;
         }
-        let folder = self.folder.is_some();
-        if folder {
-            ui.horizontal(|ui| {
-                if ui.link("All projects").clicked() {
-                    self.show_root();
-                }
-                ui.label(" / ");
-                ui.label("Project");
-            });
-        }
-        if folder != self.folder.is_some() {
-            return;
-        }
         let width = ui.available_width();
         let rail = if width >= 1010. { 278. } else { 222. };
         let left = width - rail - 24.;
         ui.horizontal_top(|ui| {
-            ui.vertical(|ui| action = self.list(ui, left, idle, job, loading));
+            ui.vertical(|ui| action = self.list(ui, left, idle, loading));
             ui.add_space(6.);
             ui.vertical(|ui| {
-                if let Some(a) = self.rail(ui, rail, active, idle) {
-                    action = Some(a)
-                }
+                ScrollArea::vertical()
+                    .id_salt("rail")
+                    .show(ui, |ui| self.rail(ui, rail, idle));
             });
         });
         *result = action;
     }
-    fn list(
-        &mut self,
-        ui: &mut Ui,
-        left: f32,
-        idle: bool,
-        job: Option<&Path>,
-        loading: bool,
-    ) -> Option<Action> {
+    fn list(&mut self, ui: &mut Ui, left: f32, idle: bool, loading: bool) -> Option<Action> {
         let folder = self.folder.is_some();
         let mut action = None;
         ui.set_width(left);
         ui.horizontal(|ui| {
-            let title = self
-                .folder
-                .as_deref()
-                .map(shelf::label)
-                .unwrap_or_else(|| "Projects".into());
+            let title = self.folder.as_deref().map(shelf::label).unwrap_or_else(|| {
+                if self.earlier {
+                    "Earlier scans".into()
+                } else {
+                    "Projects".into()
+                }
+            });
             ui.allocate_ui_with_layout(
                 vec2(left - 155., 38.),
                 Layout::left_to_right(Align::Center),
@@ -359,35 +330,57 @@ impl Home {
                     idle,
                 ) {
                     if folder {
-                        action = Some(Action::Scan(self.dir().to_owned()));
+                        action = Some(Action::Scan);
                     } else {
                         self.reset(Page::Create);
                     }
                 }
             });
         });
-        ui.add(Label::new(RichText::new(self.dir().display().to_string()).color(MUTED)).truncate());
+        ui.colored_label(
+            MUTED,
+            if folder {
+                "Only scans and assemblies in this project are shown."
+            } else if self.earlier {
+                "Standalone scans from earlier sessions. Open a mesh or replay a recording."
+            } else {
+                "Open a project or create one to start scanning."
+            },
+        );
         ui.add_space(6.);
         ui.horizontal_wrapped(|ui| {
+            let extra = if folder || !self.shelf.entries.iter().any(|e| !e.folder) {
+                96.
+            } else {
+                273.
+            };
             ui.add(
                 TextEdit::singleline(&mut self.query)
-                    .hint_text(if folder {
+                    .hint_text(if folder || self.earlier {
                         "Find a scan"
                     } else {
                         "Search projects"
                     })
-                    .desired_width((left - 205.).max(120.))
+                    .desired_width((left - extra).max(112.))
                     .margin(Margin::symmetric(10, 7)),
             );
             if ui.button("Refresh").clicked() {
                 self.refresh();
             }
-            if ui
-                .button("Library")
-                .on_hover_text("Browse recordings, switch folders or rebuild")
-                .clicked()
-            {
-                action = Some(Action::Library);
+            if !folder {
+                let n = self.shelf.entries.iter().filter(|e| !e.folder).count();
+                if (self.earlier || n > 0)
+                    && ui
+                        .button(if self.earlier {
+                            "All projects".into()
+                        } else {
+                            format!("Earlier scans ({n})")
+                        })
+                        .clicked()
+                {
+                    self.earlier = !self.earlier;
+                    self.query.clear();
+                }
             }
         });
         if !self.message.is_empty() {
@@ -405,22 +398,20 @@ impl Home {
             .shelf
             .entries
             .iter()
-            .filter(|e| e.display.to_lowercase().contains(&query))
+            .filter(|e| {
+                (folder || e.folder != self.earlier) && e.display.to_lowercase().contains(&query)
+            })
             .count();
         if count == 0 {
-            ui.add_space(28.);
-            ui.strong(if !query.is_empty() {
-                "No matches"
-            } else if folder {
-                "Ready for the first scan"
+            ui.add_space(10.);
+            if !query.is_empty() {
+                ui.strong("No matches");
+                ui.colored_label(MUTED, "Try a different search.");
+            } else if self.earlier {
+                ui.strong("No earlier scans here");
             } else {
-                "Create your first project"
-            });
-            ui.label(if folder {
-                "Start with IR or import a processed surface."
-            } else {
-                "Use Library to open an existing folder."
-            });
+                empty(ui, folder, left);
+            }
             return action;
         }
         ui.horizontal(|ui| {
@@ -438,13 +429,12 @@ impl Home {
             .auto_shrink([false, false])
             .show(ui, |ui| {
                 for e in &mut self.shelf.entries {
-                    if !e.display.to_lowercase().contains(&query) {
+                    if (!folder && e.folder == self.earlier)
+                        || !e.display.to_lowercase().contains(&query)
+                    {
                         continue;
                     }
-                    let running = job.is_some_and(|p| {
-                        p.with_extension("dlproj") == e.path || p.parent() == Some(e.path.as_path())
-                    });
-                    Self::row(ui, e, left, running, idle, &mut action, &mut review);
+                    Self::row(ui, e, left, idle, &mut action, &mut review);
                 }
             });
         if let Some(path) = review {
@@ -461,7 +451,6 @@ impl Home {
         ui: &mut Ui,
         e: &mut shelf::Item,
         left: f32,
-        running: bool,
         idle: bool,
         action: &mut Option<Action>,
         review: &mut Option<PathBuf>,
@@ -480,23 +469,47 @@ impl Home {
                         let text_w = ui.available_width() - buttons - 15.;
                         ui.vertical(|ui| {
                             ui.set_width(text_w);
-                            ui.add(
-                                Label::new(RichText::new(&e.display).size(16.).strong()).truncate(),
-                            )
-                            .on_hover_text(e.path.display().to_string());
+                            let title = ui
+                                .add(
+                                    Label::new(RichText::new(&e.display).size(17.).strong())
+                                        .truncate()
+                                        .sense(Sense::click()),
+                                )
+                                .on_hover_text(e.path.display().to_string());
+                            if idle && (e.folder || e.mesh.is_some()) {
+                                if title.hovered() {
+                                    ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
+                                }
+                                if title.clicked() {
+                                    *action = if e.folder {
+                                        Some(Action::Folder(e.path.clone()))
+                                    } else {
+                                        e.mesh.clone().map(Action::Mesh)
+                                    };
+                                }
+                            }
                             ui.add(Label::new(RichText::new(&e.note).color(MUTED)).truncate());
                             ui.horizontal_wrapped(|ui| {
-                                let status = if running { "Processing" } else { e.status };
+                                let status = e.status;
                                 ui.colored_label(
                                     if matches!(
                                         status,
-                                        "Cancelled" | "Missing raw" | "Check log" | "Check recipe"
+                                        "Cancelled"
+                                            | "Missing raw"
+                                            | "Check log"
+                                            | "Check recipe"
+                                            | "Needs attention"
                                     ) {
                                         Color32::from_rgb(250, 184, 104)
                                     } else {
                                         MINT
                                     },
-                                    status,
+                                    match status {
+                                        "Check log" | "Check recipe" => "Needs attention",
+                                        "Missing raw" => "Missing recording",
+                                        "Standard" => "Mesh ready",
+                                        _ => status,
+                                    },
                                 );
                                 if e.bytes > 0 {
                                     ui.small(format!("{} raw", size(e.bytes)));
@@ -514,54 +527,51 @@ impl Home {
                         });
                         ui.vertical(|ui| {
                             ui.set_width(buttons);
+                            ui.add_space(5.);
                             if e.folder {
-                                ui.add_space(12.);
                                 if ui.add_enabled(idle, Button::new("Open project")).clicked() {
                                     *action = Some(Action::Folder(e.path.clone()));
                                 }
-                            } else if let Some(mesh) = &e.mesh {
-                                if ui.add_enabled(!running, Button::new("View mesh")).clicked() {
-                                    *action = Some(Action::Mesh(mesh.clone()));
+                            } else {
+                                if let Some(mesh) = &e.mesh {
+                                    if ui.add_enabled(idle, Button::new("View mesh")).clicked() {
+                                        *action = Some(Action::Mesh(mesh.clone()));
+                                    }
+                                } else if e.recipe
+                                    && ui.add_enabled(idle, Button::new("Build mesh")).clicked()
+                                {
+                                    *action = Some(Action::Build(e.path.clone()));
                                 }
-                            } else if ui
-                                .add_enabled(idle && e.recipe, Button::new("Open scan"))
-                                .clicked()
-                            {
-                                *action = Some(Action::Open(e.path.clone()));
+                                if e.recipe && idle {
+                                    ui.menu_button("Recording", |ui| {
+                                        if e.raw.len() == 1 && ui.button("Play recording").clicked()
+                                        {
+                                            *action = Some(Action::Replay(e.path.clone()));
+                                            ui.close();
+                                        }
+                                        if e.mesh.is_some()
+                                            && ui.button("Rebuild as copy").clicked()
+                                        {
+                                            *action = Some(Action::Build(e.path.clone()));
+                                            ui.close();
+                                        }
+                                        if e.raw.len() == 1
+                                            && e.mesh.is_some()
+                                            && ui.button("Review storage").clicked()
+                                        {
+                                            *review = Some(e.raw[0].clone());
+                                            ui.close();
+                                        }
+                                    });
+                                }
                             }
-                            ui.horizontal(|ui| {
-                                if !e.folder
-                                    && e.recipe
-                                    && e.mesh.is_some()
-                                    && ui
-                                        .add_enabled(idle, Button::new("Open").small())
-                                        .on_hover_text("Open the raw project to resume or rebuild")
-                                        .clicked()
-                                {
-                                    *action = Some(Action::Open(e.path.clone()));
-                                }
-                                if !e.folder
-                                    && e.recipe
-                                    && e.raw.len() == 1
-                                    && e.mesh.is_some()
-                                    && ui
-                                        .add_enabled(idle, Button::new("Storage").small())
-                                        .on_hover_text(
-                                            "Review saving space by retiring this raw take",
-                                        )
-                                        .clicked()
-                                {
-                                    *review = Some(e.raw[0].clone());
-                                }
-                            });
                         });
                     });
                 });
         });
     }
-    fn rail(&mut self, ui: &mut Ui, rail: f32, active: &Path, idle: bool) -> Option<Action> {
+    fn rail(&mut self, ui: &mut Ui, rail: f32, idle: bool) {
         let folder = self.folder.is_some();
-        let mut action = None;
         ui.set_width(rail);
         Frame::NONE
             .fill(PANEL)
@@ -618,31 +628,53 @@ impl Home {
                 self.paths = layers::choices(self.dir());
                 self.selection = [0, 1];
             }
-            ui.colored_label(
-                MUTED,
-                "Capture IR directly or import a laser line mesh in mm.",
-            );
-        } else if active != self.root && active.join(".dlspace").is_file() {
-            ui.strong("Current project");
             if ui
-                .add_enabled(idle, Button::new(shelf::label(active)))
+                .add_enabled(idle, Button::new("Marker setup").min_size(vec2(rail, 32.)))
                 .clicked()
             {
-                action = Some(Action::Folder(active.to_owned()));
+                self.reset(Page::Markers);
+            }
+            ui.colored_label(
+                MUTED,
+                if self.dir().join(anchors::FILE).exists() {
+                    "Fixed marker setup saved"
+                } else {
+                    "Add surveyed markers for a shared origin."
+                },
+            );
+        } else {
+            ui.strong("Projects folder");
+            ui.add(
+                Label::new(RichText::new(self.root.display().to_string()).color(MUTED)).truncate(),
+            )
+            .on_hover_text(self.root.display().to_string());
+            if ui.add_enabled(idle, Button::new("Change folder")).clicked() {
+                self.reset(Page::Location);
             }
         }
         ui.add_space(10.);
         if let Some(free) = self.shelf.free {
-            ui.strong(format!("{} available", size(free)));
+            ui.colored_label(MUTED, format!("{} available", size(free)));
         }
-        ui.colored_label(
-            MUTED,
-            "Use Storage beside a completed scan to review its raw recording.",
-        );
-        if !idle {
-            ui.colored_label(MINT, "Return to Scan for the active job.");
+    }
+    fn pick(&mut self, ui: &mut Ui, root: &Path, kind: &'static str) {
+        if let Some(p) = ui.input(|i| i.raw.dropped_files.first().map(|f| f.path().to_path_buf())) {
+            self.import = p.display().to_string();
         }
-        action
+        ui.horizontal(|ui| {
+            ui.add(
+                TextEdit::singleline(&mut self.import)
+                    .desired_width(526.)
+                    .margin(Margin::symmetric(8, 7))
+                    .hint_text("Drop here or paste the full path"),
+            );
+            if ui.button("Browse...").clicked() {
+                let root = root.to_owned();
+                self.run("Choose a file or folder", move || {
+                    Ok(ResultItem::Picked(station::choose(&root, kind)?))
+                });
+            }
+        });
     }
     fn subpage(&mut self, ui: &mut Ui, root: &Path, idle: bool) -> Option<Action> {
         ui.set_max_width(ui.available_width().min(775.));
@@ -683,11 +715,14 @@ impl Home {
                     ui.colored_label(MINT, s);
                     ui.label(format!("Checked {} seconds ago. The handle is released between operations. Scan checks the device again.",t.elapsed().as_secs()));
                 }
-                ui.colored_label(MUTED,"Studio capture currently requires SuperSpeed USB. Wireless diagnostics remain separate.");
+                ui.colored_label(
+                    MUTED,
+                    "Connect directly to a SuperSpeed USB port for scanning.",
+                );
             }
             Page::Guide => {
                 ui.heading("Camera calibration");
-                ui.label("Use the factory dot board. Sweep three distances across five orientations. Each saved pose needs 40 marks in all three cameras.");
+                ui.label("Keep all 40 dots on the factory board visible. Follow the rings for three distances at each of five angles.");
                 ui.label(
                     "The guide saves a local candidate. It leaves factory calibration unchanged.",
                 );
@@ -707,22 +742,13 @@ impl Home {
             }
             Page::Import => {
                 ui.heading("Import scan");
-                ui.label("Use a binary STL in millimeters or a DepthLab PLY. Studio saves a separate copy. You can align it after import.");
+                ui.label("Choose a binary STL in millimeters or a DepthLab PLY. Studio keeps a separate copy for alignment.");
                 ui.horizontal(|ui| {
                     ui.selectable_value(&mut self.laser, true, "Laser line");
                     ui.selectable_value(&mut self.laser, false, "IR");
                 });
                 ui.colored_label(MUTED,"Direct laser acquisition is unavailable. Import an exported laser surface here.");
-                if let Some(p) =
-                    ui.input(|i| i.raw.dropped_files.first().map(|f| f.path().to_path_buf()))
-                {
-                    self.import = p.display().to_string();
-                }
-                ui.add(
-                    TextEdit::singleline(&mut self.import)
-                        .desired_width(640.)
-                        .hint_text("Drop a mesh or paste its full path"),
-                );
+                self.pick(ui, root, "Mesh files|*.stl;*.ply");
                 if primary(ui, "Import mesh", idle && !self.import.is_empty()) {
                     let input = PathBuf::from(self.import.trim().trim_matches('"'));
                     let dir = self.dir().to_owned();
@@ -730,6 +756,61 @@ impl Home {
                     self.run("Validating and importing triangles", move || {
                         Ok(ResultItem::Imported(layers::import(&input, &dir, laser)?))
                     });
+                }
+            }
+            Page::Location => {
+                ui.heading("Projects folder");
+                ui.label("Choose a directory that contains your projects, or a single project folder. Your files stay where they are.");
+                self.pick(ui, root, "Folder");
+                if primary(ui, "Open folder", idle && !self.import.is_empty()) {
+                    let dir = PathBuf::from(self.import.trim().trim_matches('"'));
+                    if dir.is_absolute() && dir.is_dir() {
+                        self.set_root(&dir);
+                        self.earlier = false;
+                        self.back();
+                    } else {
+                        self.message = "Choose an existing folder.".into();
+                    }
+                }
+            }
+            Page::Markers => {
+                ui.heading("Fixed marker setup");
+                ui.label("Import the centers of 5 to 16 irregularly spaced markers in millimeters. Each scan uses the same origin. Keep the markers fixed and at least five visible.");
+                let saved = self.dir().join(anchors::FILE);
+                let exists = saved.exists();
+                if !exists {
+                    ui.label("CSV header");
+                    ui.monospace(anchors::HEADER);
+                    self.pick(ui, root, "Marker setup|*.csv");
+                    if self.import.is_empty() {
+                        return None;
+                    }
+                }
+                let input = if exists {
+                    saved
+                } else {
+                    PathBuf::from(self.import.trim().trim_matches('"'))
+                };
+                match anchors::Layout::read(&input) {
+                    Ok(map) => {
+                        ui.colored_label(MINT, format!("{} marker centers   /   mm", map.len()));
+                        if exists {
+                            ui.label("Saved for this project. Use a new project if the physical layout changes.");
+                        } else if primary(ui, "Save marker setup", idle) {
+                            match map.import(self.dir()) {
+                                Ok(()) => {
+                                    self.back();
+                                    self.message="Marker setup saved. New scans will default to fixed markers.".into();
+                                    return None;
+                                }
+                                Err(e) => self.message = e.to_string(),
+                            }
+                        }
+                        ui.monospace(format!("{}\n{}", anchors::HEADER, map.rows()));
+                    }
+                    Err(e) => {
+                        ui.colored_label(Color32::YELLOW, e.to_string());
+                    }
                 }
             }
             Page::Align => {
@@ -743,10 +824,10 @@ impl Home {
                     ui.label(*title);
                     ComboBox::from_id_salt(k)
                         .width(390.)
-                        .selected_text(layers::name(&self.paths[self.selection[k]]))
+                        .selected_text(surface_label(&self.paths[self.selection[k]]))
                         .show_ui(ui, |ui| {
                             for (i, p) in self.paths.iter().enumerate() {
-                                ui.selectable_value(&mut self.selection[k], i, layers::name(p));
+                                ui.selectable_value(&mut self.selection[k], i, surface_label(p));
                             }
                         });
                 }
@@ -805,4 +886,58 @@ impl Home {
         }
         None
     }
+}
+
+fn surface_label(p: &Path) -> String {
+    let title = layers::title(p);
+    if p.file_name().is_some_and(|s| s == "scene.ply") {
+        format!("{title} / Full detail")
+    } else {
+        title
+    }
+}
+fn empty(ui: &mut Ui, folder: bool, width: f32) {
+    let height = ui.available_height().clamp(200., 342.);
+    let (r, _) = ui.allocate_exact_size(vec2(width - 6., height), Sense::hover());
+    let painter = ui.painter();
+    painter.rect_filled(r, 10., Color32::from_rgb(19, 30, 41));
+    let c = r.center_top() + vec2(0., height * 0.36);
+    let scale = (height * 0.24).min(width * 0.21);
+    // Isometric sample grid with a cutaway across the top.
+    let project = |x: f32, y: f32, z: f32| c + scale * vec2(x - y, (x + y) * 0.41 - z);
+    for u in -20..=20 {
+        for v in -20..=20 {
+            let (x, y) = (u as f32 / 31., v as f32 / 31.);
+            let d = (x * x + y * y).sqrt();
+            let h = (5. * d).sin() * 0.29 + 0.07 * (6. * x).cos();
+            let col = if u == 1 || v == 1 {
+                MINT
+            } else {
+                Color32::from_rgb(73, 157, 190).gamma_multiply((1. - d * 0.68).max(0.3))
+            };
+            painter.circle_filled(project(x, y, h), 1.25, col);
+        }
+    }
+    painter.text(
+        r.center_bottom() - vec2(0., 65.),
+        Align2::CENTER_CENTER,
+        if folder {
+            "Ready for your first scan"
+        } else {
+            "Create your first project"
+        },
+        FontId::proportional(20.),
+        Color32::WHITE,
+    );
+    painter.text(
+        r.center_bottom() - vec2(0., 36.),
+        Align2::CENTER_CENTER,
+        if folder {
+            "Choose New IR scan or import an existing mesh."
+        } else {
+            "Choose New project to keep your scans and meshes together."
+        },
+        FontId::proportional(14.),
+        MUTED,
+    );
 }

@@ -1,5 +1,7 @@
 # E150 · Continuous USB scanning
 
+> Historical controls. Follow the [current Studio workflow](studio.md) for project navigation, untimed capture, scanner feedback and mesh editing.
+
 Studio can keep the same tracker and recording open from a single Scan tap until the operator stops. A timer is optional. The existing 4, 12 and 30 second trials remain available. Only USB IR Rapid with white fill has the new mode. The Wi-Fi recorder, calibration, diagnostic exposures and laser controls are unchanged.
 
 ## Starting Studio

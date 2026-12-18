@@ -89,7 +89,7 @@ fn recipe(p: PathBuf) -> Item {
     let mut e = Item::new(p);
     let p = &e.path;
     e.recipe = true;
-    e.display = layers::name(p);
+    e.display = layers::title(p);
     let detail = p.with_extension("detail").join("scene.ply");
     let std = p.with_extension("ply");
     let h = p.with_extension("history.txt");
@@ -119,10 +119,12 @@ fn recipe(p: PathBuf) -> Item {
     if let Ok(s) = Project::load(p) {
         e.note = format!(
             "IR   /   {}   /   {} take{}",
-            if s.hybrid {
-                "Markers"
+            if s.layout.is_some() {
+                "Fixed markers"
             } else if s.auto {
                 "Auto"
+            } else if s.hybrid {
+                "Marker assist"
             } else {
                 "Markerless"
             },
@@ -155,9 +157,11 @@ fn folder(path: PathBuf) -> Item {
     let entries = scan(&e.path, false);
     let mut types = HashSet::new();
     for x in &entries {
-        if x.display.starts_with("Laser-") {
+        if x.note.starts_with("Laser") {
             types.insert("Laser");
-        } else if x.display.starts_with("Assembly-") {
+        } else if x.status == "Edited" {
+            types.insert("Edits");
+        } else if x.status == "Aligned" {
             types.insert("Assembly");
         } else {
             types.insert("IR");
@@ -183,7 +187,16 @@ fn folder(path: PathBuf) -> Item {
         .collect();
     e.bytes = e.raw.iter().map(|p| size(p)).sum();
     if let Some(latest) = entries.first() {
-        e.status = latest.status;
+        e.status = if entries
+            .iter()
+            .any(|v| matches!(v.status, "Missing raw" | "Check log" | "Check recipe"))
+        {
+            "Needs attention"
+        } else if entries.iter().any(|v| v.mesh.is_some()) {
+            "Mesh ready"
+        } else {
+            latest.status
+        };
         e.time = e.time.max(latest.time);
     }
     e.mesh = entries.iter().find_map(|x| x.mesh.clone());
@@ -213,11 +226,13 @@ fn scan(dir: &Path, root: bool) -> Vec<Item> {
         } else if !root
             && p.extension().is_some_and(|s| s == "ply")
             && !p.with_extension("dlproj").exists()
-            && !layers::name(&p).ends_with(".largest")
+            && layers::surface(&p)
         {
             let mut item = Item::new(p);
             item.display = layers::name(&item.path);
-            item.status = if item.display.starts_with("Assembly-") {
+            item.status = if item.display.starts_with("Edit-") {
+                "Edited"
+            } else if item.display.starts_with("Assembly-") {
                 "Aligned"
             } else {
                 "Mesh only"
@@ -226,12 +241,15 @@ fn scan(dir: &Path, root: bool) -> Vec<Item> {
                 "Laser line   /   Imported"
             } else if item.display.starts_with("IR-") {
                 "IR   /   Imported"
+            } else if item.status == "Edited" {
+                "Saved copy"
             } else if item.status == "Aligned" {
                 "Registered surfaces"
             } else {
                 "Saved surface"
             }
             .into();
+            item.display = layers::title(&item.path);
             item.mesh = Some(item.path.clone());
             item.thumb = Some(item.path.with_extension("png"));
             entries.push(item)
@@ -249,6 +267,10 @@ pub struct Shelf {
     again: Option<(PathBuf, bool)>,
 }
 impl Shelf {
+    #[cfg(test)]
+    pub fn wait_for_index(&mut self) {
+        *self = self.task.take().unwrap().join().unwrap();
+    }
     pub fn refresh(&mut self, dir: &Path, root: bool) {
         let dir = dir.to_owned();
         if self.task.is_some() {

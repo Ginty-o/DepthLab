@@ -148,12 +148,10 @@ impl Bench {
             selected: Vec::new(),
         });
         Self {
-            view: View {
-                center: V::from(scene.center),
-                span: scene.span.max(0.01),
-                ..home
-            },
-            level: scene.center[2],
+            // The live cloud uses percentiles to suppress outliers. Finished
+            // geometry must open with all of its extremities visible.
+            level: home.center.z,
+            view: home,
             history: t::History::new(g.faces.len()),
             g,
             buf,
@@ -185,6 +183,7 @@ impl Bench {
         Some([(*a).into(), (*b).into()])
     }
     fn changed(&mut self) {
+        self.export.changed(&self.history.states);
         let mut ids = Buffers::default();
         for (&f, &s) in self.g.faces.iter().zip(self.history.states.iter()) {
             match s {
@@ -226,6 +225,9 @@ impl Bench {
             .collect();
         depthlab_stereo::metrology::step(&pts, a, b, 5.)
     }
+    pub fn edited(&self) -> bool {
+        self.export.unsaved_trim()
+    }
     fn edit(&mut self, ui: &mut Ui) {
         let keys = ui.memory(|m| m.focused().is_none());
         let n = self.buf.selected.len();
@@ -233,6 +235,22 @@ impl Bench {
         let mut changed = false;
         ui.horizontal_wrapped(|ui| {
             ui.colored_label(MINT, format!("{n} selected"));
+            if ui
+                .add_enabled(n > 0, Button::new("Frame selection"))
+                .on_hover_text("Zoom to the selected triangles without removing anything")
+                .clicked()
+            {
+                let mut lo = V::repeat(f32::INFINITY);
+                let mut hi = V::repeat(f32::NEG_INFINITY);
+                for f in &self.buf.selected {
+                    for &i in f {
+                        let v = self.g.at(i);
+                        lo = lo.inf(&v);
+                        hi = hi.sup(&v);
+                    }
+                }
+                self.view.fit(lo, hi);
+            }
             if ui.button("Invert").clicked() {
                 changed = self.history.apply(|_, s| 1 - s);
             }
@@ -240,7 +258,7 @@ impl Bench {
                 changed = self.history.apply(|_, _| 0);
             }
             let delete = ui
-                .add_enabled(n > 0 && rest > 0, Button::new("Delete"))
+                .add_enabled(n > 0 && rest > 0, Button::new("Remove selected"))
                 .clicked()
                 || (keys && ui.input(|i| i.key_pressed(Key::Delete)));
             if n > 0 && rest > 0 && delete {
@@ -273,7 +291,7 @@ impl Bench {
         if changed {
             self.changed();
         }
-        ui.small("Drag a box through all layers or click an island. Shift adds, Ctrl subtracts. Export before closing to keep edits.");
+        ui.colored_label(MUTED,"Drag through all layers or click a connected piece. Shift adds, Ctrl subtracts. Save a copy to keep edits.");
     }
     fn toolbar(&mut self, ui: &mut Ui, path: &Path) {
         ui.horizontal_wrapped(|ui| {
@@ -300,23 +318,26 @@ impl Bench {
                 self.view.pitch = 0.;
                 self.view.fit(self.min, self.max);
             }
-            let materials = ["Ice", "Clay", "Metal", "Depth", "Normals"];
-            ComboBox::from_id_salt("finish")
-                .width(83.)
-                .selected_text(materials[self.material as usize])
-                .show_ui(ui, |ui| {
-                    for (i, v) in materials.iter().enumerate() {
-                        ui.selectable_value(&mut self.material, i as i32, *v);
-                    }
-                });
-            ui.checkbox(&mut self.wire, "Wire");
-            if self.material < 3 {
-                ui.add(
-                    Slider::new(&mut self.light, 0.0..=360.)
-                        .text("Light")
-                        .show_value(false),
-                );
-            }
+            ui.menu_button("Appearance", |ui| {
+                ui.set_min_width(218.);
+                ui.strong("Surface");
+                for (i, v) in ["Ice", "Clay", "Metal", "Depth", "Normals"]
+                    .into_iter()
+                    .enumerate()
+                {
+                    ui.selectable_value(&mut self.material, i as i32, v);
+                }
+                ui.separator();
+                ui.checkbox(&mut self.wire, "Wireframe");
+                if self.material < 3 {
+                    ui.add(
+                        Slider::new(&mut self.light, 0.0..=360.)
+                            .text("Light angle")
+                            .show_value(false),
+                    );
+                }
+            });
+            ui.separator();
             self.export.ui(
                 ui,
                 path,
@@ -394,15 +415,17 @@ impl Bench {
             }
             Tool::Orbit => {
                 ui.horizontal_wrapped(|ui| {
-                    if ui.button("Fit").clicked() {
+                    if ui.button("Fit view").clicked() {
                         self.view.fit(self.min, self.max);
                     }
                     for (label, p, y) in [
-                        ("Back", 0., std::f32::consts::PI),
+                        ("Rear", 0., std::f32::consts::PI),
+                        ("Left", 0., std::f32::consts::FRAC_PI_2),
                         ("Right", 0., -std::f32::consts::FRAC_PI_2),
                         ("Top", -std::f32::consts::FRAC_PI_2, 0.),
+                        ("Bottom", std::f32::consts::FRAC_PI_2, 0.),
                     ] {
-                        if ui.small_button(label).clicked() {
+                        if ui.button(label).clicked() {
                             self.view.pitch = p;
                             self.view.yaw = y;
                             self.view.fit(self.min, self.max);
@@ -607,7 +630,7 @@ impl Bench {
         }
         let n = self.buf.selected.len() + self.buf.ordinary.len();
         let label = format!(
-            "GPU   /   {n} triangles   /   {:.0}%   /   {}   {}",
+            "{n} triangles   /   {:.0}%   /   {}   {}",
             self.view.zoom * 100.,
             self.view.orientation(),
             self.notice
@@ -697,6 +720,28 @@ fn fit_keeps_top_and_side_extents_visible() {
         for i in 0..8 {
             let v = V::from_fn(|k, _| if i & (1 << k) == 0 { min[k] } else { max[k] });
             assert!(rect.contains(t::project(&m, v, rect)));
+        }
+    }
+}
+
+#[test]
+fn opening_a_mesh_frames_sparse_extremities_even_with_a_dense_center() {
+    let mut vertices = vec![V::zeros(); 997];
+    vertices.extend([
+        V::new(150., -22., 0.),
+        V::new(-80., 200., 0.),
+        V::new(1., -107., 0.),
+    ]);
+    let scene = super::scan::render(depthlab_stereo::tracking::Mesh {
+        vertices,
+        faces: vec![[997, 998, 999]],
+    });
+    let bench = Bench::new(&scene);
+    for size in [vec2(1210., 650.), vec2(480., 640.)] {
+        let rect = Rect::from_min_size(Pos2::ZERO, size);
+        let mat = bench.view.camera(rect, 1000.).0;
+        for id in 997..=999 {
+            assert!(rect.contains(t::project(&mat, bench.g.at(id), rect)));
         }
     }
 }

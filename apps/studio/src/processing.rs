@@ -11,7 +11,6 @@ use std::{
 #[derive(Clone, Default)]
 pub struct Requests {
     pub cancel: Arc<AtomicBool>,
-    pub pause: Arc<AtomicBool>,
 }
 impl Requests {
     pub fn cancelled(&self) -> bool {
@@ -143,7 +142,6 @@ fn checkpoint_and_estimate() {
     assert_eq!(estimate(0., 0, 0), None);
     let r = Requests::default();
     let j = r.clone();
-    r.pause.store(true, Ordering::Release);
     assert!(j.checkpoint().is_ok());
     r.cancel.store(true, Ordering::Release);
     assert!(j.checkpoint().is_err());
