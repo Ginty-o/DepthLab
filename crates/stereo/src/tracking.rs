@@ -14,8 +14,12 @@ pub enum Recovery {
     Standard,
     Sparse,
     Adaptive,
+    Map,
 }
 impl Recovery {
+    fn adaptive(self) -> bool {
+        matches!(self, Self::Adaptive | Self::Map)
+    }
     pub fn enabled(self) -> bool {
         self != Self::Standard
     }
@@ -561,7 +565,7 @@ impl Tracker {
         inertial: bool,
     ) -> Option<Fix> {
         let Some(r) = &self.reference else {
-            let adaptive = self.recovery == Recovery::Adaptive;
+            let adaptive = self.recovery.adaptive();
             // Keep the original bootstrap when it has enough support. Only
             // retry with variable normal baselines on a sparse initial view.
             // Neither solve may borrow rotational conditioning from the gyro.
@@ -583,15 +587,22 @@ impl Tracker {
         };
         let seed = r.world.inverse() * self.last;
         let prior = V::from(rotation);
-        let adaptive = self.recovery == Recovery::Adaptive;
+        let adaptive = self.recovery.adaptive();
         let gyro_ok =
             inertial && self.failures == 0 && prior.norm() < if adaptive { 0.14 } else { 0.08 };
         let predict = gyro_ok || (prior.norm() < 0.035 && prior.norm() > 0. && self.failures == 0);
         let guess = if predict {
             self.predictions += 1;
+            // Keep the motion seed through the full accepted step range.
+            // The geometric gates below still bound the measured displacement.
+            let prediction_limit = if self.recovery == Recovery::Map {
+                14.
+            } else {
+                10.
+            };
             let shift = self
                 .step
-                .filter(|m| gyro_ok && m.translation.vector.norm() < 10.)
+                .filter(|m| gyro_ok && m.translation.vector.norm() < prediction_limit)
                 .map_or(V::zeros(), |m| m.translation.vector * 0.85);
             seed * Pose::new(shift, prior)
         } else {

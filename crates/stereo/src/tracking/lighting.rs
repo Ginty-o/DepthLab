@@ -1,6 +1,6 @@
 //! Exposure events are hints. Image evidence catches unlogged fill pulses and
 //! delayed responses. Never rescale the planes used for disparity or fusion.
-use super::{Recovery, Tracker};
+use super::Tracker;
 use crate::gpu::Rectified;
 
 #[derive(Clone, Default)]
@@ -42,7 +42,7 @@ impl Tracker {
     /// A command can precede its optical effect. Quarantine new visual templates
     /// only. The geometry solver and its independent validation remain active.
     pub fn exposure_change(&mut self) {
-        if self.recovery == Recovery::Adaptive {
+        if self.recovery.adaptive() {
             self.light.settle = 4;
         }
     }

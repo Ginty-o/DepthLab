@@ -1,8 +1,14 @@
 # DepthLab Studio · Acquisition and review
 
+## E164 / Recovering a lost scan
+
+Choose **New IR scan** and **Markerless** to use [scan-wide recovery](e164.md). If tracking is lost, slow down and show any distinctive area you already scanned. A corner with two or three surfaces is easier to locate than a broad flat face. Keep the scanner steady briefly when tracking resumes. There is no need to find the last camera position. Keep the subject fixed relative to its surroundings.
+
+Existing scans continue and reprocess with their original settings. Start a new scan in the same project for this version. Marker assist and fixed markers are unchanged.
+
 ## E163 / Markerless scanning
 
-New markerless scans automatically use [adaptive recovery](e163.md) during acquisition and reconstruction. Existing scans keep their saved tracking settings when reopened, continued or rebuilt. If final checks fail, keep the reported recording and its diagnostics together. An unverified partial cannot be opened as a completed scan.
+The earlier DLPROJECT6 scans use [adaptive recovery](e163.md) during acquisition and reconstruction. Existing scans keep their saved tracking settings when reopened, continued or rebuilt. If final checks fail, keep the reported recording and its diagnostics together. An unverified partial cannot be opened as a completed scan.
 
 ## E158 / From project to mesh
 

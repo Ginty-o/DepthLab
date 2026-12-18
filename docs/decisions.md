@@ -433,3 +433,11 @@ Use recognized generated names and remove only empty directories. Exports can li
 Version the new mode so historical scans, continuations and assisted modes keep their prior settings. Keep the original bootstrap when supported. Using only normalized corner scores lost the return on the private regression, so normalization supplies a second feature set. Predictions initialize or reject measured solutions. They cannot fill unmeasured gaps. Avoid learning transient visual templates and permit a geometric match in the reverse direction when visibility changes. Reject conflicting anchor hypotheses.
 
 Choose a like-for-like shutter for the final ambient comparison. Exposure changes can invalidate the original brightness comparison. Increasing tolerances would also mask a light that remained on. Keep both shutdown acknowledgments and the strict measured dark tail. Preserve a failed take and its diagnostics separately from playable captures.
+
+## E164 / Recover on overlapping measured surfaces
+
+The latest loss happened while the previous measured step still met the tracking bound but exceeded the translation predictor cutoff. Keep the predictor available across the accepted range. Retain the original fit and step bounds.
+
+A scan can cover many sides before a tracking interruption. Protect distinct older viewpoints as well as recent poses and the origin. Search the accumulated geometry independently when local and appearance-based alignment fail. A rejected visual proposal previously displaced a better geometry hypothesis on the recorded return test. Keep weak visual proposals out of the geometry search. Use occupancy only for candidate ranking, verify the actual surface with independent rays and reject conflicting poses. Leave fusion paused when ambiguous. Accept the extra recovery work on loss to avoid changing the normal tracking path's frame budget.
+
+Persist a new mode so replay and continuation remain reproducible. Keep the previous recording and outputs unchanged when comparing the new algorithm.

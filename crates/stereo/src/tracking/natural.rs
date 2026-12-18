@@ -1,6 +1,8 @@
 //! Sparse stereo-backed natural features. Retrieval proposes a pose only.
 //! Require independent held-out depths before installing a new reference.
 use super::*;
+#[path = "scan_map.rs"]
+mod scan_map;
 use crate::gpu::Rectified;
 use std::{collections::VecDeque, sync::Arc};
 
@@ -181,6 +183,7 @@ struct Key {
     features: Vec<Feature>,
     normalized: Vec<Feature>,
     cloud: Vec<V>,
+    sketch: Option<scan_map::Sketch>,
     templates: Vec<StereoFlow>,
 }
 #[derive(Default, Clone)]
@@ -190,6 +193,9 @@ pub(super) struct Atlas {
     flows: usize,
     stereo: usize,
     recovered: usize,
+    occupancy: std::sync::OnceLock<Arc<scan_map::Pyramid>>,
+    proposals: usize,
+    map_returns: usize,
     pub(super) heading: Option<nalgebra::UnitQuaternion<f32>>,
 }
 impl Atlas {
@@ -206,6 +212,9 @@ impl Key {
     }
 }
 impl Tracker {
+    pub fn return_stats(&self) -> (usize, usize) {
+        (self.atlas.proposals, self.atlas.map_returns)
+    }
     pub fn visual_stats(&self) -> (usize, usize, usize, usize, usize) {
         let a = &self.atlas;
         (a.keys.len(), a.observations, a.flows, a.stereo, a.recovered)
@@ -213,12 +222,18 @@ impl Tracker {
     // A short, uninterrupted gyro chain can veto a geometrically plausible
     // repeat of a different side of the object. It never supplies position.
     pub(super) fn heading_conflict(&self, pose: Pose) -> bool {
-        self.recovery == Recovery::Adaptive
+        let limit = if self.recovery == Recovery::Map {
+            // Tolerate gradual integration error, not a sudden change of side.
+            0.025 + 0.00012 * self.failures as f32
+        } else {
+            0.14
+        };
+        self.recovery.adaptive()
             && (1..=160).contains(&self.failures)
             && self
                 .atlas
                 .heading
-                .is_some_and(|q| q.angle_to(&pose.rotation) > 0.14)
+                .is_some_and(|q| q.angle_to(&pose.rotation) > limit)
     }
     fn predict_heading(&mut self, spin: Option<[f32; 3]>) {
         let old = if self.failures == 0 {
@@ -290,7 +305,7 @@ impl Tracker {
         spin: Option<[f32; 3]>,
     ) -> Option<Fix> {
         self.predict_heading(spin);
-        let adaptive = self.recovery == Recovery::Adaptive;
+        let adaptive = self.recovery.adaptive();
         let changing = adaptive && self.light.observe(images);
         if self.tentative.is_some()
             && points.len() >= 4000
@@ -334,13 +349,16 @@ impl Tracker {
                     return fix;
                 }
             }
-            if f.len() >= 12 {
-                if a.keys.len() >= 32 {
+            if f.len() >= 12 || self.recovery == Recovery::Map {
+                if self.recovery == Recovery::Map {
+                    a.occupancy.take();
+                    scan_map::make_room(&mut a.keys);
+                } else if a.keys.len() >= 32 {
                     a.keys.remove(1);
                 }
                 let templates = f
                     .iter()
-                    .step_by(f.len().div_ceil(32))
+                    .step_by(f.len().div_ceil(32).max(1))
                     .filter_map(|x| StereoFlow::new(x.p, images, b))
                     .collect();
                 a.keys.push_back(Arc::new(Key {
@@ -352,6 +370,8 @@ impl Tracker {
                         vec![]
                     },
                     cloud: points.to_vec(),
+                    sketch: (self.recovery == Recovery::Map)
+                        .then(|| scan_map::Sketch::build(points)),
                     templates,
                 }));
             }
@@ -366,7 +386,7 @@ impl Tracker {
         } else {
             vec![]
         };
-        let a = &self.atlas;
+        let a = &mut self.atlas;
         let mut proposals = Vec::new();
         let n = a.keys.len();
         let mut indices: Vec<_> = (0..n).collect();
@@ -409,6 +429,8 @@ impl Tracker {
         }
         // The best descriptor score may be a repeated pattern. Retain distinct
         // anchors and try the next candidate if depth rejects the first one.
+        a.proposals += proposals.len();
+        let a = &self.atlas;
         proposals.sort_by_key(|&(_, _, count)| std::cmp::Reverse(count));
         let check = |(index, mut seed, _): (usize, Pose, usize)| -> Option<Fix> {
             let key = &a.keys[index];
@@ -466,10 +488,18 @@ impl Tracker {
             Some(Fix { pose, support, rms })
         };
         let mut verified = proposals
-            .into_iter()
+            .iter()
+            .copied()
             .take(if adaptive { 3 } else { 1 })
             .filter_map(check);
-        let Fix { pose, support, rms } = verified.next()?;
+        let aligned = verified.next();
+        let mapped = if self.recovery == Recovery::Map && aligned.is_none() {
+            scan_map::recover(self, points, spin)
+        } else {
+            None
+        };
+        let from_map = aligned.is_none();
+        let Fix { pose, support, rms } = aligned.or(mapped)?;
         // Ambiguous independent anchors must not move the map.
         if adaptive
             && verified.any(|other| {
@@ -488,6 +518,7 @@ impl Tracker {
         self.lost -= 1;
         self.relocalizations += 1;
         self.atlas.recovered += 1;
+        self.atlas.map_returns += usize::from(from_map);
         Some(Fix { pose, support, rms })
     }
 }
@@ -600,6 +631,7 @@ mod tests {
                 pose,
                 features: f.clone(),
                 normalized: Vec::new(),
+                sketch: None,
                 cloud,
                 templates: Vec::new(),
             })

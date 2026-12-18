@@ -37,6 +37,11 @@ fn markerless_sweep() {
 fn adaptive_markerless_sweep() {
     sweep(Recovery::Adaptive);
 }
+#[test]
+#[ignore = "1200 measured poses with scan-wide recovery enabled"]
+fn map_markerless_sweep() {
+    sweep(Recovery::Map);
+}
 fn sweep(recovery: Recovery) {
     let world = terrain();
     let mut t = Tracker {
@@ -69,7 +74,7 @@ fn sweep(recovery: Recovery) {
         }
         let spin = (last.inverse() * truth).rotation.scaled_axis() + V::new(0.00001, 0., -0.00001);
         let hint = (i % 83 != 0).then_some(spin.into());
-        let fix = if recovery == Recovery::Adaptive {
+        let fix = if recovery.adaptive() {
             if i.is_multiple_of(108) {
                 t.exposure_change();
             }
@@ -84,7 +89,7 @@ fn sweep(recovery: Recovery) {
         }
         last = truth;
     }
-    if recovery == Recovery::Adaptive {
+    if recovery.adaptive() {
         assert_eq!(t.light_transitions(), 44);
     }
     errors.sort_by(f32::total_cmp);

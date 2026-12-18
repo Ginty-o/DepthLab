@@ -584,6 +584,16 @@ fn process(
             }
             .into();
         }
+        if tracker.recovery == depthlab_stereo::tracking::Recovery::Map
+            && status.starts_with("Tracking lost")
+        {
+            status = if pts.len() < 4000 || median <= 0. {
+                "Tracking lost · show more surface detail"
+            } else {
+                "Tracking lost · slow down over any scanned area"
+            }
+            .into();
+        }
         if lit && track && far > 0. && median > far && status.starts_with("Tracking ·") {
             status.push_str(" · beyond far limit");
         }

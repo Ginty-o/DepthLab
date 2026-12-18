@@ -37,6 +37,8 @@ mod rebuild;
 mod recover;
 mod registration;
 mod retention;
+#[cfg(test)]
+mod return_bench;
 mod review;
 mod revisit;
 mod samples;

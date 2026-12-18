@@ -1,8 +1,12 @@
 # Handoff · 2026-12-18
 
-## Current handoff - E163
+## Current handoff - E164
 
-[Adaptive markerless tracking](e163.md) is the default for new markerless scans. Restart the release build. Existing recipes retain their mode for playback, continuation and rebuild. The interrupted private recording remains read-only. Replay accepted 2,000 of 2,115 mapping pairs, up from 261 standard and 1,530 sparse. A 115-pair gap remains, including 80 frames below 2,500 points. The tracker returned without filling the gap. Neither physical accuracy nor 99.9% tracking is established.
+[Scan-wide markerless recovery](e164.md) is enabled for new markerless scans. DLPROJECT7 persists the solver. Prior continuations and rebuilds preserve their saved mode. The long private replay passed all 3,742 mapping pairs and a separate standard rebuild. Nine earlier-view tests and three interrupted trajectories reacquired on the first presented pair. These are replay comparisons. The prior low-depth recording still loses 115 pairs. The next useful physical check is an actual loss and return to another distinctive side, followed by inspection for seams. No device was operated for this work.
+
+## Previous handoff - E163
+
+[Adaptive markerless tracking](e163.md) was the E163 default. Restart the release build. Existing recipes retain their mode for playback, continuation and rebuild. The interrupted private recording remains read-only. Replay accepted 2,000 of 2,115 mapping pairs, up from 261 standard and 1,530 sparse. A 115-pair gap remains, including 80 frames below 2,500 points. The tracker returned without filling the gap. Neither physical accuracy nor 99.9% tracking is established.
 
 Next is the optional supervised E163.11 physical check. See the last section of the E163 notes. Stop at a higher selected exposure and verify both lights turn off, the stereo shutter restores, the dark tail passes, the recording verifies and the rebuilt surface aligns. Keep all normal device guards. No hardware was operated in E163.1-10.
 

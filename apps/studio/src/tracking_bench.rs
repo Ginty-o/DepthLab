@@ -84,7 +84,13 @@ fn interrupted_markerless_take() -> Result<()> {
     let mut gpu = Preview::with_slopes(true)?;
     let mut detail = Preview::detailed()?;
     println!("GPU {}", gpu.name);
-    let mut scores = [Recovery::Standard, Recovery::Sparse, Recovery::Adaptive].map(|mode| {
+    let mut scores = [
+        Recovery::Standard,
+        Recovery::Sparse,
+        Recovery::Adaptive,
+        Recovery::Map,
+    ]
+    .map(|mode| {
         let mut s = Score::default();
         s.tracker.recovery = mode;
         s.tracker.new_take();
@@ -249,7 +255,7 @@ fn interrupted_markerless_take() -> Result<()> {
     assert!(stamp.is_none());
     depth_us.sort_unstable();
     println!(
-        "Three trackers + checked read + stereo {:?}, shared stereo us median/p95 {}/{}",
+        "Four trackers + checked read + stereo {:?}, shared stereo us median/p95 {}/{}",
         begin.elapsed(),
         depth_us[depth_us.len() / 2],
         depth_us[depth_us.len() * 95 / 100]
@@ -257,7 +263,8 @@ fn interrupted_markerless_take() -> Result<()> {
     for s in &mut scores {
         s.summary();
     }
-    let [old, sparse, current] = scores;
+    let [old, sparse, adaptive, current] = scores;
+    assert_eq!(adaptive.tracker.accepted, 2000);
     assert_eq!(old.tracker.accepted, 261);
     assert_eq!(sparse.tracker.accepted, 1530);
     assert!(!old.at_jump && current.at_jump && current.gap == 0);

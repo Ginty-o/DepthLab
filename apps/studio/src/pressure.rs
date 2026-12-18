@@ -52,7 +52,7 @@ pub fn pressure(root: &Path, take: &Path, out: &Path, mode: &str) -> Result<()> 
         s.burst = mode == "--pressure-burst";
         s.recorded = mode == "--pressure-recorded";
         s.detail_retry = true;
-        s.recovery = depthlab_stereo::tracking::Recovery::Adaptive;
+        s.recovery = depthlab_stereo::tracking::Recovery::Map;
         s.dense_preview = true;
         s.far = 550.;
         s.mirror = Some(File::create_new(&scratch)?);
