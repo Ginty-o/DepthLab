@@ -19,6 +19,10 @@ use std::{
 pub enum Action {
     Folder(PathBuf),
     Scan,
+    Continue(PathBuf),
+    Delete(PathBuf),
+    Markers(PathBuf),
+    LastPass(PathBuf),
     Build(PathBuf),
     Replay(PathBuf),
     Mesh(PathBuf),
@@ -35,6 +39,9 @@ enum Page {
     Markers,
     Location,
     Storage,
+    Delete,
+    Deleted,
+    ExportMarkers,
 }
 enum ResultItem {
     Picked(Option<String>),
@@ -67,6 +74,8 @@ pub struct Home {
     earlier: bool,
     plan: Option<Review>,
     erase: String,
+    marker_export: Option<anchors::Export>,
+    marker_preview: Option<(PathBuf, Result<anchors::Layout, String>)>,
 }
 pub fn primary(ui: &mut Ui, text: &str, enable: bool) -> bool {
     ui.add_enabled(
@@ -93,6 +102,39 @@ impl Studio {
     pub(super) fn home_action(&mut self, action: Action) {
         match action {
             Action::Mesh(file) => self.open_mesh(file),
+            Action::Continue(path) => {
+                let Some(dir) = self.home.project_dir() else {
+                    return;
+                };
+                match Setup::resume(dir, path) {
+                    Ok(setup) => {
+                        self.live = None;
+                        self.meshes = Default::default();
+                        self.setup = setup;
+                        self.ready = false;
+                        self.home.visible = false;
+                    }
+                    Err(e) => {
+                        self.live = None;
+                        self.meshes = Default::default();
+                        self.home.visible = true;
+                        self.home.back();
+                        self.home.message = e.to_string();
+                    }
+                }
+            }
+            Action::Delete(path) => {
+                self.home.reset(Page::Delete);
+                self.home.paths = vec![path];
+            }
+            Action::Markers(path) => self.home.export_markers(&path),
+            Action::LastPass(path) => match Project::load(&path) {
+                Ok(mut p) if p.takes.len() > 1 => {
+                    p.takes = p.takes.split_off(p.takes.len() - 1);
+                    self.offline(Offline::Build(p))
+                }
+                _ => self.home.message = "Cannot find a saved additional pass.".into(),
+            },
             Action::Build(path) => match Project::load(&path) {
                 Ok(project) => self.offline(Offline::Build(project)),
                 Err(e) => self.home.message = e.to_string(),
@@ -150,8 +192,11 @@ impl Home {
     fn reset(&mut self, page: Page) {
         self.page = page;
         self.import.clear();
+        self.name.clear();
         self.message.clear();
         self.plan = None;
+        self.marker_export = None;
+        self.marker_preview = None;
         self.erase.clear();
         self.confirmed = false;
         self.white = false;
@@ -434,7 +479,7 @@ impl Home {
                     {
                         continue;
                     }
-                    Self::row(ui, e, left, idle, &mut action, &mut review);
+                    Self::row(ui, e, left, idle, folder, &mut action, &mut review);
                 }
             });
         if let Some(path) = review {
@@ -452,6 +497,7 @@ impl Home {
         e: &mut shelf::Item,
         left: f32,
         idle: bool,
+        folder: bool,
         action: &mut Option<Action>,
         review: &mut Option<PathBuf>,
     ) {
@@ -543,25 +589,67 @@ impl Home {
                                 {
                                     *action = Some(Action::Build(e.path.clone()));
                                 }
-                                if e.recipe && idle {
-                                    ui.menu_button("Recording", |ui| {
-                                        if e.raw.len() == 1 && ui.button("Play recording").clicked()
+                                if folder
+                                    && e.recipe
+                                    && ui
+                                        .add_enabled(idle, Button::new("Continue scan"))
+                                        .on_hover_text(
+                                            "Record another pass and combine it with this scan.",
+                                        )
+                                        .clicked()
+                                {
+                                    *action = Some(Action::Continue(e.path.clone()));
+                                }
+                                if (e.recipe || folder) && idle {
+                                    ui.menu_button("Actions", |ui| {
+                                        if e.recipe
+                                            && e.raw.len() == 1
+                                            && ui.button("Play recording").clicked()
                                         {
                                             *action = Some(Action::Replay(e.path.clone()));
                                             ui.close();
                                         }
-                                        if e.mesh.is_some()
+                                        if e.recipe
+                                            && e.mesh.is_some()
                                             && ui.button("Rebuild as copy").clicked()
                                         {
                                             *action = Some(Action::Build(e.path.clone()));
                                             ui.close();
                                         }
-                                        if e.raw.len() == 1
+                                        if e.recipe
+                                            && e.raw.len() > 1
+                                            && ui.button("Build last pass separately").clicked()
+                                        {
+                                            *action = Some(Action::LastPass(e.path.clone()));
+                                            ui.close();
+                                        }
+                                        if folder
+                                            && e.markers
+                                            && ui.button("Export markers…").clicked()
+                                        {
+                                            *action = Some(Action::Markers(e.path.clone()));
+                                            ui.close();
+                                        }
+                                        if e.recipe
+                                            && e.raw.len() == 1
                                             && e.mesh.is_some()
                                             && ui.button("Review storage").clicked()
                                         {
                                             *review = Some(e.raw[0].clone());
                                             ui.close();
+                                        }
+                                        if folder {
+                                            ui.separator();
+                                            if ui
+                                                .button(
+                                                    RichText::new("Delete scan…")
+                                                        .color(Color32::LIGHT_RED),
+                                                )
+                                                .clicked()
+                                            {
+                                                *action = Some(Action::Delete(e.path.clone()));
+                                                ui.close();
+                                            }
                                         }
                                     });
                                 }
@@ -643,6 +731,14 @@ impl Home {
                     "Add surveyed markers for a shared origin."
                 },
             );
+            ui.add_space(10.);
+            if ui
+                .add_enabled(idle, Button::new("Deleted scans").min_size(vec2(rail, 32.)))
+                .clicked()
+            {
+                self.reset(Page::Deleted);
+                self.paths = super::trash::list(self.dir());
+            }
         } else {
             ui.strong("Projects folder");
             ui.add(
@@ -676,6 +772,47 @@ impl Home {
                 });
             }
         });
+    }
+    fn export_markers(&mut self, path: &Path) {
+        match anchors::Export::load(path) {
+            Err(e) => self.message = e.to_string(),
+            Ok(map) => {
+                self.reset(Page::ExportMarkers);
+                self.name = if path.file_name().is_some_and(|n| n == anchors::FILE) {
+                    "Project setup".to_owned()
+                } else {
+                    layers::title(path)
+                };
+                self.import = self.dir().display().to_string();
+                self.marker_export = Some(map);
+            }
+        }
+    }
+    fn marker_save_ui(&mut self, ui: &mut Ui, root: &Path, idle: bool) {
+        ui.heading("Export markers");
+        ui.strong(&self.name);
+        ui.label("Choose a folder for a new CSV file. Existing files stay unchanged.");
+        self.pick(ui, root, "Folder");
+        let Some(export) = self.marker_export.as_ref() else {
+            return;
+        };
+        ui.colored_label(
+            MINT,
+            format!("{} markers in millimeters", export.layout.len()),
+        );
+        ui.label(if export.measured {"Estimated centers in this scan’s coordinate system. Check the positions and spacing before using them as a fixed setup."}else{"Fixed positions and IDs from the saved layout."});
+        if primary(ui, "Export CSV", idle) {
+            match export.write(Path::new(self.import.trim().trim_matches('"'))) {
+                Ok(path) => {
+                    self.back();
+                    self.message = format!("Markers saved to {}", path.display());
+                    return;
+                }
+                Err(e) => self.message = e.to_string(),
+            }
+        }
+        ui.monospace(anchors::HEADER);
+        export.layout.preview(ui);
     }
     fn subpage(&mut self, ui: &mut Ui, root: &Path, idle: bool) -> Option<Action> {
         ui.set_max_width(ui.available_width().min(775.));
@@ -774,9 +911,63 @@ impl Home {
                     }
                 }
             }
+            Page::Delete => {
+                let path = &self.paths[0];
+                ui.heading("Delete scan?");
+                ui.strong(layers::title(path));
+                ui.label("This moves the scan and its mesh versions to Deleted scans. You can restore it here in the project. Shared recordings, other passes and saved copies stay intact.");
+                ui.colored_label(MUTED,"Deleting a scan doesn’t free disk space. Use Review storage separately to manage a recording.");
+                ui.horizontal(|ui| {
+                    if ui.button("Cancel").clicked() {
+                        self.back()
+                    } else if ui
+                        .add_enabled(
+                            idle,
+                            Button::new(RichText::new("Delete scan").color(Color32::LIGHT_RED)),
+                        )
+                        .clicked()
+                    {
+                        match super::trash::delete(self.dir(), &self.paths[0]) {
+                            Ok(()) => {
+                                self.back();
+                                self.message = "Moved to Deleted scans.".into();
+                            }
+                            Err(e) => self.message = e.to_string(),
+                        }
+                    }
+                });
+            }
+            Page::Deleted => {
+                ui.heading("Deleted scans");
+                if self.paths.is_empty() {
+                    ui.label("No deleted scans in this project.");
+                }
+                let mut restore = None;
+                for path in &self.paths {
+                    ui.push_id(path, |ui| {
+                        ui.horizontal(|ui| {
+                            if ui.add_enabled(idle, Button::new("Restore")).clicked() {
+                                restore = Some(path.clone())
+                            }
+                            ui.strong(layers::title(path));
+                            ui.small(layers::name(path));
+                        })
+                    });
+                }
+                if let Some(path) = restore {
+                    match super::trash::restore(self.dir(), &path) {
+                        Ok(()) => {
+                            self.back();
+                            self.message = format!("Restored {}", layers::title(&path));
+                        }
+                        Err(e) => self.message = e.to_string(),
+                    }
+                }
+            }
+            Page::ExportMarkers => self.marker_save_ui(ui, root, idle),
             Page::Markers => {
                 ui.heading("Fixed marker setup");
-                ui.label("Import the centers of 5 to 16 irregularly spaced markers in millimeters. Each scan uses the same origin. Keep the markers fixed and at least five visible.");
+                ui.label("Import five or more irregularly spaced centers in millimeters. Keep at least five recognizable markers visible. New scans share the same origin.");
                 let saved = self.dir().join(anchors::FILE);
                 let exists = saved.exists();
                 if !exists {
@@ -792,11 +983,28 @@ impl Home {
                 } else {
                     PathBuf::from(self.import.trim().trim_matches('"'))
                 };
-                match anchors::Layout::read(&input) {
+                if self
+                    .marker_preview
+                    .as_ref()
+                    .is_none_or(|(p, _)| p != &input)
+                {
+                    self.marker_preview = Some((
+                        input.clone(),
+                        anchors::Layout::read(&input).map_err(|e| e.to_string()),
+                    ));
+                }
+                if ui.small_button("Reload CSV").clicked() {
+                    self.marker_preview = None;
+                    return None;
+                }
+                match &self.marker_preview.as_ref().unwrap().1 {
                     Ok(map) => {
                         ui.colored_label(MINT, format!("{} marker centers   /   mm", map.len()));
                         if exists {
                             ui.label("Saved for this project. Use a new project if the physical layout changes.");
+                            if primary(ui, "Export markers…", idle) {
+                                return Some(Action::Markers(input));
+                            }
                         } else if primary(ui, "Save marker setup", idle) {
                             match map.import(self.dir()) {
                                 Ok(()) => {
@@ -807,7 +1015,8 @@ impl Home {
                                 Err(e) => self.message = e.to_string(),
                             }
                         }
-                        ui.monospace(format!("{}\n{}", anchors::HEADER, map.rows()));
+                        ui.monospace(anchors::HEADER);
+                        map.preview(ui);
                     }
                     Err(e) => {
                         ui.colored_label(Color32::YELLOW, e.to_string());

@@ -45,6 +45,7 @@ mod sensors;
 mod shelf;
 mod station;
 mod trajectory;
+mod trash;
 mod view_cube;
 mod viewport;
 mod workbench;

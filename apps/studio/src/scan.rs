@@ -127,6 +127,15 @@ fn replay_with_stages(
     let mut tracker = Tracker::default();
     let mut map = Volume::new(project.voxel)?;
     let mut all = vec![];
+    // Single-take assist can run the historical, tick-indexed refinement pass.
+    // Across captures ticks can repeat. Fuse the navigator's accepted poses directly.
+    let multi_assist = project.hybrid && project.takes.len() > 1;
+    if project.takes.len() > 1 {
+        map.continuous_replay();
+    }
+    if multi_assist {
+        map.require_baseline();
+    }
     let mut hybrid = false;
     let mut journal = super::trajectory::Journal::default();
     let mut constraints = std::collections::HashMap::new();
@@ -134,7 +143,9 @@ fn replay_with_stages(
         progress(part + 1, 0, 0)?;
         tracker.new_take();
         tracker.recovery_experiment = project.recovery && !project.hybrid;
-        let before = tracker.accepted;
+        if multi_assist && part > 0 {
+            journal.nav.new_take();
+        }
         let mut gyro = Vec::new();
         let mut last = None;
         let mut zero = super::zero::Zero::default();
@@ -200,11 +211,12 @@ fn replay_with_stages(
         } else {
             None
         };
+        let guided = hybrid || multi_assist;
         let piped = parallel.is_some();
         let mut process = |p: super::live::Pair,
                            prepared: Option<super::rebuild::Prepared>|
          -> Result<()> {
-            if (!hybrid || project.auto) && window.start >= 35 {
+            if (!guided || project.auto) && window.start >= 35 {
                 zero.observe(rows.len(), p.left.tick, &gyro);
             }
             if rows.len().is_multiple_of(4) {
@@ -246,7 +258,7 @@ fn replay_with_stages(
             };
             // Match the live Rapid pose solver. Reserve detailed stereo for fusion.
             let live_depth =
-                project.layout.is_none() && (!hybrid || project.auto) && window.start >= 35;
+                project.layout.is_none() && (!guided || project.auto) && window.start >= 35;
             let mut pts = if let Some(points) = seed {
                 points
             } else if live_depth {
@@ -257,7 +269,7 @@ fn replay_with_stages(
             } else {
                 gpu.borrowed(&model, &planes)?
             };
-            if live_depth && !hybrid && (2500..4000).contains(&pts.len()) {
+            if live_depth && !guided && (2500..4000).contains(&pts.len()) {
                 let more = gpu.borrowed(&model, &planes)?;
                 if agrees(&model, &pts, &more) {
                     pts = more;
@@ -271,7 +283,7 @@ fn replay_with_stages(
                 let fix = if let Some(layout) = &project.layout {
                     let dots = depthlab_stereo::markers::rapid(&model, &p.left.data, &p.right.data);
                     layout.solve(&dots, &mut tracker)
-                } else if hybrid && (!project.auto || journal.nav.assist.locked()) {
+                } else if guided && (!project.auto || journal.nav.assist.locked()) {
                     let rotation = from.map_or([0.; 3], |start| {
                         if journal.nav.assist.map().is_empty() {
                             gyro_step(&gyro, start, t)
@@ -289,8 +301,10 @@ fn replay_with_stages(
                 row = fix
                     .as_ref()
                     .map_or_else(|| "lost,0,,,,,,,,".into(), super::trajectory::row);
-                if hybrid {
-                    constraints.insert(t, tracker.constraint().0);
+                let pose = if guided {
+                    if hybrid {
+                        constraints.insert(t, tracker.constraint().0);
+                    }
                     let sample = depthlab_stereo::hybrid::bridge::Sample {
                         tick: t,
                         geo: fix.as_ref().map(|f| (f.pose, f.rms)),
@@ -311,8 +325,19 @@ fn replay_with_stages(
                         fix,
                         (&planes, model.baseline as f32),
                     );
-                    journal.record(t, n, g, e, accepted);
-                } else if let Some(fix) = fix {
+                    if hybrid {
+                        journal.record(t, n, g, e, accepted);
+                        None
+                    } else {
+                        row = accepted
+                            .as_ref()
+                            .map_or_else(|| "lost,0,,,,,,,,".into(), super::trajectory::row);
+                        accepted
+                    }
+                } else {
+                    fix
+                };
+                if let Some(fix) = pose {
                     if let Some(worker) = &mut parallel {
                         worker.send(fix.pose, planes)?;
                     } else {
@@ -328,7 +353,7 @@ fn replay_with_stages(
                 }
             } else if tracker.accepted > 0 && project.layout.is_none() {
                 row = "lost,0,,,,,,,,".into();
-                if !hybrid || project.auto {
+                if !guided || project.auto {
                     let spin = last.and_then(|t| zero.step(&gyro, t, p.left.tick));
                     if tracker.recovery_experiment && live_depth && pts.len() >= 2500 {
                         tracker.sparse_hint(&rectified(&model, &pts), spin);
@@ -391,8 +416,8 @@ fn replay_with_stages(
         if next_stage.peek().is_some() {
             return Err("Checkpoint outside accepted time span".into());
         }
-        if tracker.accepted == before {
-            return Err(format!("take {} could not lock to the map", part + 1).into());
+        if !hybrid && !rows.iter().any(|(_, _, _, row)| row.starts_with("ok,")) {
+            return Err(format!("Take {} could not lock to the map. Start with overlap from the previous pass. Your recordings are saved.", part + 1).into());
         }
         all.push((rows, times, texture));
     }
@@ -433,6 +458,19 @@ fn replay_with_stages(
         }
     }
     drop(csv);
+    if multi_assist {
+        journal.save_markers(&poses)?;
+        tracker.accepted = all
+            .iter()
+            .flat_map(|t| &t.0)
+            .filter(|r| r.3.starts_with("ok,"))
+            .count();
+        tracker.lost = all
+            .iter()
+            .flat_map(|t| &t.0)
+            .filter(|r| r.3.starts_with("lost,") || r.3.starts_with("weak,"))
+            .count();
+    }
     if hybrid {
         let take = &project.takes[0];
         journal.save(&raw, &poses)?;
@@ -479,7 +517,7 @@ fn replay_with_stages(
         tracker.offset_recoveries,
         tracker.bridged
     );
-    if hybrid {
+    if hybrid || multi_assist {
         let clean = map.mesh(&model).without_collapsed_faces();
         if !clean.faces.is_empty() {
             clean.save(&out.with_extension("consistent.ply"))?;

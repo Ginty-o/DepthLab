@@ -36,12 +36,16 @@ impl Journal {
         self.rows
             .insert(t, f.as_ref().map_or_else(|| "lost,0,,,,,,,,".into(), row));
     }
-    pub fn save(&self, raw: &Path, out: &Path) -> Result<()> {
+    pub fn save_markers(&self, out: &Path) -> Result<()> {
         let mut landmarks = File::create_new(out.with_extension("landmarks.csv"))?;
         writeln!(landmarks, "id,x,y,z")?;
         for (i, p) in self.nav.assist.map().iter().enumerate() {
             writeln!(landmarks, "{i},{},{},{}", p.x, p.y, p.z)?;
         }
+        Ok(())
+    }
+    pub fn save(&self, raw: &Path, out: &Path) -> Result<()> {
+        self.save_markers(out)?;
         let mut trace = File::create_new(out.with_extension("tracking.csv"))?;
         writeln!(
             trace,

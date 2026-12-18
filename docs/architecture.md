@@ -319,3 +319,11 @@ Capture can optionally submit accepted pairs to precompute.rs through a lossy on
 ## E160 / Studio worker diagnostics
 
 The Windows GUI redirects console-backed standard handles to process-lifetime NUL handles before releasing its private console. Other callers retain their streams. The console module uses fallible writes for optional diagnostics. The mesh and pose writers, verification and machine-readable worker protocols keep their checked results. The live job monitor includes the last reported stage and any string panic payload in its existing status and history. Nested pose, stereo and volume work preserves panic reasons at thread joins.
+
+## E161 / Project versions, deletion and marker references
+
+Home routes a project row to the continuation setup or the marker CSV preview. The viewer shares the same continuation path. Setup snapshots the recipe and rechecks scope, settings and sources before normal readiness. Live appends the newly recorded take to that in-memory recipe. Finish retains the tracker and volume across passes. Assisted tracking carries just the measured marker positions across the sensor clock boundary, clearing motion, patch and pending observation state. The multi-pass pose table is ordered by take and includes its index. The final measured map uses the existing poses.landmarks.csv convention.
+
+The shelf and alignment picker honor a validated sibling .dltrash flag. Only direct project recipes and standalone PLY layers are eligible. The storage dependency walk can still see the recipes. Deleting and restoring a layer never rewrites recordings or meshes.
+
+Large marker lookup uses sorted positions and triangle distance checks to propose poses. The small-map matcher remains available up to 16 centers. Larger views use up to twelve seed selections and 8,192 candidate trials, with support measured against the full set. Excessive ambiguity declines a lock. These are computational bounds, independent of map size. Survey parsing checks cell neighbors for the 6 mm separation rule. Marker export writes a new CSV in millimeters, using either the embedded survey, saved project setup or ordered assist map.

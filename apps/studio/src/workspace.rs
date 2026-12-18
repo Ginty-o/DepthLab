@@ -20,8 +20,16 @@ pub struct Setup {
     mode: usize,
     layout: Option<anchors::Layout>,
     error: String,
+    continuation: Option<(PathBuf, Project)>,
 }
 impl Setup {
+    fn heading(&self) -> &'static str {
+        if self.continuation.is_some() {
+            "Continue scan"
+        } else {
+            "New IR scan"
+        }
+    }
     pub fn new(folder: &std::path::Path) -> Self {
         let mut setup = Self::default();
         let file = folder.join(anchors::FILE);
@@ -41,6 +49,50 @@ impl Setup {
         }
         setup.name = layers::next_name(folder);
         setup
+    }
+    pub fn resume(folder: &std::path::Path, path: PathBuf) -> depthlab_usb::Result<Self> {
+        let p = Project::continuation(folder, &path)?;
+        let title = layers::title(&path);
+        let base = title
+            .rsplit_once(" / Pass ")
+            .filter(|(_, n)| n.parse::<usize>().is_ok())
+            .map_or(title.as_str(), |(base, _)| base);
+        Ok(Self {
+            name: format!(
+                "{} / Pass {}",
+                base.chars().take(49).collect::<String>(),
+                p.takes.len() + 1
+            ),
+            mode: if p.layout.is_some() {
+                2
+            } else if p.hybrid {
+                1
+            } else {
+                0
+            },
+            continuation: Some((path, p)),
+            ..Default::default()
+        })
+    }
+    fn checked_project(&self, dir: &std::path::Path) -> depthlab_usb::Result<Project> {
+        let Some((path, expected)) = &self.continuation else {
+            return self
+                .project()
+                .ok_or_else(|| "Choose a valid tracking mode.".into());
+        };
+        let p = Project::continuation(dir, path)?;
+        if p.takes != expected.takes
+            || p.layout != expected.layout
+            || p.hybrid != expected.hybrid
+            || p.auto != expected.auto
+            || p.recovery != expected.recovery
+            || p.gyro != expected.gyro
+            || p.far != expected.far
+            || p.voxel != expected.voxel
+        {
+            return Err("Scan changed. Reopen it from the project.".into());
+        }
+        Ok(p)
     }
     fn project(&self) -> Option<Project> {
         let mut p = Project {
@@ -65,6 +117,7 @@ impl Studio {
         };
         self.ready = false;
         self.home.visible = false;
+        self.setup.continuation = None;
         self.setup.name = layers::title(&file);
         if playback_only {
             self.setup.name.push_str(" / Replay");
@@ -127,7 +180,7 @@ impl Studio {
         } else if self.live.is_some() {
             self.setup.name.clone()
         } else {
-            "New IR scan".into()
+            self.setup.heading().into()
         };
         ui.horizontal(|ui| {
             ui.set_height(39.);
@@ -188,7 +241,7 @@ impl Studio {
             if !title.is_empty() {
                 ui.colored_label(MUTED, "/");
                 ui.allocate_ui_with_layout(
-                    vec2((ui.available_width() - 295.).clamp(70., 350.), 30.),
+                    vec2((ui.available_width() - 375.).clamp(70., 350.), 30.),
                     Layout::left_to_right(Align::Center),
                     |ui| {
                         ui.add(Label::new(RichText::new(title).strong()).truncate());
@@ -244,24 +297,51 @@ impl Studio {
             return;
         }
         let changed = self.edited();
-        let project = Project::load(&path)
-            .ok()
-            .filter(|p| !p.takes.is_empty() && p.takes.iter().all(|t| t.is_file()));
+        // Recipes contain complete surveys. Avoid validating the survey on
+        // every redraw while the user orbits the mesh. Reload on action.
+        let key = Id::unique("studio-scan-recipe");
+        let stamp = path.metadata().ok().and_then(|m| m.modified().ok());
+        type SourceCache = (PathBuf, Option<std::time::SystemTime>, Vec<PathBuf>);
+        let cached = ui.data(|data| data.get_temp::<SourceCache>(key));
+        let takes = match cached {
+            Some((p, t, takes)) if p == path && t == stamp => takes,
+            _ => {
+                let takes = Project::load(&path).map(|p| p.takes).unwrap_or_default();
+                ui.data_mut(|data| data.insert_temp(key, (path.clone(), stamp, takes.clone())));
+                takes
+            }
+        };
+        let available = !takes.is_empty() && takes.iter().all(|t| t.is_file());
         let hint = if changed {
             "Save or undo your trims before reprocessing."
-        } else if project.is_none() {
+        } else if !available {
             "Original recording unavailable."
         } else {
             "Rebuild from the original recording. Keep this version."
         };
         let response = ui
-            .add_enabled(
-                !changed && !busy && project.is_some(),
-                Button::new("Reprocess"),
-            )
+            .add_enabled(!changed && !busy && available, Button::new("Reprocess"))
             .on_hover_text(hint);
+        if self
+            .home
+            .project_dir()
+            .is_some_and(|dir| path.parent() == Some(dir))
+            && ui
+                .add_enabled(!changed && !busy && available, Button::new("Continue scan"))
+                .on_hover_text(if changed {
+                    "Save or undo your edits first."
+                } else if !available {
+                    "Restore the original recordings first."
+                } else {
+                    "Record an overlapping pass. The current version stays available."
+                })
+                .clicked()
+        {
+            self.home_action(super::home::Action::Continue(path.clone()));
+            return;
+        }
         if response.clicked()
-            && let Some(p) = project
+            && let Ok(p) = Project::load(&path)
         {
             self.meshes = Default::default();
             self.offline(Offline::Build(p));
@@ -291,6 +371,11 @@ impl Studio {
         } else if self.meshes.visible {
             self.meshes.ui(ui);
         } else if let Some(run) = &mut self.live {
+            if let Some((_, p)) = &self.setup.continuation
+                && run.running()
+            {
+                ui.colored_label(MUTED,format!("Pass {}   /   Preview shows this pass only. Studio combines all passes after Stop.",p.takes.len()+1));
+            }
             if run.ui(ui, &self.root) && !busy {
                 self.navigate(Leave::Project, ui.ctx())
             }
@@ -313,20 +398,27 @@ impl Studio {
     }
     fn prepare(&mut self, ui: &mut Ui) {
         let dir = self.home.project_dir().unwrap().to_owned();
+        let continuing = self.setup.continuation.is_some();
         let width = ui.available_width().min(982.);
         let margin = ((ui.available_width() - width) / 2.).max(0.) as i8;
         Frame::NONE.inner_margin(Margin::symmetric(margin,18)).show(ui,|ui|{
             ScrollArea::vertical().show(ui,|ui|{
-                ui.label(RichText::new("New IR scan").strong().size(26.));
+                ui.label(RichText::new(self.setup.heading()).strong().size(26.));
                 ui.colored_label(MUTED,"USB   /   Infrared depth and white fill   /   Continuous capture");
                 ui.add_space(10.);
                 let w=ui.available_width().min(width);
                 ui.horizontal_top(|ui|{
                     ui.vertical(|ui|{
                         ui.set_width(w*0.53);
-                        ui.strong("Scan name");
+                        ui.strong(if continuing {"Combined scan name"}else{"Scan name"});
                         ui.add(TextEdit::singleline(&mut self.setup.name).char_limit(60).desired_width(w*0.48).margin(Margin::symmetric(9,7)));
                         ui.add_space(10.);
+                        if let Some((path,p))=&self.setup.continuation {
+                            ui.strong(format!("Adding pass {} to {}",p.takes.len()+1,layers::title(path)));
+                            ui.colored_label(MINT,if let Some(layout)=&p.layout {format!("{} fixed markers",layout.len())} else if p.hybrid {"Marker assist".into()} else {"Markerless".into()});
+                            ui.label(if p.layout.is_some() {"Leave the fixed markers in place. Keep five or more visible."}else if p.hybrid{"Keep the stickers fixed. Begin with five or more previously seen markers."}else{"Begin at the end of the previous pass. Hold a familiar view before moving into new areas."});
+                            ui.label("The preview shows the new pass. After Stop, Studio aligns the recordings and builds a combined surface. The previous version stays in the project.");
+                        } else {
                         ui.label(RichText::new("Tracking").strong().size(17.));
                         let names=[("Markerless","Follow the shape of the scene. No stickers needed."),("Marker assist","Add five or more dots to help track smooth surfaces."),("Fixed markers","Keep the scan in your imported coordinate system.")];
                         for (i,(name,note)) in names.into_iter().enumerate(){
@@ -350,6 +442,8 @@ impl Studio {
                             ui.colored_label(MUTED,"Have surveyed markers? Import a marker setup from the project first.");
                         }
                         if !self.setup.error.is_empty(){ui.colored_label(Color32::YELLOW,&self.setup.error);}
+                        }
+                        if !self.setup.error.is_empty() && continuing {ui.colored_label(Color32::YELLOW,&self.setup.error);}
                         ui.add_space(6.);
                         ui.checkbox(&mut self.sounds,"Scanner sound alerts").on_hover_text("The scanner chirps on lock and plays a lower tone on loss.");
                     });
@@ -361,18 +455,21 @@ impl Studio {
                             ui.horizontal_top(|ui|{ui.colored_label(MINT,RichText::new(key).strong());ui.add(Label::new(tip).wrap());});
                         }
                         ui.separator();
-                        ui.label(if self.setup.mode==0{"A standard mesh is saved first. Studio then checks whether it can recover finer detail."}else{"Marker tracking builds a standard mesh automatically."});
+                        ui.label(if continuing {"Combined scans use the standard mesh. Existing detail layers stay available."}else if self.setup.mode==0{"A standard mesh is saved first. Studio then checks whether it can recover finer detail."}else{"Marker tracking builds a standard mesh automatically."});
                         ui.add_space(6.);
                         ui.checkbox(&mut self.ready,"EXStar is closed. I am behind the scanner with a clear light path and open vents.");
                         let name=self.setup.name.trim();
                         let valid=!name.is_empty() && !name.chars().any(char::is_control);
                         if !valid{ui.colored_label(Color32::YELLOW,"Enter a scan name.");}
-                        let project=self.setup.project();
+                        let can_start=continuing || self.setup.mode!=2 || self.setup.layout.is_some();
                         ui.add_space(4.);
-                        if super::home::primary(ui,"Prepare scanner",self.ready && valid && project.is_some()){
-                            let p=project.unwrap();
+                        if super::home::primary(ui,"Prepare scanner",self.ready && valid && can_start){
                             self.ready=false;
-                            let detail=self.setup.mode==0;
+                            let p=match self.setup.checked_project(&dir) {
+                                Ok(p)=>p,
+                                Err(e)=>{self.setup.error=e.to_string();return}
+                            };
+                            let detail=!continuing && self.setup.mode==0;
                             let run=live::Live::start_in(self.root.clone(),live::Source::Usb(depthlab_usb::sdk::DepthMode::RapidFill(depthlab_usb::sdk::ScanLimit::UntilStop)),p,
                                 live::Options{dir,name:name.to_owned(),detail,key:true,feedback:self.sounds,playback_only:false});
                             self.live=Some(run);
@@ -431,4 +528,48 @@ fn project_boundary_clears_the_active_file_and_arming_state() {
         std::fs::remove_dir(d).unwrap();
     }
     std::fs::remove_dir(root).unwrap();
+}
+
+#[test]
+fn continue_preserves_tracking_settings_and_keeps_original_project() {
+    use std::fs;
+    let dir = std::env::temp_dir().join(format!(
+        "continue-{}-{}",
+        std::process::id(),
+        layers::stamp()
+    ));
+    fs::create_dir(&dir).unwrap();
+    fs::write(dir.join(".dlspace"), "").unwrap();
+    let path = dir.join("scan.dlproj");
+    let mut p = Project {
+        hybrid: true,
+        voxel: 0.8,
+        far: 425.,
+        gyro: false,
+        ..Default::default()
+    };
+    let raw = dir.join("a.dlfr");
+    p.add(&raw).unwrap();
+    p.save(&path).unwrap();
+    assert!(Setup::resume(&dir, path.clone()).is_err());
+    fs::write(&raw, b"immutable").unwrap();
+    let setup = Setup::resume(&dir, path.clone()).unwrap();
+    assert_eq!(setup.mode, 1);
+    assert_eq!(setup.name, "scan / Pass 2");
+    let mut combined = setup.checked_project(&dir).unwrap();
+    assert!(combined.hybrid && !combined.gyro && combined.dense_preview);
+    assert_eq!((combined.voxel, combined.far), (0.8, 425.));
+    combined.add(&dir.join("b.dlfr")).unwrap();
+    let joint = dir.join("two.dlproj");
+    combined.save(&joint).unwrap();
+    assert_eq!(Project::load(&joint).unwrap().takes.len(), 2);
+    assert_eq!(Project::load(&path).unwrap().takes, vec![raw.clone()]);
+    assert_eq!(fs::read(&raw).unwrap(), b"immutable");
+    crate::trash::delete(&dir, &path).unwrap();
+    assert!(setup.checked_project(&dir).is_err());
+    crate::trash::restore(&dir, &path).unwrap();
+    for f in [joint, path, raw, dir.join(".dlspace")] {
+        fs::remove_file(f).unwrap()
+    }
+    fs::remove_dir(dir).unwrap();
 }

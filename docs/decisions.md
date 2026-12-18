@@ -413,3 +413,11 @@ Reprocessing creates another recorded layer, preserving trimmed copies and the r
 ## E160 / Keep diagnostics independent of reconstruction
 
 Printing the verification report can panic when the parent has closed stdout. Detaching a Windows console can also leave stale standard handle values that may be reused by unrelated files. Replace only the private console's handles before detaching and make human-readable progress best effort. Preserve the cause when a worker panics. Reserve scanner recovery guidance for actual capture failures.
+
+## E161 / More passes, recoverable deletion and reusable markers
+
+Continue from one recipe into a new cumulative version. Keep the selected scan, independent exports and any detail work. Preserve the tracking mode, survey, voxel size, distance and IMU settings. Show only the current pass in the live preview. Replay from the original recordings after stop, including the new pass. If a pass never locks, report that pass and offer an independent last-pass rebuild. Separate recordings can have identical camera ticks, so use causal assist decisions for multi-pass fusion. The detail and retrospective correction pipelines still expect one clock.
+
+Use a project-local deletion flag for one layer. Deleting the original files could strand a later continuation or a different reprocess layer. Keep retention checks aware of every recipe, including deleted ones. Restore removes just the owned flag. Keep intentional storage retirement separate.
+
+Allow marker maps to grow without a row or candidate-count limit. Bound the work spent searching ambiguous poses. Preserve the five-inlier minimum and distance checks. Fixed coordinates remain immutable. Export the saved positions and original IDs from the chosen source, including estimated marker-assist coordinates where available. Reimport always checks whether a layout is suitable as a fixed reference.

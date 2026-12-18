@@ -11,6 +11,13 @@ Build from the repository with `cargo build --release --workspace --locked`. Lau
 5. **Finish.** Tap Scan again, click **Stop and build mesh** or press Space. Esc during capture also requests a stop and save. Monitor until both lights are off. Power off the scanner if illumination remains on. Storage and device checks can stop acquisition early. A disk-reserve stop prioritizes saving. Let processing finish or use the available cancellation control before leaving.
 6. **Review.** The live 1.5 mm preview is for positioning. Studio builds a standard mesh first (1 mm for a new scan). Eligible single markerless takes then run the [GPU detail pass](dense-stereo.md) automatically. This requires a hardware compute adapter, the local [detail dependencies](d39-40.md), color, IMU, verified motion and overlap, at most 7,200 pose rows and scratch space. Recording can run longer. If detail fails, the saved standard mesh remains available. Marker modes currently build standard only. Voxel spacing describes the grid. See [D41](d41.md) for accuracy evidence.
 
+### Continue a scan
+
+1. Choose **Continue scan** on a project row or while reviewing a recorded scan. Save or undo edits first. Check the source, pass number and suggested combined name. The previous tracking mode and fixed marker coordinates carry over. The project must still contain each source recording. A recipe supports up to 16 passes.
+2. Leave the object fixed. Begin with overlap at the last tracked view. For marker tracking, keep at least five recognizable markers in view. Follow normal scanner preparation and start with the physical Scan button.
+3. The live preview shows this pass. Stop as usual. Studio replays the recordings in order and builds a new combined standard mesh. Earlier detail layers, recordings and edits stay intact. Continue from the newest combined version to add more. The single-pass detail builder does not process a combined layer.
+4. If a pass cannot lock, use **Actions → Build last pass separately** on the failed version. This creates a standalone reconstruction from its last recording. You can then try **Align surfaces**. You can also retry from the last good version with more overlap.
+
 ### Working with the surface
 
 Open **View mesh** on the matching scan. If both versions exist, compare **Standard** and **Full detail** or **Partial detail** from the same viewpoint. Partial results identify the tracked interval used. Standard includes all accepted poses. The detail pass starts at 0.38 mm and retries at 0.48 or 0.60 mm only when the surface exceeds capacity. Check the displayed pitch. Each keeps its own edits. Large surfaces use an available-memory check. The normal 4 million vertex and 8 million triangle limits can rise to 8 million vertices and 16 million triangles with sufficient RAM.
@@ -22,7 +29,7 @@ Open **View mesh** on the matching scan. If both versions exist, compare **Stand
 - **Trim** by clicking a connected part or left dragging a selection box through the surface. Right drag orbits without changing your selection. Middle drag pans. Shift adds and Ctrl subtracts. Inspect with **Frame selection**, then **Keep only** or **Remove selected**. Undo and redo work in memory.
 - **Measure** using surface picks. Follow the prompts for distance, angle, diameter, offset or step. **Section** intersects the retained triangles with an axis-aligned plane. Export section segments to CSV.
 - **Save to project** creates a new layer after trimming. **Export** writes PLY, OBJ or STL in mm. Both use retained triangles, regardless of highlight or section clipping. Source geometry stays intact. Save each edited version you want to keep before leaving.
-- **Recording** on the scan row gives playback, rebuild and storage review when available. A new scan creates an independent layer. Use **Align surfaces** to combine existing geometry.
+- **Actions** on the scan row gives playback, rebuild and storage review when available. A new scan creates an independent layer. Use **Align surfaces** to combine existing geometry.
 
 ### Offline entry points
 

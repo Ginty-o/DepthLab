@@ -1,6 +1,10 @@
 # Handoff · 2026-12-18
 
-## Current handoff - E160
+## Current handoff - E161
+
+Restart the release build for [Continue scan](studio.md#continue-a-scan), reversible scan deletion and [marker export](home.md#export-markers). Continuation creates a new cumulative standard layer and keeps all source recordings. Marker assistance carries stable IDs between passes. Fixed layouts and measured exports use millimeter CSV. No fixed marker-count ceiling, five identifiable centers required for a fixed pose. See the E161 experiments for replay successes and failures. The next physical check is an overlapping pass from a previous stop on the same untouched object. Monitor capture normally. No device was opened during development.
+
+## Previous handoff - E160
 
 Restart Studio after saving edits to pick up the Windows rebuild fix. Reprocess still uses the original recording and leaves earlier layers intact. Worker diagnostics tolerate a closed output pipe, and a new failure should include the last stage and cause in Details and the layer history. The old generic warning does not identify a hardware fault. See [E160](experiments.md#e160--closed-output-during-replay).
 

@@ -6,7 +6,12 @@ use depthlab_stereo::{
 };
 use depthlab_usb::Result;
 use nalgebra::Vector3;
-use std::{fs, io::Write, path::Path};
+use std::{
+    collections::{HashMap, HashSet},
+    fs,
+    io::Write,
+    path::Path,
+};
 
 type V = Vector3<f32>;
 #[derive(Clone, Debug, PartialEq)]
@@ -18,8 +23,8 @@ pub const HEADER: &str = "id,x_mm,y_mm,z_mm";
 pub const FILE: &str = "markers.csv";
 impl Layout {
     pub fn read(path: &Path) -> Result<Self> {
-        if !path.is_file() || path.metadata()?.len() > 8192 {
-            return Err("Choose a marker CSV smaller than 8 KB.".into());
+        if !path.is_file() {
+            return Err("Choose a marker CSV file.".into());
         }
         let text = fs::read_to_string(path)?;
         let mut lines = text.trim_start_matches('\u{feff}').lines();
@@ -31,6 +36,8 @@ impl Layout {
     pub fn parse<'a>(rows: impl Iterator<Item = &'a str>) -> Result<Self> {
         let mut ids = vec![];
         let mut xyz: Vec<V> = vec![];
+        let mut labels = HashSet::new();
+        let mut cells: HashMap<[i32; 3], Vec<V>> = HashMap::new();
         for row in rows {
             let fields: Vec<_> = row.split(',').map(str::trim).collect();
             let &[id, x, y, z] = fields.as_slice() else {
@@ -41,34 +48,48 @@ impl Layout {
                 || !id
                     .chars()
                     .all(|c| c.is_ascii_alphanumeric() || "_-.".contains(c))
-                || ids.iter().any(|s| s == id)
+                || !labels.insert(id)
             {
                 return Err(
                     "Use unique, short marker IDs with letters, digits, dashes or dots.".into(),
                 );
             }
             let p = V::new(x.parse()?, y.parse()?, z.parse()?);
-            if !p.iter().all(|n| n.is_finite() && n.abs() <= 10000.)
-                || xyz.iter().any(|v| (p - v).norm() < 6.)
-            {
+            let [a, b, c]: [i32; 3] = p.map(|x| (x / 6.).floor() as i32).into();
+            if !p.iter().all(|n| n.is_finite() && n.abs() <= 10000.) {
                 return Err(
-                    "Use distinct marker centers at least 6 mm apart, within 10 m of the origin."
-                        .into(),
+                    "Marker coordinates must be finite and within 10 m of the origin.".into(),
                 );
             }
-            if ids.len() == 16 {
-                return Err("Use 5 to 16 surveyed markers.".into());
+            for i in a - 1..=a + 1 {
+                for j in b - 1..=b + 1 {
+                    for k in c - 1..=c + 1 {
+                        if cells
+                            .get(&[i, j, k])
+                            .is_some_and(|near| near.iter().any(|v| (p - v).norm_squared() < 36.))
+                        {
+                            return Err("Space marker centers at least 6 mm apart.".into());
+                        }
+                    }
+                }
             }
+            cells.entry([a, b, c]).or_default().push(p);
             ids.push(id.to_owned());
             xyz.push(p);
         }
-        if !(5..=16).contains(&xyz.len()) {
-            return Err("Use 5 to 16 surveyed markers.".into());
+        if xyz.len() < 5 {
+            return Err("Use at least five surveyed markers.".into());
         }
         let a = xyz[0];
-        if !xyz
+        let b = xyz
             .iter()
-            .any(|p| xyz.iter().any(|q| (p - a).cross(&(q - a)).norm() > 100.))
+            .max_by(|p, q| {
+                (**p - a)
+                    .norm_squared()
+                    .total_cmp(&(**q - a).norm_squared())
+            })
+            .unwrap();
+        if !xyz.iter().any(|p| (p - a).cross(&(b - a)).norm() > 100.)
             || markers::relocate(&xyz, &xyz).is_none()
         {
             return Err("Use an irregular layout. These centers are too close to a line or allow multiple orientations.".into());
@@ -77,6 +98,17 @@ impl Layout {
     }
     pub fn len(&self) -> usize {
         self.xyz.len()
+    }
+    pub fn preview(&self, ui: &mut eframe::egui::Ui) {
+        eframe::egui::ScrollArea::vertical()
+            .max_height(260.)
+            .id_salt("marker-rows")
+            .show_rows(ui, 18., self.len(), |ui, range| {
+                for i in range {
+                    let v = self.xyz[i];
+                    ui.monospace(format!("{},{},{},{}", self.ids[i], v.x, v.y, v.z));
+                }
+            });
     }
     pub fn rows(&self) -> String {
         self.ids
@@ -106,6 +138,68 @@ impl Layout {
         }
     }
 }
+/// Both sources export a common millimeter CSV. Measured landmarks are
+/// unmodified observations and can still fail a future survey validation.
+pub struct Export {
+    pub layout: Layout,
+    pub measured: bool,
+}
+impl Export {
+    pub fn load(source: &Path) -> Result<Self> {
+        let layout = if source.file_name().is_some_and(|n| n == FILE) {
+            Some(Layout::read(source)?)
+        } else {
+            crate::project::Project::load(source)?.layout
+        };
+        if let Some(layout) = layout {
+            return Ok(Self {
+                layout,
+                measured: false,
+            });
+        }
+        let text = fs::read_to_string(source.with_extension("poses.landmarks.csv"))?;
+        let mut rows = text.lines();
+        if rows.next() != Some("id,x,y,z") {
+            return Err("Unrecognized marker table.".into());
+        }
+        let mut ids = Vec::new();
+        let mut xyz = Vec::new();
+        for row in rows {
+            let fields: Vec<_> = row.split(',').collect();
+            let [id, x, y, z] = fields.as_slice() else {
+                return Err("Incomplete marker table.".into());
+            };
+            if id.parse::<usize>()? != ids.len() {
+                return Err("Invalid landmark ID.".into());
+            }
+            let v = V::new(x.parse()?, y.parse()?, z.parse()?);
+            if !v.iter().all(|n| n.is_finite()) {
+                return Err("Invalid marker coordinates.".into());
+            }
+            ids.push(id.to_string());
+            xyz.push(v)
+        }
+        if xyz.is_empty() {
+            return Err("This scan didn't establish any marker positions.".into());
+        }
+        Ok(Self {
+            layout: Layout { ids, xyz },
+            measured: true,
+        })
+    }
+    pub fn write(&self, dir: &Path) -> Result<std::path::PathBuf> {
+        if !dir.is_absolute() || !dir.is_dir() {
+            return Err("Choose an existing folder.".into());
+        }
+        let dest = dir.join(format!("Markers-{}.csv", crate::layers::stamp()));
+        let mut f = fs::File::create_new(&dest)?;
+        writeln!(f, "{HEADER}")?;
+        f.write_all(self.layout.rows().as_bytes())?;
+        f.sync_all()?;
+        Ok(dest)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -141,6 +235,47 @@ mod tests {
         ] {
             assert!(Layout::parse(input.lines()).is_err());
         }
+    }
+    #[test]
+    fn large_surveys_and_assist_exports_round_trip_without_losing_ids() {
+        use crate::project::Project;
+        let dir = std::env::temp_dir().join(format!(
+            "layout-{}-{}",
+            std::process::id(),
+            crate::layers::stamp()
+        ));
+        fs::create_dir(&dir).unwrap();
+        fs::write(dir.join(".dlspace"), "").unwrap();
+        let rows = (0usize..600)
+            .map(|i| format!("{i},{},{},{}\n", i * 8, i * i % 103, i * i * 71 % 173))
+            .collect::<String>();
+        assert!(rows.len() > 8192);
+        let layout = Layout::parse(rows.lines()).unwrap();
+        layout.import(&dir).unwrap();
+        let recipe = dir.join("fixed.dlproj");
+        let assist = dir.join("assist.dlproj");
+        let mut p = Project {
+            layout: Some(layout.clone()),
+            takes: vec![dir.join("a.dlfr")],
+            ..Default::default()
+        };
+        p.save(&recipe).unwrap();
+        p.layout = None;
+        p.hybrid = true;
+        p.save(&assist).unwrap();
+        let map = assist.with_extension("poses.landmarks.csv");
+        fs::write(&map, format!("id,x,y,z\n{rows}")).unwrap();
+        for file in [&recipe, &assist, &dir.join(FILE)] {
+            let export = Export::load(file).unwrap();
+            assert_eq!(export.measured, file == &assist);
+            let path = export.write(&dir).unwrap();
+            assert_eq!(Layout::read(&path).unwrap(), layout);
+            fs::remove_file(path).unwrap()
+        }
+        for path in [dir.join(".dlspace"), dir.join(FILE), recipe, assist, map] {
+            fs::remove_file(path).unwrap()
+        }
+        fs::remove_dir(dir).unwrap();
     }
     #[test]
     fn recipe_is_independent_of_project_setup() {

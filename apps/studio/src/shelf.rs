@@ -17,6 +17,7 @@ pub struct Item {
     pub mesh: Option<PathBuf>,
     pub folder: bool,
     pub recipe: bool,
+    pub markers: bool,
     pub raw: Vec<PathBuf>,
     pub bytes: u64,
     pub time: SystemTime,
@@ -49,6 +50,7 @@ impl Item {
             mesh: None,
             folder: false,
             recipe: false,
+            markers: false,
             raw: vec![],
             bytes: 0,
             thumb: None,
@@ -117,6 +119,10 @@ fn recipe(p: PathBuf) -> Item {
         "Recorded"
     };
     if let Ok(s) = Project::load(p) {
+        e.markers = s.layout.is_some()
+            || p.with_extension("poses.landmarks.csv")
+                .metadata()
+                .is_ok_and(|f| f.is_file() && f.len() > 10);
         e.note = format!(
             "IR   /   {}   /   {} take{}",
             if s.layout.is_some() {
@@ -131,6 +137,9 @@ fn recipe(p: PathBuf) -> Item {
             s.takes.len(),
             if s.takes.len() == 1 { "" } else { "s" }
         );
+        if s.takes.len() > 1 && log.contains("could not lock to the map") {
+            e.note = "Pass did not align. Use Actions to build the last pass separately.".into();
+        }
         if s.takes.iter().any(|x| !x.is_file()) {
             e.recipe = false;
             e.status = if e.mesh.is_some()
@@ -236,6 +245,15 @@ fn scan(dir: &Path, root: bool) -> Vec<Item> {
             continue;
         }
         if !kind.is_file() {
+            continue;
+        }
+        if !root
+            && matches!(
+                p.extension().and_then(|s| s.to_str()),
+                Some("dlproj" | "ply")
+            )
+            && super::trash::deleted(&p)
+        {
             continue;
         }
         if p.extension().is_some_and(|s| s == "dlproj") {

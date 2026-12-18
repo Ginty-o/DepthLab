@@ -123,6 +123,9 @@ pub fn choices(dir: &Path) -> Vec<PathBuf> {
         .filter_map(|e| {
             let p = e.path();
             let k = e.file_type().ok()?;
+            if super::trash::deleted(&p) {
+                return None;
+            }
             if k.is_dir() && p.extension()? == "detail" {
                 let q = p.join("scene.ply");
                 return q.is_file().then_some(q);

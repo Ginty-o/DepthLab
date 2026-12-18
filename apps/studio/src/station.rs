@@ -103,7 +103,7 @@ $ErrorActionPreference='Stop'
 Add-Type -AssemblyName System.Windows.Forms
 if ($env:DL_PICK -eq 'Folder') {
     $dialog = New-Object System.Windows.Forms.FolderBrowserDialog
-    $dialog.Description='Choose a DepthLab projects folder'
+    $dialog.Description='Choose a folder'
     if ($dialog.ShowDialog() -eq 'OK') { [Console]::Write($dialog.SelectedPath) }
 } else {
     $dialog=New-Object System.Windows.Forms.OpenFileDialog

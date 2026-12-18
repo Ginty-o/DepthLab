@@ -42,6 +42,30 @@ impl Default for Project {
     }
 }
 impl Project {
+    pub fn continuation(folder: &Path, recipe: &Path) -> Result<Self> {
+        if !folder.join(".dlspace").is_file()
+            || recipe.parent() != Some(folder)
+            || recipe.extension().is_none_or(|s| s != "dlproj")
+            || !recipe.symlink_metadata()?.is_file()
+            || super::trash::deleted(recipe)
+        {
+            return Err("Select a recorded scan in this project.".into());
+        }
+        let mut p = Self::load(recipe)?;
+        if p.takes.len() >= 16 {
+            return Err(
+                "This scan already has 16 passes. Start a new scan and use Align surfaces.".into(),
+            );
+        }
+        if p.takes
+            .iter()
+            .any(|t| !t.symlink_metadata().is_ok_and(|m| m.is_file()))
+        {
+            return Err("Restore all original recordings before continuing.".into());
+        }
+        p.dense_preview = true;
+        Ok(p)
+    }
     pub fn add(&mut self, path: &Path) -> Result<()> {
         if self.takes.len() >= 16
             || self.takes.iter().any(|p| p == path)
@@ -132,10 +156,14 @@ impl Project {
         }
         if parts[0] == "DLPROJECT5" {
             let n = parts[5].parse::<usize>()?;
-            if !(5..=16).contains(&n) {
+            if n < 5 {
                 return Err("Invalid marker count".into());
             }
-            p.layout = Some(super::anchors::Layout::parse(lines.by_ref().take(n))?);
+            let layout = super::anchors::Layout::parse(lines.by_ref().take(n))?;
+            if layout.len() != n {
+                return Err("Incomplete marker setup".into());
+            }
+            p.layout = Some(layout);
         }
         for name in lines {
             if Path::new(name).file_name().and_then(|x| x.to_str()) != Some(name) {
