@@ -30,8 +30,20 @@ fn gyro_alone_cannot_move_a_plane() {
 #[test]
 #[ignore = "explicit 1200-frame markerless motion regression"]
 fn markerless_sweep() {
+    sweep(Recovery::Standard);
+}
+#[test]
+#[ignore = "1200 measured poses with brightness and visibility changes"]
+fn adaptive_markerless_sweep() {
+    sweep(Recovery::Adaptive);
+}
+fn sweep(recovery: Recovery) {
     let world = terrain();
-    let mut t = Tracker::default();
+    let mut t = Tracker {
+        recovery,
+        ..Default::default()
+    };
+    let images = [12., 36.].map(|v| crate::gpu::Rectified(vec![v; W * H], vec![v; W * H]));
     let mut last = Pose::identity();
     let mut errors = Vec::new();
     let mut points = Vec::with_capacity(world.len());
@@ -57,12 +69,23 @@ fn markerless_sweep() {
         }
         let spin = (last.inverse() * truth).rotation.scaled_axis() + V::new(0.00001, 0., -0.00001);
         let hint = (i % 83 != 0).then_some(spin.into());
-        if let Some(f) = t.markerless(&points, None, hint) {
+        let fix = if recovery == Recovery::Adaptive {
+            if i.is_multiple_of(108) {
+                t.exposure_change();
+            }
+            t.natural(&points, &images[(i / 27) % 2], 96., hint)
+        } else {
+            t.markerless(&points, None, hint)
+        };
+        if let Some(f) = fix {
             let delta = truth.inverse() * f.pose;
             let point = V::new(55., 40., 320.);
             errors.push((delta * point + delta.translation.vector - point).norm());
         }
         last = truth;
+    }
+    if recovery == Recovery::Adaptive {
+        assert_eq!(t.light_transitions(), 44);
     }
     errors.sort_by(f32::total_cmp);
     println!(
@@ -89,7 +112,7 @@ fn tentative_never_publishes_weak_frames() {
     let thin = band(19.);
     assert!(full.len() >= 4000 && (2500..4000).contains(&thin.len()));
     let mut t = Tracker {
-        recovery_experiment: true,
+        recovery: Recovery::Sparse,
         ..Tracker::default()
     };
     for _ in 0..2 {
@@ -124,4 +147,48 @@ fn tentative_never_publishes_weak_frames() {
         );
     }
     assert_eq!((t.accepted, t.lost, t.bridged), (3, 3, 1));
+}
+
+#[test]
+fn adaptive_darkness_and_false_planes_cannot_commit_a_pose() {
+    let mut t = Tracker {
+        recovery: Recovery::Adaptive,
+        ..Default::default()
+    };
+    let clean = terrain();
+    let plane = clean.iter().map(|p| p * (300. / p.z)).collect::<Vec<_>>();
+    let images = crate::gpu::Rectified(vec![0.; W * H], vec![0.; W * H]);
+    assert!(t.natural(&plane, &images, 40., Some([0.; 3])).is_none());
+    t.natural(&clean, &images, 40., Some([0.; 3])).unwrap();
+    t.natural(&clean, &images, 40., Some([0.; 3])).unwrap();
+    for i in 0..80 {
+        if i == 0 {
+            t.exposure_change();
+        }
+        t.sparse_hint(&clean[..2400], Some([0.001, 0., 0.]));
+    }
+    assert!(t.natural(&plane, &images, 40., Some([0.; 3])).is_none());
+    assert_eq!(t.accepted, 2);
+    let f = t.natural(&clean, &images, 40., Some([0.; 3])).unwrap();
+    assert!(f.pose.translation.vector.norm() < 0.05);
+}
+
+#[test]
+fn independent_rays_veto_even_a_perfect_training_fit() {
+    let mut cloud = terrain();
+    // This fixture only covers the center four tiles. The stricter check
+    // needs at least five, even for an otherwise perfect identity match.
+    let narrow = Reference::build(&cloud, Pose::identity(), true);
+    assert!(!narrow.corroborates(&cloud, Pose::identity()));
+    for v in &mut cloud {
+        v.x *= 1.6;
+    }
+    let r = Reference::build(&cloud, Pose::identity(), true);
+    assert!(r.corroborates(&cloud, Pose::identity()));
+    for p in cloud.iter_mut().skip(8).step_by(17) {
+        *p *= 1.15;
+    }
+    assert!(!r.agrees(&cloud, Pose::identity()));
+    assert!(!r.corroborates(&cloud, Pose::identity()));
+    assert!(r.fit(&cloud, Pose::identity(), true, true, true).is_none());
 }

@@ -1,5 +1,9 @@
 # DepthLab Studio · Acquisition and review
 
+## E163 / Markerless scanning
+
+New markerless scans automatically use [adaptive recovery](e163.md) during acquisition and reconstruction. Existing scans keep their saved tracking settings when reopened, continued or rebuilt. If final checks fail, keep the reported recording and its diagnostics together. An unverified partial cannot be opened as a completed scan.
+
 ## E158 / From project to mesh
 
 Build from the repository with `cargo build --release --workspace --locked`. Launch `target/release/depthlab-studio.exe`. Only one Studio instance can use the scanner. The CLI remains the default Cargo target.

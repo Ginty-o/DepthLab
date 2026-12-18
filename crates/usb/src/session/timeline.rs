@@ -22,6 +22,8 @@ pub struct Index {
 }
 #[derive(Debug, Default)]
 pub struct Report {
+    /// Acknowledged host requests, not measured exposure. Kind 6, RapidFill only.
+    pub exposure_changes: Vec<(u64, u16)>,
     pub start_pair: Option<u64>,
     pub pause_pair: Option<u64>,
     pub link: Option<Link>,
@@ -208,6 +210,24 @@ impl State {
         visit: &mut impl FnMut(u64, Event<'_>) -> Result<()>,
     ) -> Result<()> {
         match kind {
+            6 if link == Link::RapidFill && b.len() == 10 && self.r.pause_pair.is_none() => {
+                let at = u64::from_le_bytes(b[..8].try_into()?);
+                let raw = u16::from_le_bytes(b[8..].try_into()?);
+                if !matches!(self.r.frames[1].checked_sub(at), Some(0 | 1))
+                    || at < 35
+                    || !crate::exposure::LEVELS.contains(&raw)
+                    || self
+                        .r
+                        .exposure_changes
+                        .last()
+                        .is_some_and(|&(n, _)| n >= at)
+                    || self.r.exposure_changes.len() >= 16384
+                {
+                    return Err("invalid exposure marker".into());
+                }
+                self.r.exposure_changes.push((at, raw));
+                return Ok(());
+            }
             5 if link == Link::RapidFill
                 && self.r.start_pair.is_none()
                 && self.r.pause_pair.is_none() =>
@@ -471,6 +491,33 @@ mod pause_tests {
         stream.finish(r.seconds)?;
         println!("after skip {r:?}");
         r.verify()
+    }
+    #[test]
+    fn exposure_metadata_is_ordered_and_bound_to_usb_pairs() {
+        let mut s = State::default();
+        s.r.frames[1] = 88;
+        let mut visit = |_: u64, _: Event<'_>| Ok(());
+        let b = |n: u64, v: u16| [&n.to_le_bytes()[..], &v.to_le_bytes()[..]].concat();
+        for (link, at, raw) in [
+            (Link::Rapid, 88, 2000),
+            (Link::RapidFill, 89, 2000),
+            (Link::RapidFill, 86, 650),
+            (Link::RapidFill, 88, 5000),
+        ] {
+            assert!(s.feed(link, 6, &b(at, raw), 0, &mut visit).is_err());
+        }
+        s.feed(Link::RapidFill, 6, &b(87, 2000), 0, &mut visit)
+            .unwrap();
+        assert_eq!(s.r.exposure_changes, [(87, 2000)]);
+        assert!(
+            s.feed(Link::RapidFill, 6, &b(87, 2000), 0, &mut visit)
+                .is_err()
+        );
+        s.r.pause_pair = Some(88);
+        assert!(
+            s.feed(Link::RapidFill, 6, &b(88, 650), 0, &mut visit)
+                .is_err()
+        );
     }
     #[test]
     fn mapping_order() {

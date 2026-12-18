@@ -1,4 +1,5 @@
 //! Local, non-destructive project recipes. Source captures stay immutable.
+use depthlab_stereo::tracking::Recovery;
 use depthlab_usb::Result;
 use std::{
     io::Write,
@@ -16,7 +17,7 @@ pub struct PreviewState {
 pub struct Project {
     pub layout: Option<super::anchors::Layout>,
     pub dense_preview: bool,
-    pub recovery: bool,
+    pub recovery: Recovery,
     pub preview: Option<std::sync::Arc<PreviewState>>,
     pub takes: Vec<PathBuf>,
     pub voxel: f32,
@@ -30,7 +31,7 @@ impl Default for Project {
         Self {
             layout: None,
             dense_preview: false,
-            recovery: false,
+            recovery: Recovery::Standard,
             takes: vec![],
             preview: None,
             voxel: 1.,
@@ -79,7 +80,7 @@ impl Project {
     }
     pub fn save(&self, path: &Path) -> Result<()> {
         let mut text = if let Some(map) = &self.layout {
-            if self.hybrid || self.auto || self.recovery {
+            if self.hybrid || self.auto || self.recovery.enabled() {
                 return Err("Cannot combine a surveyed layout with relative tracking.".into());
             }
             format!(
@@ -90,7 +91,12 @@ impl Project {
                 map.len(),
                 map.rows()
             )
-        } else if self.recovery && !self.hybrid && !self.auto {
+        } else if self.recovery == Recovery::Adaptive && !self.hybrid && !self.auto {
+            format!(
+                "DLPROJECT6 {} {} {} adaptive\n",
+                self.voxel, self.far, self.gyro
+            )
+        } else if self.recovery == Recovery::Sparse && !self.hybrid && !self.auto {
             format!(
                 "DLPROJECT4 {} {} {} recovery\n",
                 self.voxel, self.far, self.gyro
@@ -131,7 +137,8 @@ impl Project {
             .split_whitespace()
             .collect();
         let (size, far, gyro, hybrid, auto) = match parts[..] {
-            ["DLPROJECT5", s, f, g, "fixed", _]
+            ["DLPROJECT6", s, f, g, "adaptive"]
+            | ["DLPROJECT5", s, f, g, "fixed", _]
             | ["DLPROJECT4", s, f, g, "recovery"]
             | ["DLPROJECT1", s, f, g] => (s, f, g, false, false),
             ["DLPROJECT2", s, f, g, h] => (s, f, g, h.parse()?, false),
@@ -141,7 +148,11 @@ impl Project {
         let mut p = Self {
             layout: None,
             dense_preview: false,
-            recovery: parts[0] == "DLPROJECT4",
+            recovery: match parts[0] {
+                "DLPROJECT4" => Recovery::Sparse,
+                "DLPROJECT6" => Recovery::Adaptive,
+                _ => Recovery::Standard,
+            },
             takes: vec![],
             preview: None,
             voxel: size.parse()?,
@@ -205,10 +216,14 @@ mod tests {
         std::fs::remove_file(&path).unwrap();
         p.hybrid = false;
         p.auto = false;
-        p.recovery = true;
+        p.recovery = Recovery::Sparse;
         p.save(&path).unwrap();
         let r = Project::load(&path).unwrap();
-        assert!(r.recovery && !r.hybrid && !r.auto && !old.recovery);
+        assert!(r.recovery == Recovery::Sparse && !r.hybrid && !r.auto && !old.recovery.enabled());
+        std::fs::remove_file(&path).unwrap();
+        p.recovery = Recovery::Adaptive;
+        p.save(&path).unwrap();
+        assert_eq!(Project::load(&path).unwrap().recovery, Recovery::Adaptive);
         std::fs::remove_file(path).unwrap();
     }
 }

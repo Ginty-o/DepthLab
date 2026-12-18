@@ -378,3 +378,39 @@ fn ordered_read_ahead_preserves_checks_and_cancellation() {
         assert!(parallel(invalid, |_, _| Ok(()), |_| Ok(())).is_err());
     }
 }
+
+#[test]
+fn end_check_failure_flushes_prefix_without_a_clean_footer() {
+    let path = std::env::temp_dir().join(format!(
+        "depthlab-failed-take-{}-{}.partial",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    let result = write_session(Link::RapidFill, 6, &path, |w| {
+        w.push(3, &[0; 10])?;
+        Err("Return to ambient unverified".into())
+    });
+    assert!(
+        result
+            .unwrap_err()
+            .to_string()
+            .contains("Return to ambient")
+    );
+    let mut events = 0;
+    let read = replay(File::open(&path).unwrap(), |_, ev| {
+        if matches!(ev, Event::Cooling(_)) {
+            events += 1;
+        }
+        Ok(())
+    });
+    assert_eq!(events, 1);
+    let err = read.unwrap_err();
+    assert_eq!(
+        err.downcast_ref::<std::io::Error>().unwrap().kind(),
+        std::io::ErrorKind::UnexpectedEof
+    );
+    std::fs::remove_file(path).unwrap();
+}

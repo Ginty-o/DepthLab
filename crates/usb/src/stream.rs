@@ -244,10 +244,15 @@ fn verify_folded(levels: &[[f64; 2]], end: usize, count: usize, prior: usize) ->
     let tail = [0, 1].map(|k| avg(&levels[levels.len() - 12..], k));
     let lit = prior + bright_count(&levels[48..end - count], base);
     println!("rapid baseline={base:?} bright={lit} through {end} tail={tail:?}");
-    if lit * 136 < 125 * (end - 48)
-        || (0..2).any(|k| (base[k] - tail[k]).abs() > 1. + base[k] * 0.2)
-    {
-        return Err("Sustained IR response or return to ambient unverified".into());
+    if lit * 136 < 125 * (end - 48) {
+        return Err(format!(
+            "Sustained IR response unverified ({lit}/{} pairs)",
+            end - 48
+        )
+        .into());
+    }
+    if (0..2).any(|k| (base[k] - tail[k]).abs() > 1. + base[k] * 0.2) {
+        return Err(format!("Return to ambient unverified. Check lights are off. Baseline {base:.3?}, final {tail:.3?}").into());
     }
     Ok(())
 }
@@ -426,6 +431,32 @@ mod tests {
             s.rapid.as_mut().unwrap()[342..].fill([36., 41.]);
             assert!(s.finish_paused(310).is_err());
         }
+    }
+    #[test]
+    fn exposure_restore_requires_measured_dark_tail() {
+        let mut data = vec![[1.069, 1.114]; 244];
+        data[35..200].fill([25., 25.]);
+        data[200..].fill([1.996, 2.468]);
+        assert!(
+            verify_lit(&data, 192)
+                .unwrap_err()
+                .to_string()
+                .contains("Return to ambient")
+        );
+        // A command alone cannot make this pass. All final readings must
+        // actually be dark at the restored shutter.
+        data[232..].fill([1.09, 1.15]);
+        verify_lit(&data, 192).unwrap();
+        data[232..].fill([1., 25.]);
+        assert!(verify_lit(&data, 192).is_err());
+        data[232..].fill([1.09, 1.15]);
+        data[60..150].fill([1., 1.]);
+        assert!(
+            verify_lit(&data, 192)
+                .unwrap_err()
+                .to_string()
+                .contains("Sustained IR")
+        );
     }
     #[test]
     fn rolling_brightness_retains_early_losses_and_final_dark_frames() {

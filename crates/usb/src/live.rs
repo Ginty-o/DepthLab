@@ -710,6 +710,17 @@ fn run(
                         {
                             return Err("Stopped before confirming both light responses".into());
                         }
+                        // Both emitters have acknowledged OFF. Restore the same
+                        // shutter as the pre-light baseline *before* collecting
+                        // the dark tail, and keep the original strict limits.
+                        if fill && let Some(value) = c.exposure.restore_value() {
+                            let pairs = stream.as_ref().ok_or("Expected rapid stream")?.pairs();
+                            send(&h, &crate::camera::report(18, 8, value))?;
+                            c.exposure.ack(pairs, value);
+                            println!(
+                                "post-light stereo restore pairs={pairs} command_ack_raw={value}"
+                            );
+                        }
                         if rapid && c.paused() {
                             let pairs = stream.as_ref().unwrap().pairs();
                             paused_at = Some(pairs as usize);
@@ -813,6 +824,15 @@ fn run(
                 if let Some(value) = c.exposure.next(n) {
                     send(&h, &crate::camera::report(18, 8, value))?;
                     c.exposure.ack(n, value);
+                    // Keep the same bounded history as the human-readable log.
+                    if let Some(w) = writer
+                        && c.exposure.changed_at(n as usize)
+                    {
+                        let mut event = [0; 10];
+                        event[..8].copy_from_slice(&n.to_le_bytes());
+                        event[8..].copy_from_slice(&value.to_le_bytes());
+                        w.push(6, &event)?;
+                    }
                     println!("stereo exposure pairs={n} command_ack_raw={value}");
                 } else if t.elapsed() >= next_alert
                     && let Some(locked) = c.take_tracking_alert()

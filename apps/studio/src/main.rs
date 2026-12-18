@@ -44,6 +44,8 @@ mod scan;
 mod sensors;
 mod shelf;
 mod station;
+#[cfg(test)]
+mod tracking_bench;
 mod trajectory;
 mod trash;
 mod view_cube;

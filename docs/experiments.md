@@ -895,3 +895,23 @@ Run `cargo test --locked -p depthlab-studio trash::` with no scanner. Eleven del
 For a read-only check set `DEPTHLAB_REVIEW_DELETED` to a project folder with legacy entries. Run `cargo test --locked -p depthlab-studio trash::purge::tests::inventory_only -- --ignored --nocapture`. A six-version project had a single shared take. The combined review matched a separate file count and byte sum for all 1,725 files excluding the project marker. No existing scan was modified.
 
 Workspace formatting, Clippy with warnings denied, all 258 default tests and the optimized workspace build passed. Sixteen tests were opt-in, including the inventory check run separately. No hardware or destructive UI checks were run.
+
+## E163 / Markerless tracking, recorded exposure changes and capture diagnostics
+
+Follow [the offline reproduction instructions](e163.md). Tests used one interrupted private RapidFill take and synthetic fixtures. No scanner, EXStar process, calibration writes, light commands or live exposure adjustments were needed. The original remained 8,795,014,661 bytes. The diagnostic test read 2,195 stereo pairs, 78 color frames, 46,800 IMU samples and the expected missing footer. Mapping covers 2,115 pairs at 40 Hz. No missing stereo IDs or cadence gaps in that window. The last run used the RTX 5070 Ti.
+
+| Mode | Accepted | First pair | Sustained losses | Longest gap | Final lock | Pose solve median / p95, ms |
+| --- | ---: | ---: | ---: | ---: | --- | ---: |
+| Pre-E163 default | 261 (12.34%) | 257 | 1 | 1,632 | No | 1.00 / 4.84 |
+| Prior sparse option | 1,530 (72.34%) | 257 | 3 | 146 | Yes | 3.41 / 6.51 |
+| Adaptive | 2,000 (94.56%) | 35 | 1 | 115 | Yes | 3.66 / 6.34 |
+
+The former default spends much of its time lost. These pose timings exclude stereo, rendering and fusion. The shared read and stereo pipeline with three tracking paths and diagnostics ran in 68.16 seconds. Stereo preparation through cloud generation took 17.86 / 34.13 ms median / p95. These timings do not establish live throughput.
+
+The first failed exposure transition at pair 518 (12.075 s) passed in both recovery policies. Normalization alone lost the return. Keeping native descriptors and adding normalized alternatives plus the sparse initial fit reached 1,796. Fitting the previous cloud into newly visible surfaces and using gyro-consistent fast turns reached 1,898. Additional corroboration for distant geometry reached 2,000, reproduced on three evaluations. The last evaluation kept all 1,530 sparse successes, with 12 recent-view or short-gap bridges, one reverse fit and one relocation. The 36 brightness detections are observations. No complete command history survived for the old take.
+
+Pairs 1720 through 1834 were withheld. The first 80 had 2 to 2,413 points, below even tentative support. Normal depth became available at pair 1800. The return at 1835 followed another 35 pairs. Heading disagreement with the integrated gyro across the gap was 1.89 degrees. No consecutive-pose jumps exceeded the diagnostic bounds. Neither the gyro nor an adjacent depth check proves global correctness.
+
+On the common 1,530 poses the sparse/adaptive median point-to-plane fit residuals were 0.746/0.771 mm and p95 was 0.938/0.937 mm. Across all accepted adjacent pairs, sampled projected absolute depth differences were 0.471/0.473 mm median and 2.555/2.580 mm p95. Occlusion and different coverage affect these values. The synthetic known-motion sweep measured 1,200/1,200 in both modes with point displacement median 0.031 mm, p95 0.054 mm, maximum 0.061 mm. The first adaptive bootstrap was slightly worse. Keeping conventional initialization when supported restored parity. This measures simulated motion error, not physical object dimensions.
+
+The old return-to-ambient check fails on the recorded final right mean of 2.468 at baseline 1.114. A synthetic like-for-like tail passes. Split lit response from dark-tail diagnostics. Tested invalid exposure metadata, command restoration, stuck-bright frames, failed-session flush, diagnostic collisions, repeated visual patterns, unrelated depth, sparse runs, light changes and gyro availability. The workspace suite passed 269 tests with 18 opt-in tests excluded from the default command. The two long motion tests and the hardware-free private regression were run separately. Formatting, warning-denying Clippy and release builds passed. Hardware shutdown at a changed shutter still needs E163.11.

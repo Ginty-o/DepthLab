@@ -4,8 +4,22 @@ use nalgebra::{Isometry3, SMatrix, SVector, Vector3};
 pub mod closure;
 pub mod graph;
 pub mod landmarks;
+mod lighting;
 #[cfg(test)]
 mod markerless_tests;
+/// Preserved by Studio recipes. Legacy replays keep their original solver.
+#[derive(Default, Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Recovery {
+    #[default]
+    Standard,
+    Sparse,
+    Adaptive,
+}
+impl Recovery {
+    pub fn enabled(self) -> bool {
+        self != Self::Standard
+    }
+}
 mod model;
 mod natural;
 type V = Vector3<f32>;
@@ -178,6 +192,21 @@ impl Reference {
     // Validate against rays outside the normal-equation subsample.
     // Count occlusions separately from missing pixels in the reference.
     fn agrees(&self, src: &[V], pose: Pose) -> bool {
+        self.held_out(src, pose, 40, 50, 3)
+    }
+    // When distant surfaces raise the fit residual, require stronger independent
+    // depth agreement and a close inertial prediction before using the pose.
+    fn corroborates(&self, src: &[V], pose: Pose) -> bool {
+        self.held_out(src, pose, 80, 70, 5)
+    }
+    fn held_out(
+        &self,
+        src: &[V],
+        pose: Pose,
+        minimum: usize,
+        percent: usize,
+        regions: u32,
+    ) -> bool {
         let mut compared = 0;
         let mut consistent = 0;
         let mut tiles = 0u16;
@@ -198,7 +227,9 @@ impl Reference {
                 tiles |= 1 << ((i % W) * 4 / W + (i / W) * 4 / (H / 2) * 4);
             }
         }
-        consistent >= 40 && consistent * 2 >= compared && tiles.count_ones() >= 3
+        consistent >= minimum
+            && consistent * 100 >= compared * percent
+            && tiles.count_ones() >= regions
     }
     fn align(&self, src: &[V], pose: Pose) -> Option<(Pose, usize, f32)> {
         self.align_prior(src, pose, false, false)
@@ -206,18 +237,32 @@ impl Reference {
     fn align_prior(
         &self,
         src: &[V],
+        pose: Pose,
+        inertial: bool,
+        neighbors: bool,
+    ) -> Option<(Pose, usize, f32)> {
+        self.fit(src, pose, inertial, neighbors, false)
+    }
+    fn fit(
+        &self,
+        src: &[V],
         mut pose: Pose,
         inertial: bool,
         neighbors: bool,
+        robust: bool,
     ) -> Option<(Pose, usize, f32)> {
         let mut quality = None;
         let seed = pose;
         // Left/right depth silhouettes constrain sliding along planar faces.
         // Keep normal-only conditioning for rejecting featureless planes.
         let mut edges = Vec::new();
-        for pair in src.windows(2) {
+        for (idx, pair) in src.windows(2).enumerate() {
             if (pair[1].x / pair[1].z - pair[0].x / pair[0].z) * 660. > 12. {
                 for (p, dir) in [(pair[0], 1isize), (pair[1], -1)] {
+                    // A validation ray must not be a silhouette constraint either.
+                    if robust && (idx + usize::from(dir < 0)) % 17 == 8 {
+                        continue;
+                    }
                     if p.z < 420. && project(p).is_some_and(|j| (24..W - 24).contains(&(j % W))) {
                         edges.push((p, dir));
                     }
@@ -235,6 +280,8 @@ impl Reference {
                 1
             } else if inertial && src.len() < 22000 {
                 3
+            } else if robust && inertial {
+                7
             } else {
                 17
             };
@@ -246,7 +293,7 @@ impl Reference {
                 let Some(i) = project(p) else { continue };
                 let i = if neighbors
                     && inertial
-                    && src.len() < 22000
+                    && (src.len() < 22000 || robust)
                     && self.normals[i].norm_squared() < 0.9
                     && i > W
                     && i < N - W
@@ -357,13 +404,15 @@ impl Reference {
 pub struct Tracker {
     atlas: natural::Atlas,
     recent: Vec<V>,
-    pub recovery_experiment: bool,
+    pub recovery: Recovery,
+    light: lighting::Lighting,
     tentative: Option<(Pose, Pose)>,
     reference: Option<Reference>,
     origin: Option<std::sync::Arc<Reference>>,
     last: Pose,
     step: Option<Pose>,
     pub bridged: usize,
+    pub reverse_matches: usize,
     bank: std::collections::VecDeque<Reference>,
     pub relocalizations: usize,
     pub offset_recoveries: usize,
@@ -392,6 +441,8 @@ impl Tracker {
     }
     /// Retain spatial references but never coast across an operator pause.
     pub fn new_take(&mut self) {
+        self.light = Default::default();
+        self.atlas.reset_heading();
         self.step = None;
         self.tentative = None;
         self.recent.clear();
@@ -510,8 +561,18 @@ impl Tracker {
         inertial: bool,
     ) -> Option<Fix> {
         let Some(r) = &self.reference else {
-            let r = Reference::new(points, Pose::identity());
-            let (_, support, rms) = r.align(points, Pose::identity())?;
+            let adaptive = self.recovery == Recovery::Adaptive;
+            // Keep the original bootstrap when it has enough support. Only
+            // retry with variable normal baselines on a sparse initial view.
+            // Neither solve may borrow rotational conditioning from the gyro.
+            let mut r = Reference::new(points, Pose::identity());
+            let (_, support, rms) = r.align(points, Pose::identity()).or_else(|| {
+                if !adaptive {
+                    return None;
+                }
+                r = Reference::build(points, Pose::identity(), true);
+                r.fit(points, Pose::identity(), false, false, true)
+            })?;
             self.origin = Some(std::sync::Arc::new(r.clone()));
             self.reference = Some(r);
             return Some(Fix {
@@ -522,7 +583,9 @@ impl Tracker {
         };
         let seed = r.world.inverse() * self.last;
         let prior = V::from(rotation);
-        let gyro_ok = inertial && self.failures == 0 && prior.norm() < 0.08;
+        let adaptive = self.recovery == Recovery::Adaptive;
+        let gyro_ok =
+            inertial && self.failures == 0 && prior.norm() < if adaptive { 0.14 } else { 0.08 };
         let predict = gyro_ok || (prior.norm() < 0.035 && prior.norm() > 0. && self.failures == 0);
         let guess = if predict {
             self.predictions += 1;
@@ -536,11 +599,35 @@ impl Tracker {
         };
         let bounded = |(p, _, _): &(Pose, usize, f32)| {
             let change = seed.inverse() * p;
-            change.translation.vector.norm() <= 14. && change.rotation.angle() <= 0.06
+            change.translation.vector.norm() <= 14.
+                && (change.rotation.angle() <= 0.06
+                    || (adaptive
+                        && gyro_ok
+                        && (change.rotation.scaled_axis() - prior).norm() < 0.015))
         };
         let fit = r
-            .align_prior(points, guess, gyro_ok, self.recovery_experiment)
+            .fit(
+                points,
+                guess,
+                gyro_ok,
+                self.recovery.enabled(),
+                adaptive && points.len() < 22000,
+            )
             .filter(bounded)
+            .or_else(|| {
+                if adaptive && gyro_ok && points.len() >= 22000 {
+                    return r
+                        .fit(points, guess, true, true, true)
+                        .filter(bounded)
+                        .filter(|(p, _, rms)| {
+                            let d = guess.inverse() * p;
+                            *rms < 0.9
+                                && d.rotation.angle() < 0.018
+                                && d.translation.vector.norm() < 6.
+                        });
+                }
+                None
+            })
             .or_else(|| {
                 if !gyro_ok {
                     return None;
@@ -552,12 +639,16 @@ impl Tracker {
             let last = Reference::build(&self.recent, self.last, true);
             let init = seed.inverse() * guess;
             if let Some((delta, support, rms)) =
-                last.align_prior(points, init, true, self.recovery_experiment)
+                last.fit(points, init, true, self.recovery.enabled(), adaptive)
             {
                 let diff = init.inverse() * delta;
                 if diff.translation.vector.norm() < 6.
                     && diff.rotation.angle() < 0.018
-                    && rms < 0.9
+                    && (rms < 0.9
+                        || (adaptive
+                            && diff.rotation.angle() < 0.01
+                            && diff.translation.vector.norm() < 3.
+                            && last.corroborates(points, delta)))
                     && delta.translation.vector.norm() < 14.
                 {
                     let pose = self.last * delta;
@@ -567,6 +658,62 @@ impl Tracker {
                 }
             }
         }
+        // Immediately after a gain change a large new region may appear.
+        // Instead of fitting the many new samples into holes in the old
+        // reference, project the previous supported surface into this frame.
+        if adaptive && gyro_ok && fit.is_none() && self.recent.len() >= 4000 {
+            let mut current = Reference::build(points, Pose::identity(), true);
+            let predicted = seed.inverse() * guess;
+            if let Some((reverse, support, rms)) =
+                current.fit(&self.recent, predicted.inverse(), true, true, true)
+            {
+                let delta = reverse.inverse();
+                let correction = predicted.inverse() * delta;
+                if correction.translation.vector.norm() < 5.
+                    && correction.rotation.angle() < 0.015
+                    && delta.translation.vector.norm() < 14.
+                    && (rms < 0.95
+                        || (correction.rotation.angle() < 0.01
+                            && correction.translation.vector.norm() < 3.
+                            && current.corroborates(&self.recent, reverse)))
+                {
+                    let pose = self.last * delta;
+                    current.world = pose;
+                    self.reference = Some(current);
+                    self.reverse_matches += 1;
+                    return Some(Fix { pose, support, rms });
+                }
+            }
+        }
+        // Bridge only short gaps with a measured, uninterrupted heading.
+        // The integrated gyro supplies a seed, never a published pose.
+        let fit = fit.or_else(|| {
+            if !adaptive || !(1..=6).contains(&self.failures) || !inertial {
+                return None;
+            }
+            let heading = self.atlas.heading?;
+            let rot = self.last.rotation.inverse() * heading;
+            if rot.angle() > 0.25 {
+                return None;
+            }
+            let shift = self.step.map_or(V::zeros(), |s| {
+                s.translation.vector * (self.failures + 1) as f32 * 0.72
+            });
+            if shift.norm() > 32. {
+                return None;
+            }
+            let guess = seed * Pose::new(shift, rot.scaled_axis());
+            let (p, n, e) = r.fit(points, guess, true, true, true)?;
+            let correction = guess.inverse() * p;
+            if correction.rotation.angle() > 0.025
+                || correction.translation.vector.norm() > 8.
+                || e > 0.85
+            {
+                return None;
+            }
+            self.bridged += 1;
+            Some((p, n, e))
+        });
         // Extrapolate only to initialize ICP. Never integrate a prediction alone.
         let fit = fit.or_else(|| {
             if !(1..=5).contains(&self.failures) {
@@ -652,6 +799,9 @@ impl Tracker {
             self.relocalizations += 1;
             (best.0, best.1, best.2, true)
         };
+        if self.heading_conflict(pose) {
+            return None;
+        }
         pose.rotation.renormalize();
         if refresh {
             let mut next = Reference::build(points, pose, inertial);

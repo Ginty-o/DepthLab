@@ -15,6 +15,8 @@ use std::{
     time::{Duration, Instant},
 };
 
+#[path = "capture_failure.rs"]
+mod capture_failure;
 #[path = "pressure.rs"]
 pub mod pressure;
 pub enum Source {
@@ -133,7 +135,7 @@ struct Stats {
     monitor: super::revisit::Monitor,
     detail_retry: bool,
     complete_replay: bool,
-    recovery_experiment: bool,
+    recovery: depthlab_stereo::tracking::Recovery,
     blackout: Option<std::ops::Range<usize>>,
     fusion: super::fusion::Feed,
     view: Option<depthlab_stereo::View>,
@@ -289,7 +291,7 @@ fn process(
         far: old_far,
     } = cached.as_deref().cloned().unwrap_or_default();
     tracker.new_take();
-    tracker.recovery_experiment = stats.lock().unwrap().recovery_experiment;
+    tracker.recovery = stats.lock().unwrap().recovery;
     if old_far != stats.lock().unwrap().far {
         coverage = Default::default();
     }
@@ -451,6 +453,9 @@ fn process(
         let mut solved = received;
         let mut pose = None;
         let mut matched = 0;
+        if track && lit && control.exposure.changed_at(ordinal) {
+            tracker.exposure_change();
+        }
         if track && lit && pts.len() >= 4000 && median > 0. {
             let cloud = depthlab_stereo::tracking::rectified(&m, &pts);
             let gyro = control.recent_motion();
@@ -541,7 +546,7 @@ fn process(
                 tracker.failures += 1;
             } else if !hybrid || auto {
                 let spin = previous.and_then(|t| zero.step(&control.recent_motion(), t, tick));
-                if tracker.recovery_experiment && !hybrid && pts.len() >= 2500 && median > 0. {
+                if tracker.recovery.enabled() && !hybrid && pts.len() >= 2500 && median > 0. {
                     tracker.sparse_hint(&depthlab_stereo::tracking::rectified(&m, &pts), spin)
                 } else {
                     tracker.missing(spin);
@@ -835,6 +840,7 @@ fn run(
         s.rapid = true;
         s.replay_start = report.mapping_start() as usize;
         s.replay_end = report.mapping_end() as usize;
+        c.exposure.replay_history(report.exposure_changes);
     }
     // Permit transient scheduling bursts. USB still uses nonblocking enqueue.
     let complete = matches!(source, Source::Replay(_)) && stats.lock().unwrap().complete_replay;
@@ -1286,7 +1292,11 @@ pub fn audit_range(
     let stats = Shared::default();
     stats.lock().unwrap().complete_replay = complete;
     stats.lock().unwrap().detail_retry = detail;
-    stats.lock().unwrap().recovery_experiment = recovery;
+    stats.lock().unwrap().recovery = if recovery {
+        depthlab_stereo::tracking::Recovery::Sparse
+    } else {
+        Default::default()
+    };
     stats.lock().unwrap().blackout = gap;
     stats.lock().unwrap().auto = auto;
     stats.lock().unwrap().hybrid = hybrid;
@@ -1636,7 +1646,7 @@ impl Live {
             s.show_sensors = true;
             s.layout = project.layout.clone();
             s.hybrid = project.hybrid;
-            s.recovery_experiment = project.recovery && !project.hybrid;
+            s.recovery = project.recovery;
             s.auto = project.auto;
             s.dense_preview = project.dense_preview || playback_only;
             if rapid || matches!(source, Source::Replay(_)) {
@@ -1676,13 +1686,21 @@ impl Live {
                     s.clone(),
                     rapid.then_some(path.as_path()),
                 )
-                .map_err(|e| e.to_string())?
+                .map_err(|e| {
+                    if rapid {
+                        capture_failure::preserve(&path, &c, &s, &e.to_string())
+                    } else {
+                        e.to_string()
+                    }
+                })?
             };
             let warm = std::mem::take(&mut s.lock().unwrap().warm);
             if rapid
                 && c.exposure.status().is_some()
-                && let Err(e) =
-                    std::fs::write(path.with_extension("exposure.csv"), c.exposure.log())
+                && let Err(e) = capture_failure::save_text(
+                    &path.with_extension("exposure.csv"),
+                    &c.exposure.log(),
+                )
             {
                 result.push_str(&format!(" / Exposure log unavailable {e}"));
             }

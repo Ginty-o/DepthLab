@@ -1,6 +1,12 @@
 # Handoff · 2026-12-18
 
-## Current handoff - E162
+## Current handoff - E163
+
+[Adaptive markerless tracking](e163.md) is the default for new markerless scans. Restart the release build. Existing recipes retain their mode for playback, continuation and rebuild. The interrupted private recording remains read-only. Replay accepted 2,000 of 2,115 mapping pairs, up from 261 standard and 1,530 sparse. A 115-pair gap remains, including 80 frames below 2,500 points. The tracker returned without filling the gap. Neither physical accuracy nor 99.9% tracking is established.
+
+Next is the optional supervised E163.11 physical check. See the last section of the E163 notes. Stop at a higher selected exposure and verify both lights turn off, the stereo shutter restores, the dark tail passes, the recording verifies and the rebuilt surface aligns. Keep all normal device guards. No hardware was operated in E163.1-10.
+
+## Previous handoff - E162
 
 Scan deletion now includes exclusive raw takes, mesh versions and processing caches. Shared takes survive through the last project reference. Older hidden entries still use disk space until explicitly removed through Deleted scans. No existing scan was purged. See E162 in the experiments log for the offline checks.
 

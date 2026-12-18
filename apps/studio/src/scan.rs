@@ -142,7 +142,7 @@ fn replay_with_stages(
     for (part, path) in project.takes.iter().enumerate() {
         progress(part + 1, 0, 0)?;
         tracker.new_take();
-        tracker.recovery_experiment = project.recovery && !project.hybrid;
+        tracker.recovery = project.recovery;
         if multi_assist && part > 0 {
             journal.nav.new_take();
         }
@@ -150,6 +150,7 @@ fn replay_with_stages(
         let mut last = None;
         let mut zero = super::zero::Zero::default();
         let mut window = 0..usize::MAX;
+        let exposure = depthlab_usb::exposure::Controls::default();
         {
             let mut src = File::open(path)?;
             let mut header = [0; 8];
@@ -179,6 +180,7 @@ fn replay_with_stages(
                     };
                     window = first as usize..audit.mapping_end() as usize;
                 }
+                exposure.replay_history(audit.exposure_changes);
                 if !project.gyro {
                     gyro.clear();
                 }
@@ -275,6 +277,9 @@ fn replay_with_stages(
                     pts = more;
                 }
             }
+            if exposure.changed_at(rows.len()) {
+                tracker.exposure_change();
+            }
             let mut row = "weak,0,,,,,,,,".to_string();
             if pts.len() >= 4000 {
                 let cloud = rectified(&model, &pts);
@@ -355,7 +360,7 @@ fn replay_with_stages(
                 row = "lost,0,,,,,,,,".into();
                 if !guided || project.auto {
                     let spin = last.and_then(|t| zero.step(&gyro, t, p.left.tick));
-                    if tracker.recovery_experiment && live_depth && pts.len() >= 2500 {
+                    if tracker.recovery.enabled() && live_depth && pts.len() >= 2500 {
                         tracker.sparse_hint(&rectified(&model, &pts), spin);
                     } else {
                         tracker.missing(spin);

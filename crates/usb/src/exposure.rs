@@ -1,6 +1,6 @@
 //! Manual stereo exposure for Studio RapidFill. Power and gain remain fixed.
 use std::sync::Mutex;
-const LEVELS: [u16; 3] = [650, 2000, 4000];
+pub(crate) const LEVELS: [u16; 3] = [650, 2000, 4000];
 const MIN_PAIRS: u64 = 16;
 
 #[derive(Default)]
@@ -105,6 +105,25 @@ impl Controls {
             s.omitted += 1;
         }
     }
+    /// Zero-based stereo ordinal. An ACK after N pairs precedes pair N.
+    pub fn changed_at(&self, pair: usize) -> bool {
+        let s = self.0.lock().unwrap();
+        s.history
+            .binary_search_by_key(&(pair as u64), |&(n, _)| n)
+            .is_ok()
+    }
+    /// Replay only. Never import a schedule into a live control.
+    pub fn replay_history(&self, history: Vec<(u64, u16)>) {
+        let mut s = self.0.lock().unwrap();
+        if !s.enabled {
+            s.history = history;
+        }
+    }
+    #[cfg(any(windows, test))]
+    pub(crate) fn restore_value(&self) -> Option<u16> {
+        self.status()
+            .and_then(|(applied, _, _)| (applied != LEVELS[0]).then_some(LEVELS[0]))
+    }
     pub fn log(&self) -> String {
         let s = self.0.lock().unwrap();
         let mut csv = String::from("completed_pairs,command_ack_raw\n0,650\n");
@@ -137,6 +156,27 @@ impl Edges {
         }
         false
     }
+}
+#[test]
+fn shutdown_returns_to_initial_shutter_and_replay_is_read_only() {
+    let c = Controls::default();
+    assert_eq!(c.restore_value(), None);
+    c.enable();
+    c.step(true);
+    assert_eq!(c.restore_value(), None); // pending, no ACK
+    c.ack(88, 2000);
+    assert!(c.changed_at(88) && !c.changed_at(87));
+    c.ack(120, 4000);
+    assert_eq!(c.restore_value(), Some(650));
+    c.ack(156, 650);
+    assert_eq!(c.restore_value(), None);
+    assert!(c.log().contains("120,4000\n156,650"));
+    c.replay_history(vec![(20, 2000)]);
+    assert!(!c.changed_at(20));
+    let replay = Controls::default();
+    replay.replay_history(vec![(88, 2000), (120, 4000)]);
+    assert!(replay.changed_at(120) && !replay.changed_at(121));
+    assert!(replay.status().is_none());
 }
 #[test]
 fn held_and_mixed_buttons_do_not_repeat_or_trigger() {

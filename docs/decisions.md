@@ -427,3 +427,9 @@ Allow marker maps to grow without a row or candidate-count limit. Bound the work
 Hiding a scan left the largest files on disk. Replace E161 soft deletion with explicit permanent removal after a size review. Count shared recordings once and keep them while any remaining recipe needs them. Give older hidden scans a separate restore, individual removal and confirmed batch cleanup path. Never silently migrate or purge them.
 
 Use recognized generated names and remove only empty directories. Exports can live beside the reconstructed mesh, so deleting a directory tree could remove independent work. Unknown files stay where they are. Keep single-recording retirement separate for people retaining their finished meshes.
+
+## E163 / Preserve measurement gates through brightness changes
+
+Version the new mode so historical scans, continuations and assisted modes keep their prior settings. Keep the original bootstrap when supported. Using only normalized corner scores lost the return on the private regression, so normalization supplies a second feature set. Predictions initialize or reject measured solutions. They cannot fill unmeasured gaps. Avoid learning transient visual templates and permit a geometric match in the reverse direction when visibility changes. Reject conflicting anchor hypotheses.
+
+Choose a like-for-like shutter for the final ambient comparison. Exposure changes can invalidate the original brightness comparison. Increasing tolerances would also mask a light that remained on. Keep both shutdown acknowledgments and the strict measured dark tail. Preserve a failed take and its diagnostics separately from playable captures.
