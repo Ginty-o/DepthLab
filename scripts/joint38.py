@@ -33,7 +33,7 @@ def remap(edge, old, new):
     return a
 
 
-def fit(rgb, ir, *, relax=False):
+def fit(rgb, ir, *, relax=False, studio=None):
     ids = np.union1d(rgb[0], ir[0])
     a, b = [remap(s[1], s[0], ids) for s in (rgb, ir)]
     if len(np.unique(a[:, :2])) < len(rgb[0]) * 0.68:
@@ -47,7 +47,7 @@ def fit(rgb, ir, *, relax=False):
     weights = np.r_[np.ones(len(a)), np.full(len(b), 0.28)]
     if relax and (len(seen) < len(ids) * 0.90 or np.max(np.diff(seen)) > 40):
         raise ValueError("weakly linked trajectory cannot relax its motion prior")
-    t = solve(len(ids), train, 0.3 if relax else 1.0, weights=weights)
+    t = solve(len(ids), train, 0.3 if relax else 1.0, weights=weights, studio=studio)
     return ids, t
 
 

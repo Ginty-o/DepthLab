@@ -27,12 +27,16 @@ pub fn detail_inputs(
     poses: &Path,
     out: &Path,
     rays: &Path,
+    matched: Option<&Path>,
 ) -> Result<()> {
     let model = super::depth::model(root)?;
     let (tx, rx) = std::sync::mpsc::sync_channel::<Packet>(4);
     std::thread::scope(|scope| {
         let worker = scope.spawn(move || {
             let job = || -> Result<()> {
+                if let Some(path) = matched {
+                    return super::dense::stream(&model, rx, rays, path);
+                }
                 let mut writer = super::rays::Writer::new(&model, rays)?;
                 for (pair, pose) in rx {
                     writer.add(&model, &pair, pose)?;
@@ -43,8 +47,8 @@ pub fn detail_inputs(
         });
         let result = collect(root, take, poses, out, true, Some(tx));
         let written = worker.join().map_err(|_| "Stereo input worker stopped")?;
-        result?;
         written?;
+        result?;
         Ok(())
     })
 }
@@ -77,63 +81,68 @@ fn collect(
     std::fs::create_dir(out)?;
 
     let mut samples = vec![];
-    let report = session::replay(File::open(take)?, |_, e| {
-        if with_motion && let Event::Motion(m) = &e {
-            samples.push((m.ticks, m.axes));
-        }
-        if let Event::Usb(f) = e {
-            if f.channel == 2 {
-                if times.insert(f.id, f.ticks).is_some() {
-                    return Err("duplicate texture id".into());
-                }
-                if wanted.contains(&f.id) {
-                    File::create_new(out.join(format!("{}.nv12", f.id)))?
-                        .write_all(f.packet.get(64..64 + 3456000).ok_or("short NV12 frame")?)?;
-                }
+    let report = session::parallel(
+        File::open(take)?,
+        |_, e| {
+            if with_motion && let Event::Motion(m) = &e {
+                samples.push((m.ticks, m.axes));
             }
-            if let Some(p) = pairs.accept(f)? {
-                let row = rows.next().ok_or("short poses")?;
-                let pose = super::fine::row(row, p.left.id, p.left.tick)?;
-                if dense.is_some() && pose.is_none() {
-                    return Ok(());
-                }
-                if let Some(id) = row.split(',').nth(16).filter(|v| !v.is_empty())
-                    && row.split(',').nth(3) != Some("control")
-                {
-                    let id: u32 = id.parse()?;
-                    let t = p.left.tick;
-                    if !matched.insert(id) {
-                        return Err("ambiguous texture pose".into());
+            if let Event::Usb(f) = e {
+                if f.channel == 2 {
+                    if times.insert(f.id, f.ticks).is_some() {
+                        return Err("duplicate texture id".into());
                     }
-                    let points = gpu.compute(&m, &p.left.data, &p.right.data)?;
-                    let mut file = BufWriter::new(File::create_new(out.join(format!("{id}.xyz")))?);
-                    for (point, v) in points.iter().zip(rectified(&m, &points)) {
-                        if let Some([x, y, _]) = m.texture_pixel(&view, point.xyz) {
-                            for a in [x, y, v.x, v.y, v.z, point.confidence] {
-                                file.write_all(&a.to_le_bytes())?
+                    if wanted.contains(&f.id) {
+                        File::create_new(out.join(format!("{}.nv12", f.id)))?
+                            .write_all(f.packet.get(64..64 + 3456000).ok_or("short NV12 frame")?)?;
+                    }
+                }
+                if let Some(p) = pairs.accept(f)? {
+                    let row = rows.next().ok_or("short poses")?;
+                    let pose = super::fine::row(row, p.left.id, p.left.tick)?;
+                    if dense.is_some() && pose.is_none() {
+                        return Ok(());
+                    }
+                    if let Some(id) = row.split(',').nth(16).filter(|v| !v.is_empty())
+                        && row.split(',').nth(3) != Some("control")
+                    {
+                        let id: u32 = id.parse()?;
+                        let t = p.left.tick;
+                        if !matched.insert(id) {
+                            return Err("ambiguous texture pose".into());
+                        }
+                        let points = gpu.compute(&m, &p.left.data, &p.right.data)?;
+                        let mut file =
+                            BufWriter::new(File::create_new(out.join(format!("{id}.xyz")))?);
+                        for (point, v) in points.iter().zip(rectified(&m, &points)) {
+                            if let Some([x, y, _]) = m.texture_pixel(&view, point.xyz) {
+                                for a in [x, y, v.x, v.y, v.z, point.confidence] {
+                                    file.write_all(&a.to_le_bytes())?
+                                }
                             }
                         }
+                        file.flush()?;
+                        links.push((p.left.id, t, id));
                     }
-                    file.flush()?;
-                    links.push((p.left.id, t, id));
-                }
-                if let (Some(tx), Some(pose)) = (&dense, pose) {
-                    seen += 1;
-                    if (seen - 1).is_multiple_of(12) {
-                        if out
-                            .parent()
-                            .is_some_and(|dir| dir.join("cancel.request").exists())
-                        {
-                            return Err("Detail cancelled".into());
+                    if let (Some(tx), Some(pose)) = (&dense, pose) {
+                        seen += 1;
+                        if (seen - 1).is_multiple_of(12) {
+                            if out
+                                .parent()
+                                .is_some_and(|dir| dir.join("cancel.request").exists())
+                            {
+                                return Err("Detail cancelled".into());
+                            }
+                            tx.send((p, pose))
+                                .map_err(|_| "Cannot write rectified stereo input")?;
                         }
-                        tx.send((p, pose))
-                            .map_err(|_| "Cannot write rectified stereo input")?;
                     }
                 }
             }
-        }
-        Ok(())
-    })?;
+            Ok(())
+        },
+        |_| Ok(()),
+    )?;
     report.verify()?;
     if !report.link.is_some_and(session::Link::rapid) || rows.next().is_some() {
         return Err("require matching Rapid pose table".into());

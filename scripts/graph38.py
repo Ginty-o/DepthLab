@@ -1,6 +1,8 @@
 """Rigid loop corrections of measured trajectories. Translation in mm."""
 
 import csv
+import struct
+import subprocess
 import sys
 from pathlib import Path
 
@@ -33,12 +35,26 @@ def skew(a):
     return np.stack([b, -z, y, z, b, -x, -y, x, b], 1).reshape(-1, 3, 3)
 
 
-def solve(n, e, scale=1.0, initial=None, weights=None):
+def solve(n, e, scale=1.0, initial=None, weights=None, studio=None):
     """Cauchy loss on 3D correspondences. Preserve local visual-inertial increments in weak sections."""
     t = eye(n) if initial is None else initial.copy()
     i, j = e[:, :2].astype(int).T
     if np.any(i < 0) or np.any(i >= j) or np.any(j >= n) or not np.isfinite(e).all():
         raise ValueError("invalid links")
+    if studio and initial is None:
+        weighted = np.c_[e, np.ones(len(e)) if weights is None else weights].astype(
+            "<f8"
+        )
+        payload = struct.pack("<IId", n, len(e), scale) + weighted.tobytes()
+        result = subprocess.run(
+            [studio, "--pose-graph"], input=payload, stdout=subprocess.PIPE, check=False
+        )
+        if result.returncode == 0 and len(result.stdout) == n * 16 * 8:
+            poses = np.frombuffer(result.stdout, "<f8").reshape(n, 4, 4).copy()
+            if np.isfinite(poses).all() and np.array_equal(poses[0], np.eye(4)):
+                print("Rust pose graph", n, "views", flush=True)
+                return poses
+        print("Pose graph falling back to reference solver", flush=True)
     cols = np.column_stack(
         (i[:, None] * 6 + np.arange(6), j[:, None] * 6 + np.arange(6))
     )

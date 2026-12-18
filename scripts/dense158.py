@@ -5,6 +5,7 @@ import struct
 from concurrent.futures import ThreadPoolExecutor
 
 import cv2
+import features159
 import numpy as np
 from align38 import corrections
 from rig31 import fast, rect
@@ -28,7 +29,7 @@ FORMAT = np.dtype(
 
 
 def read(path, rays):
-    baseline, frames = load(rays)
+    baseline, frames = load(rays, compact=True)
     with path.open("rb") as f:
         header = f.read(16)
         if len(header) != 16:
@@ -50,7 +51,7 @@ def read(path, rays):
     return frames, data
 
 
-def describe_ir(frames, data, maps, progress):
+def describe_ir(frames, data, maps, progress, studio=None):
     axes = rect(fast())[0]
     maps.mkdir(exist_ok=False)
 
@@ -58,8 +59,16 @@ def describe_ir(frames, data, maps, progress):
         d = data["half"][i]
         if not np.isfinite(d).all() or d.min() < 0 or d.max() > 700:
             raise ValueError("invalid stereo measurement")
-        l = cv2.resize(frames["img"][i][0], (768, 632), interpolation=cv2.INTER_AREA)
+        l = (
+            frames["left"][i]
+            if "left" in frames.dtype.names
+            else cv2.resize(
+                frames["img"][i][0], (768, 632), interpolation=cv2.INTER_AREA
+            )
+        )
         left = np.clip(np.log1p(l.astype("f")) * 48, 0, 255).astype("u1")
+        if studio:
+            return features159.detect(left)
         return describe({"P": frames["P"][i], "axes": axes}, left, d)
 
     with ThreadPoolExecutor(workers()) as pool:
@@ -67,9 +76,13 @@ def describe_ir(frames, data, maps, progress):
         for i, item in enumerate(pool.map(view, range(len(frames)))):
             seq.append(item)
             if i % 30 == 0:
-                progress(6, f"Locating surface features   /   {i + 1} of {len(frames)}")
+                progress(5, f"Locating surface features   /   {i + 1} of {len(frames)}")
         progress(6, "Linking overlapping infrared views")
-        link_frames(seq, frames, maps, pool)
+        if studio:
+            seq = features159.infrared(
+                studio, seq, frames, axes, maps.parent / "matched.bin"
+            )
+        link_frames(seq, frames, maps, pool, studio)
 
 
 def archive(frames, data, graph, out, progress):

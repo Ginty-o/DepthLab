@@ -69,15 +69,19 @@ pub fn planes(path: &Path, index: usize) -> Result<(Vec<u8>, Vec<u8>)> {
 }
 pub fn cli(root: &Path, args: &[String]) -> Result<()> {
     match args {
+ [arg,path] if arg=="--ir-landmarks"=>depthlab_stereo::pairs::landmarks(std::io::stdin().lock(),std::io::BufWriter::new(std::io::stdout().lock()),Path::new(path))?,
+ [arg] if arg=="--pose-graph"=>depthlab_stereo::trajectory::run(std::io::stdin().lock(),std::io::BufWriter::new(std::io::stdout().lock()))?,
+ [arg] if arg=="--feature-pairs"=>depthlab_stereo::pairs::run(std::io::stdin().lock(),std::io::BufWriter::new(std::io::stdout().lock()))?,
  [arg,take,trace,out,pitch] if arg=="--finish-detail"=>{
     let mesh=if pitch=="auto"{
-        crate::detail::controlled(root,Path::new(take),Path::new(trace),Path::new(out),&std::sync::atomic::AtomicBool::new(false))?
+        crate::detail::controlled(root,Path::new(take),Path::new(trace),Path::new(out),&std::sync::atomic::AtomicBool::new(false),Default::default())?
     }else{
         crate::detail::finish(root,Path::new(take),Path::new(trace),Path::new(out),pitch.parse()?)?
     };
     println!("{} triangles",mesh.faces.len());
  },
- [arg,take,trace,out,rays] if arg=="--detail-inputs"=>crate::observations::detail_inputs(root,Path::new(take),Path::new(trace),Path::new(out),Path::new(rays))?,
+ [arg,take,trace,out,rays] if arg=="--detail-inputs"=>crate::observations::detail_inputs(root,Path::new(take),Path::new(trace),Path::new(out),Path::new(rays),None)?,
+ [arg,take,trace,out,rays,maps] if arg=="--detail-stream"=>crate::observations::detail_inputs(root,Path::new(take),Path::new(trace),Path::new(out),Path::new(rays),Some(Path::new(maps)))?,
  [arg,source,out] if arg=="--stereo-depth"=>crate::dense::run(Path::new(source),Path::new(out))?,
  [arg,source,out,pitch] if arg=="--detail-volume"=>{
     let mut f=File::open(source)?;

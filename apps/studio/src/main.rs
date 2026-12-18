@@ -27,6 +27,7 @@ mod observations;
 mod optimize;
 mod photo;
 mod photo_stack;
+mod precompute;
 mod processing;
 mod project;
 mod rays;

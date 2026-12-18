@@ -71,3 +71,75 @@ fn reject_incomplete_or_oversized_jobs() {
     }
     assert_eq!(count(12 + 600 * n).unwrap(), 600);
 }
+
+/// Compact left luminance for sparse registration. The native pair stays on the GPU.
+pub fn stream(
+    model: &depthlab_stereo::Model,
+    rx: std::sync::mpsc::Receiver<(super::live::Pair, depthlab_stereo::tracking::Pose)>,
+    rays: &Path,
+    matched: &Path,
+) -> Result<()> {
+    use depthlab_stereo::dense::{FULL, HALF};
+    use std::io::{Seek, SeekFrom};
+    let mut gpu = Matcher::calibrated(model)?;
+    let mut inputs = BufWriter::new(File::create_new(rays)?);
+    let mut output = BufWriter::new(File::create_new(matched)?);
+    let base = (model.baseline as f32).to_le_bytes();
+    inputs.write_all(b"DLPYRA01")?;
+    inputs.write_all(&base)?;
+    output.write_all(b"DLMATCH1")?;
+    output.write_all(&0u32.to_le_bytes())?;
+    output.write_all(&base)?;
+    let mut luma = vec![0; FULL];
+    let mut half = vec![0; HALF];
+    let mut depth = vec![0.; DEPTHS];
+    let mut cache = matched
+        .parent()
+        .and_then(|dir| super::precompute::Reader::open(dir, model));
+    let mut hits = 0;
+    let mut count = 0u32;
+    for (pair, pose) in rx {
+        if count >= 600 {
+            return Err("too many pairs".into());
+        }
+        let id = pair.left.id.to_le_bytes();
+        let tick = pair.left.tick.to_le_bytes();
+        if cache
+            .as_mut()
+            .is_some_and(|file| file.copy(&pair, &mut half, &mut depth))
+        {
+            hits += 1;
+        } else {
+            gpu.native(&pair.left.data, &pair.right.data, &mut luma, &mut depth)?;
+            reduce(&luma, &mut half);
+        }
+        inputs.write_all(&id)?;
+        inputs.write_all(&tick)?;
+        inputs.write_all(bytemuck::cast_slice(&model.rectified_rows(pose)))?;
+        inputs.write_all(&half)?;
+        output.write_all(&id)?;
+        output.write_all(&tick)?;
+        output.write_all(bytemuck::cast_slice(&depth))?;
+        count += 1;
+    }
+    inputs.flush()?;
+    output.seek(SeekFrom::Start(8))?;
+    output.write_all(&count.to_le_bytes())?;
+    output.flush()?;
+    println!("{} calibrated pairs on {} / {hits} reused", count, gpu.name);
+    Ok(())
+}
+
+pub fn reduce(luma: &[u8], half: &mut [u8]) {
+    for (src, dst) in luma.chunks_exact(3072).zip(half.chunks_exact_mut(768)) {
+        for (i, out) in dst.iter_mut().enumerate() {
+            let j = i * 2;
+            *out = ((src[j] as u16
+                + src[j + 1] as u16
+                + src[j + 1536] as u16
+                + src[j + 1537] as u16
+                + 2)
+                >> 2) as u8;
+        }
+    }
+}

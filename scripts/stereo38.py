@@ -117,14 +117,19 @@ def run(src, dst):
         link_frames(seq, frames, dst, pool)
 
 
-def link_frames(seq, frames, dst, pool):
+def link_frames(seq, frames, dst, pool, studio=None):
     pairs = [
         (i, j)
         for j in range(len(seq))
         for i in range(j)
         if j - i <= 4 or (j - i) % 19 == 0 or i % 31 == 0
     ]
-    good = [v for v in pool.map(lambda p: links(seq, p), pairs) if v is not None]
+    if studio:
+        from features159 import associate
+
+        good = associate(studio, seq, pairs, pool)
+    else:
+        good = [v for v in pool.map(lambda p: links(seq, p), pairs) if v is not None]
     e = np.vstack(good) if good else np.empty((0, 8))
     print(
         len(good), "links", len(e), "pairs", len(np.unique(e[:, :2])), "linked frames"

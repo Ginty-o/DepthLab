@@ -145,12 +145,16 @@ fn replay_with_stages(
             src.read_exact(&mut header)?;
             src.rewind()?;
             if &header == b"DLFR0002" {
-                let audit = session::replay(src, |_, ev| {
-                    if let Event::Motion(m) = ev {
-                        gyro.push((m.ticks, [m.axes[3], m.axes[4], m.axes[5]]));
-                    }
-                    Ok(())
-                })?;
+                let audit = session::parallel(
+                    src,
+                    |_, ev| {
+                        if let Event::Motion(m) = ev {
+                            gyro.push((m.ticks, [m.axes[3], m.axes[4], m.axes[5]]));
+                        }
+                        Ok(())
+                    },
+                    |_| Ok(()),
+                )?;
                 audit.verify()?;
                 if audit.link.is_some_and(session::Link::rapid) {
                     if audit.seconds == 0 {
@@ -196,10 +200,10 @@ fn replay_with_stages(
         } else {
             None
         };
-        let mut accept = |f: Frame<'_>| -> Result<()> {
-            let Some(p) = pairs.accept(f)? else {
-                return Ok(());
-            };
+        let piped = parallel.is_some();
+        let mut process = |p: super::live::Pair,
+                           prepared: Option<super::rebuild::Prepared>|
+         -> Result<()> {
             if (!hybrid || project.auto) && window.start >= 35 {
                 zero.observe(rows.len(), p.left.tick, &gyro);
             }
@@ -235,11 +239,17 @@ fn replay_with_stages(
                     next_stage.next();
                 }
             }
-            let planes = model.prepare(&p.left.data, &p.right.data)?;
+            let (planes, seed) = if let Some((planes, seed)) = prepared {
+                (planes, Some(seed))
+            } else {
+                (model.prepare(&p.left.data, &p.right.data)?, None)
+            };
             // Match the live Rapid pose solver. Reserve detailed stereo for fusion.
             let live_depth =
                 project.layout.is_none() && (!hybrid || project.auto) && window.start >= 35;
-            let mut pts = if live_depth {
+            let mut pts = if let Some(points) = seed {
+                points
+            } else if live_depth {
                 if pose_gpu.is_none() {
                     pose_gpu = Some(Preview::with_slopes(true)?);
                 }
@@ -334,6 +344,12 @@ fn replay_with_stages(
             rows.push((p.left.id, p.left.tick, pts.len(), row));
             Ok(())
         };
+        let mut accept = |f: Frame<'_>| -> Result<()> {
+            if let Some(pair) = pairs.accept(f)? {
+                process(pair, None)?;
+            }
+            Ok(())
+        };
         match &magic {
             b"DLFR0001" => {
                 let r = recording::replay(file, accept)?;
@@ -342,23 +358,28 @@ fn replay_with_stages(
                 }
             }
             b"DLFR0002" => {
-                let r = session::indexed(
-                    file,
-                    |_, e| match e {
-                        Event::Usb(f) => accept(f),
-                        Event::Jpeg { .. } => Err("native USB required".into()),
-                        _ => Ok(()),
-                    },
-                    |i| {
-                        if i.channel == 2 {
-                            texture.push((i.id, i.ticks));
-                        }
-                        if i.channel == 0 {
-                            times.insert((i.id, i.ticks), i.bracket);
-                        }
-                        Ok(())
-                    },
-                )?;
+                let index = |i: session::Index| {
+                    if i.channel == 2 {
+                        texture.push((i.id, i.ticks));
+                    }
+                    if i.channel == 0 {
+                        times.insert((i.id, i.ticks), i.bracket);
+                    }
+                    Ok(())
+                };
+                let r = if piped {
+                    super::rebuild::decode(file, &model, window.clone(), process, index)?
+                } else {
+                    session::parallel(
+                        file,
+                        |_, e| match e {
+                            Event::Usb(f) => accept(f),
+                            Event::Jpeg { .. } => Err("native USB required".into()),
+                            _ => Ok(()),
+                        },
+                        index,
+                    )?
+                };
                 println!("{r:?}");
                 r.verify()?;
             }

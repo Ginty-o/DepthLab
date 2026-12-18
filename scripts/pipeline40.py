@@ -89,9 +89,7 @@ def run(take, poses, out, studio):
     progress(2, "Checking tracking and disk space")
     rows = load_trace(poses)
     if len(rows) > 7200 or any(r.get("take", "1") != "1" for r in rows):
-        raise ValueError(
-            "Detail requires one take with at most 7,200 stereo pairs."
-        )
+        raise ValueError("Detail requires one take with at most 7,200 stereo pairs.")
     poses = selection(rows, out)
     # Color imagery, rays, native and coarse maps, final volume and mesh.
     need = (2 << 30) + len(rows) * 2_300_000
@@ -102,25 +100,24 @@ def run(take, poses, out, studio):
     motion, links = rgb / "motion.csv", out / "color.npz"
     maps, gate = out / "capture-ir", out / "gates.npz"
     fit, matched = out / "corrected", out / "matched.bin"
-    progress(3, "Reading stereo, color and motion together")
-    subprocess.run([studio, "--detail-inputs", take, poses, rgb, rays], check=True)
+    progress(3, "Reading recording and matching stereo on the GPU")
+    subprocess.run(
+        [studio, "--detail-stream", take, poses, rgb, rays, matched], check=True
+    )
     workers = dense158.workers()
-    print("Feature workers", workers, flush=True)
-    progress(4, "Matching stereo on GPU and linking color views")
-    with ThreadPoolExecutor(1) as pool:
-        gpu = pool.submit(
-            subprocess.run, [studio, "--stereo-depth", rays, matched], check=True
-        )
-        links38.run(rgb, poses, links, workers=workers)
-        check_color(links)
-        progress(5, "Checking matched stereo frames")
-        gpu.result()
     frames, data = dense158.read(matched, rays)
-    dense158.describe_ir(frames, data, maps, progress)
+    progress(4, "Linking color and infrared views")
+    with ThreadPoolExecutor(1) as pool:
+        color = pool.submit(
+            links38.run, rgb, poses, links, workers=workers, studio=studio
+        )
+        dense158.describe_ir(frames, data, maps, progress, studio)
+        color.result()
+        check_color(links)
     progress(7, "Verifying surface support")
-    verify39.verify(links, stem, gate, data["half"])
+    verify39.verify(links, stem, gate, data["half"], studio)
     progress(8, "Aligning accepted views")
-    bundle39.run(links, maps / "links.npz", gate, poses, motion, fit)
+    bundle39.run(links, maps / "links.npz", gate, poses, motion, fit, studio)
     progress(9, "Combining depth measurements")
     dense158.archive(frames, data, fit.with_suffix(".npz"), out / "depth.vol", progress)
     print(f"{time.perf_counter() - start:.2f}s   Verified volume ready", flush=True)

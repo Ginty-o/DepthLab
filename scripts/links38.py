@@ -24,7 +24,7 @@ def matrix(row):
     return r, a[:3]
 
 
-def features(folder, item, poses):
+def features(folder, item, poses, raw=False):
     key = int(item["color"])
     image = np.fromfile(folder / f"{key}.nv12", dtype="u1", count=1920 * 1200).reshape(
         1200, 1920
@@ -66,7 +66,7 @@ def features(folder, item, poses):
         return None
     xyz = fit[stable, 2][take] @ r.T + t
     d = desc[good][stable][take]
-    return xyz, np.sqrt(d / np.maximum(d.sum(1, keepdims=True), 1))
+    return xyz, d if raw else np.sqrt(d / np.maximum(d.sum(1, keepdims=True), 1))
 
 
 def rigid(a, b):
@@ -130,7 +130,7 @@ def links(seq, pair):
     )
 
 
-def run(folder, trace, out, *, workers=5):
+def run(folder, trace, out, *, workers=5, studio=None):
     rows = load_trace(trace)
     poses = {(int(r["id"]), int(r["tick"])): r for r in rows}
     items = load_trace(folder / "frames.csv")
@@ -138,7 +138,9 @@ def run(folder, trace, out, *, workers=5):
     if len(ids) < 5 or np.any(np.diff(ids) <= 0):
         raise ValueError("expected ordered synchronized frames")
     with ThreadPoolExecutor(workers) as pool:
-        seq = list(pool.map(lambda r: features(folder, r, poses), items))
+        seq = list(
+            pool.map(lambda r: features(folder, r, poses, studio is not None), items)
+        )
         print(
             "views",
             len(seq),
@@ -152,7 +154,14 @@ def run(folder, trace, out, *, workers=5):
             for i in range(j)
             if j - i <= 5 or (j - i) % 6 == 0 or i % 11 == 0
         ]
-        result = [v for v in pool.map(lambda p: links(seq, p), pairs) if v is not None]
+        if studio:
+            from features159 import associate
+
+            result = associate(studio, seq, pairs, pool)
+        else:
+            result = [
+                v for v in pool.map(lambda p: links(seq, p), pairs) if v is not None
+            ]
     if not result:
         raise ValueError("insufficient visual overlap")
     edges = np.vstack(result)

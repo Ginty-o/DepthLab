@@ -146,11 +146,11 @@ def filtered(ir, check):
     return keys, e[~held], e[held]
 
 
-def run(rgb, ir, check, trace, imu, out):
+def run(rgb, ir, check, trace, imu, out, studio=None):
     if out.with_suffix(".npz").exists() or out.with_suffix(".csv").exists():
         raise ValueError("fresh stem required")
     data = [split(rgb), filtered(ir, check)]
-    ids, t = fit(*data)
+    ids, t = fit(*data, studio=studio)
     inertial = motion(imu, trace, ids, t)
     train = [remap(s[1], s[0], ids) for s in data]
     new = adjustment(t, train, inertial)

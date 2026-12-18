@@ -106,8 +106,8 @@ impl Progress {
                     self.label = label.trim().to_owned();
                 }
             }
-            // E158 GPU replay. Input decoding and surface fusion dominate.
-            let percent = [0, 1, 39, 55, 57, 70, 72, 77, 80, 96, 99][self.stage - 2];
+            // E159 replay. Rectification and correspondence overlap.
+            let percent = [0, 1, 23, 25, 40, 53, 55, 64, 66, 95, 99][self.stage - 2];
             ratio = percent as f32 / 100.;
             if percent >= 13 {
                 remaining = estimate(d.elapsed().as_secs_f32(), percent, 100);

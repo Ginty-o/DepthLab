@@ -14,9 +14,9 @@ pub fn finish(root: &Path, take: &Path, trace: &Path, out: &Path, pitch: f32) ->
         take,
         trace,
         out,
-        pitch,
+        Some(pitch),
         &AtomicBool::new(false),
-        false,
+        Default::default(),
     )
 }
 pub fn controlled(
@@ -25,18 +25,21 @@ pub fn controlled(
     trace: &Path,
     out: &Path,
     cancel: &AtomicBool,
+    warm: super::precompute::Cache,
 ) -> Result<Mesh> {
-    process(root, take, trace, out, 0.38, cancel, true)
+    process(root, take, trace, out, None, cancel, warm)
 }
 fn process(
     root: &Path,
     take: &Path,
     trace: &Path,
     out: &Path,
-    pitch: f32,
+    fixed_pitch: Option<f32>,
     cancel: &AtomicBool,
-    adapt: bool,
+    warm: super::precompute::Cache,
 ) -> Result<Mesh> {
+    let adapt = fixed_pitch.is_none();
+    let pitch = fixed_pitch.unwrap_or(0.38);
     let check = || -> Result<()> {
         if cancel.load(Ordering::Acquire) {
             Err("Detail cancelled".into())
@@ -52,6 +55,7 @@ fn process(
     let root = abs(root)?;
     let dest = abs(out)?;
     fs::create_dir(&dest)?;
+    let scratch = warm.publish(&dest);
     let log_path = dest.join("build.log");
     let log = File::create_new(&log_path)?;
     let mut cmd = Command::new("python");
@@ -74,9 +78,17 @@ fn process(
         .arg(abs(trace)?)
         .arg(&dest)
         .arg(env::current_exe()?)
+        // A GUI launched from Explorer detaches its private console. Its
+        // inherited input handle may be invalid, even with CREATE_NO_WINDOW.
+        .stdin(std::process::Stdio::null())
         .stdout(log.try_clone()?)
         .stderr(log)
-        .spawn()?;
+        .spawn()
+        .map_err(|e| {
+            let reason = format!("Could not start the Python detail worker. {e}");
+            let _ = fs::write(&log_path, &reason);
+            reason
+        })?;
     let mut notified = false;
     let status = loop {
         if let Some(status) = child.try_wait()? {
@@ -87,6 +99,7 @@ fn process(
         }
         std::thread::sleep(std::time::Duration::from_millis(150));
     };
+    drop(scratch);
     // The private, paired depth maps are only consumed by this child.
     // Release them on cancellation and failed checks as well as success.
     let _ = fs::remove_file(dest.join("matched.bin"));
@@ -110,7 +123,7 @@ fn process(
             check,
         );
         let reason = match result {
-            Ok(m) if !adapt || (m.vertices.len() <= 4_000_000 && m.faces.len() <= 8_000_000) => {
+            Ok(m) if !adapt || super::fair::fits(m.vertices.len(), m.faces.len()) => {
                 break m;
             }
             Ok(_) => "detail exceeds the viewer limit".to_string(),
@@ -139,6 +152,7 @@ fn next_pitch(pitch: f32, reason: &str) -> Option<f32> {
     if !matches!(
         reason,
         "detail exceeds the viewer limit"
+            | "detail edge memory budget exceeded, increase pitch"
             | "detail tile budget exceeded, increase pitch"
             | "detail extraction exceeds six million edges, increase pitch"
             | "excessive sparse volume footprint"

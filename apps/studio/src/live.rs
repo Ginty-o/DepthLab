@@ -44,6 +44,23 @@ pub(crate) struct Pair {
     pub right: Plane,
     at: Instant,
 }
+#[cfg(test)]
+impl Pair {
+    pub fn fixture() -> Self {
+        let plane = || Plane {
+            id: 1,
+            tick: 2,
+            data: vec![2; 64],
+        };
+        Self {
+            ordinal: 0,
+            left: plane(),
+            right: plane(),
+            at: Instant::now(),
+        }
+    }
+}
+
 impl Pairer {
     fn enqueue(&mut self, tx: &mpsc::SyncSender<Pair>, pair: Pair) -> Result<()> {
         match tx.try_send(pair) {
@@ -103,6 +120,8 @@ impl Pairer {
 }
 #[derive(Default)]
 struct Stats {
+    warm_enabled: bool,
+    warm: super::precompute::Cache,
     layout: Option<super::anchors::Layout>,
     stages: Vec<[Duration; 9]>,
     mirror: Option<std::fs::File>,
@@ -221,6 +240,13 @@ fn process(
     let hybrid = stats.lock().unwrap().hybrid && track;
     let layout = stats.lock().unwrap().layout.clone();
     let fixed = layout.is_some();
+    let warm_enabled = stats.lock().unwrap().warm_enabled;
+    let mut warm = if warm_enabled {
+        super::precompute::Worker::start(m.clone())
+    } else {
+        None
+    };
+    let prepare = warm.is_some();
     let cpu = thread::spawn(move || -> std::result::Result<(), String> {
         let mut rectifier = depthlab_stereo::gpu::Rectifier::default();
         for pair in rx {
@@ -242,6 +268,7 @@ fn process(
                     pair.at,
                     pair.left.id,
                     pair.left.tick,
+                    prepare.then_some(pair),
                     planes,
                     dots,
                     secondary,
@@ -318,7 +345,8 @@ fn process(
     let model = m.clone();
     let (send, computed) = mpsc::sync_channel(1);
     let stereo = thread::spawn(move || -> std::result::Result<usize, String> {
-        for (started, prepared_at, ordinal, at, id, tick, planes, dots, secondary) in prepared {
+        for (started, prepared_at, ordinal, at, id, tick, raw, planes, dots, secondary) in prepared
+        {
             let submitted = Instant::now();
             let mut transfer = Duration::ZERO;
             let mut pts = if blackout.as_ref().is_some_and(|r| r.contains(&ordinal)) {
@@ -354,6 +382,7 @@ fn process(
                     at,
                     id,
                     tick,
+                    raw,
                     planes,
                     dots,
                     secondary,
@@ -376,6 +405,7 @@ fn process(
         at,
         id,
         tick,
+        raw,
         planes,
         dots,
         secondary,
@@ -628,6 +658,12 @@ fn process(
                 ));
             }
         }
+        if lit
+            && pose.is_some()
+            && let (Some(w), Some(pair)) = (&mut warm, raw)
+        {
+            w.offer(pair, backlogged || at.elapsed() > Duration::from_millis(50));
+        }
         let ms = at.elapsed().as_secs_f32() * 1000.;
         let mut s = stats.lock().unwrap();
         // Hold the last accepted camera on loss instead of jumping back to the origin.
@@ -731,7 +767,11 @@ fn process(
         );
         map
     });
+    let cache = warm
+        .map(super::precompute::Worker::finish)
+        .unwrap_or_default();
     let mut s = stats.lock().unwrap();
+    s.warm = cache;
     println!(
         "preview coarse/detail {:?} accepted {} lost {} returns {}",
         coverage.sizes(),
@@ -1447,6 +1487,10 @@ impl Live {
             .chain(&self.other_mesh)
             .any(|s| s.edited())
     }
+    pub fn recipe(&self) -> Option<PathBuf> {
+        (!self.running() && self.dest.with_extension("dlproj").is_file())
+            .then(|| self.dest.with_extension("dlproj"))
+    }
     pub fn running(&self) -> bool {
         self.job.is_some()
             || self
@@ -1536,6 +1580,14 @@ impl Live {
         {
             let mut s = stats.lock().unwrap();
             s.detail_requested = detail;
+            s.warm_enabled = rapid
+                && detail
+                && !project.hybrid
+                && !project.auto
+                && project.layout.is_none()
+                && project.takes.is_empty()
+                && std::env::var("DEPTHLAB_PRECOMPUTE").as_deref() == Ok("1")
+                && super::fair::free_ram() > 6 << 30;
             s.show_sensors = true;
             s.layout = project.layout.clone();
             s.hybrid = project.hybrid;
@@ -1581,6 +1633,7 @@ impl Live {
                 )
                 .map_err(|e| e.to_string())?
             };
+            let warm = std::mem::take(&mut s.lock().unwrap().warm);
             if rapid
                 && c.exposure.status().is_some()
                 && let Err(e) =
@@ -1640,6 +1693,7 @@ impl Live {
                                 &dest_mesh.with_extension("poses.csv"),
                                 &out,
                                 &r.cancel,
+                                warm,
                             ) {
                                 Ok(mesh) => {
                                     let mut scene = super::scan::render(mesh);

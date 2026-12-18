@@ -13,13 +13,13 @@ from rig31 import fast, rect
 from sweep25 import load
 
 
-def verify(src, ir, output, depth=None):
+def verify(src, ir, output, depth=None, studio=None):
     rgb, edges, _ = split(src)
     if len(np.unique(edges[:, :2])) < len(rgb) * 0.68:
         raise ValueError("too little color support")
-    prior = solve(len(rgb), edges)
+    prior = solve(len(rgb), edges, studio=studio)
     axes = rect(fast())[0]
-    _, frames = load(ir.with_suffix(".rays"))
+    _, frames = load(ir.with_suffix(".rays"), compact=True)
     if len(frames) > 600:
         raise ValueError("too many depth maps")
     maps = ir.parent / (ir.name + "-ir")

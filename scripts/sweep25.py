@@ -4,13 +4,21 @@ from pathlib import Path
 import numpy as np
 import cv2
 
-def load(file):
-    with open(file,'rb') as f:
-        if f.read(8)!=b'DLRAYS01':
-            raise ValueError('bad rays')
-        b=float(np.frombuffer(f.read(4),'<f4')[0])
-    return b,np.memmap(file,mode='r',offset=12,dtype=[('id','<u4'),('tick','<u4'),
-        ('P','<f4',(3,4)),('img','u1',(2,1264,1536))])
+def load(file, *, compact=False):
+    with open(file, "rb") as source:
+        magic = source.read(8)
+        if magic == b"DLRAYS01":
+            pixels = ("img", "u1", (2, 1264, 1536))
+        elif compact and magic == b"DLPYRA01":
+            pixels = ("left", "u1", (632, 768))
+        else:
+            raise ValueError("Expected rectified stereo images or an allowed luma archive")
+        raw = source.read(4)
+        if len(raw) != 4:
+            raise ValueError("Missing stereo baseline")
+        baseline = float(np.frombuffer(raw, "<f4")[0])
+    layout = [("id", "<u4"), ("tick", "<u4"), ("P", "<f4", (3, 4)), pixels]
+    return baseline, np.memmap(file, mode="r", offset=12, dtype=layout)
 
 def sample(frame,b,x,y,z):
     p=frame['P']

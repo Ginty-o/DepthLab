@@ -94,3 +94,57 @@ impl Drop for Worker {
         }
     }
 }
+
+/// Prepare upcoming pose clouds independently of tracker state. One bounded
+/// feed, one tracker consumer, no frame dropping even under backpressure.
+pub type Prepared = (Rectified, Vec<depthlab_stereo::Point>);
+pub fn decode(
+    file: std::fs::File,
+    model: &depthlab_stereo::Model,
+    window: std::ops::Range<usize>,
+    mut visit: impl FnMut(crate::live::Pair, Option<Prepared>) -> Result<()>,
+    index: impl FnMut(depthlab_usb::session::Index) -> Result<()> + Send,
+) -> Result<depthlab_usb::session::Report> {
+    use depthlab_usb::session::{self, Event};
+    let (send, rx) = sync_channel(2);
+    thread::scope(|scope| {
+        let producer = scope.spawn(move || {
+            let job = || -> Result<_> {
+                let mut pairs = crate::live::Pairer::default();
+                let mut gpu = Preview::with_slopes(true)?;
+                let mut rect = depthlab_stereo::gpu::Rectifier::default();
+                let mut row = 0;
+                session::parallel(
+                    file,
+                    |_, event| {
+                        match event {
+                            Event::Usb(f) => {
+                                if let Some(p) = pairs.accept(f)? {
+                                    let prepared = if window.contains(&row) {
+                                        let planes =
+                                            rect.prepare(model, &p.left.data, &p.right.data)?;
+                                        let points = gpu.borrowed(model, &planes)?;
+                                        Some((planes, points))
+                                    } else {
+                                        None
+                                    };
+                                    row += 1;
+                                    send.send((p, prepared)).map_err(|_| "replay cancelled")?;
+                                }
+                            }
+                            Event::Jpeg { .. } => return Err("native USB required".into()),
+                            _ => (),
+                        }
+                        Ok(())
+                    },
+                    index,
+                )
+            };
+            job().map_err(|e| e.to_string())
+        });
+        let result = rx.into_iter().try_for_each(|(p, f)| visit(p, f));
+        let report = producer.join().map_err(|_| "pose reader failed")?;
+        result?;
+        Ok(report?)
+    })
+}
