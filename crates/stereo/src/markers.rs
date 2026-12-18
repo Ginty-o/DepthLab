@@ -43,6 +43,10 @@ fn detect_pair(
             .collect::<Vec<_>>()
     };
     let (l, r) = (detect(0, left), detect(1, right));
+    // Two lowest scores per observation let us reject ambiguous matches in
+    // linear time after generating candidates, even on long rows of stickers.
+    let mut best_l = vec![[f64::INFINITY; 2]; l.len()];
+    let mut best_r = vec![[f64::INFINITY; 2]; r.len()];
     let mut pairs = vec![];
     for (i, &([x, y], a)) in l.iter().enumerate() {
         for (j, &([u, v], b)) in r.iter().enumerate() {
@@ -56,16 +60,20 @@ fn detect_pair(
             let score = (y - v).abs() + 0.2 * (a / b - 1.).abs();
             let q =
                 V::new((x - 384.) as f32, ((y + v) * 0.5 - 316.) as f32, 660.) * (z / 660.) as f32;
+            for best in [&mut best_l[i], &mut best_r[j]] {
+                if score < best[0] {
+                    best[1] = best[0];
+                    best[0] = score;
+                } else {
+                    best[1] = best[1].min(score);
+                }
+            }
             pairs.push((i, j, score, q));
         }
     }
     pairs
         .iter()
-        .filter(|&&(i, j, s, _)| {
-            !pairs
-                .iter()
-                .any(|&(a, b, t, _)| (a == i || b == j) && (a, b) != (i, j) && t < s + 0.08)
-        })
+        .filter(|&&(i, j, s, _)| best_l[i][1] >= s + 0.08 && best_r[j][1] >= s + 0.08)
         .map(|x| x.3)
         .collect()
 }
@@ -292,11 +300,17 @@ fn image_motion() {
     assert!(e < 0.01 && (pose.translation.vector - V::x()).norm() < 0.02);
 }
 
+#[path = "constellation.rs"]
+mod constellation;
+
 /// Match small irregular constellations without trusting a stale pose. Reject
 /// competing rigid interpretations instead of resolving them by list order.
 pub fn relocate(reference: &[V], points: &[V]) -> Option<(Pose, usize, f32)> {
-    if !(5..=16).contains(&reference.len()) || !(5..=16).contains(&points.len()) {
+    if reference.len().min(points.len()) < 5 {
         return None;
+    }
+    if reference.len().max(points.len()) > 16 {
+        return constellation::locate(reference, points);
     }
     let mut best: Option<(Pose, usize, f32)> = None;
     let mut ambiguous = false;

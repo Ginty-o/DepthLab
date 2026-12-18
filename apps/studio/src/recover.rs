@@ -47,7 +47,7 @@ pub fn run(root: &Path, take: &Path, src: &Path, out: &Path) -> Result<()> {
         }
         map.push(v);
     }
-    if !(5..=256).contains(&map.len()) {
+    if map.len() < 5 {
         return Err("no locked constellation".into());
     }
     let model = super::depth::model(root)?;

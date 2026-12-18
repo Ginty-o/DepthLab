@@ -53,7 +53,6 @@ pub struct Hybrid {
     last: Option<Pose>,
     tick: Option<u32>,
     age: u32,
-    recent: Vec<usize>,
 }
 #[derive(Clone)]
 pub struct Observation {
@@ -129,7 +128,7 @@ impl Hybrid {
         };
         if self.map.is_empty()
             && (geo.is_some() || allow_origin)
-            && (5..=64).contains(&dots.len())
+            && dots.len() >= 5
             && markers::register(dots, dots, Pose::identity()).is_some()
         {
             let p = out.measured.unwrap_or_default();
@@ -146,14 +145,7 @@ impl Hybrid {
                     .and_then(|(g, _)| markers::register(&self.map, dots, g))
             })
             .or_else(|| {
-                let f = if self.map.len() > 16 {
-                    // Limit triangle matching to recent identities. Verify against the full map.
-                    let active: Vec<_> = self.recent.iter().map(|&i| self.map[i]).collect();
-                    markers::relocate(&active, dots)
-                        .and_then(|(p, _, _)| markers::register(&self.map, dots, p))
-                } else {
-                    markers::relocate(&self.map, dots)
-                };
+                let f = markers::relocate(&self.map, dots);
                 out.recovered = f.is_some();
                 f
             });

@@ -37,7 +37,7 @@ fn near(map: &[V], dots: &[V], p: Pose, limit: f32) -> Vec<(usize, V)> {
 // Vote for translation with orientation held by gyro or depth. Refine only
 // after unique identities agree, and constrain narrow triples about their center.
 fn rescue(map: &[V], dots: &[V], seed: Pose, prior: Option<Pose>) -> Option<Observation> {
-    if dots.len() < 3 || dots.len() > 64 {
+    if dots.len() < 3 {
         return None;
     }
     let mut best = near(map, dots, seed, 1.4);
@@ -112,6 +112,12 @@ fn corroborate(map: &[V], dots: &[V], g: Pose, prior: Pose) -> Option<Vec<(usize
     Some(pairs)
 }
 impl Navigator {
+    pub fn new_take(&mut self) {
+        self.assist.new_take();
+        self.last = None;
+        self.patches = Default::default();
+        self.previous_dual = false;
+    }
     pub fn step(
         &mut self,
         tracker: &mut Tracker,
@@ -132,7 +138,7 @@ impl Navigator {
             && self.assist.map().is_empty()
             && fix.is_none()
             && cloud.len() >= 4000
-            && (6..=32).contains(&s.dots.len())
+            && s.dots.len() >= 6
             && markers::register(&s.dots, &s.dots, Pose::identity()).is_some();
         let geo = if origin {
             Some((Pose::identity(), 0.))

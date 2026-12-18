@@ -63,9 +63,6 @@ fn search(raw: &[u8], wide: bool) -> Vec<Hit> {
         {
             continue;
         }
-        if used.len() == 48 {
-            break;
-        }
         used.push((x, y));
         if let Some(hit) = ellipse(raw, x, y, wide) {
             out.push(hit)
@@ -178,6 +175,27 @@ fn ellipse(raw: &[u8], x: usize, y: usize, wide: bool) -> Option<Hit> {
         2. * (a * b).sqrt(),
         ok,
     ))
+}
+
+#[test]
+fn full_field_keeps_more_than_sixty_four_rings() {
+    let mut raw = vec![100u8; 1263 * W];
+    for i in 0..80 {
+        let (x, y) = (90 + i % 10 * 138, 90 + i / 10 * 140);
+        for dy in -25..=25i32 {
+            for dx in -25..=25i32 {
+                let d = dx * dx + dy * dy;
+                raw[(y + dy) as usize * W + (x + dx) as usize] = if d <= 144 {
+                    245
+                } else if d <= 400 {
+                    15
+                } else {
+                    100
+                };
+            }
+        }
+    }
+    assert_eq!(find(&raw).len(), 80);
 }
 
 #[test]

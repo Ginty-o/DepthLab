@@ -22,15 +22,19 @@ impl Assist {
     pub fn map(&self) -> &[V] {
         self.marker.map()
     }
-    // No relabeling or eviction. Bound local relocation to 16 recent IDs.
+    // Retain only measured positions across pauses, never an old motion estimate.
+    pub(super) fn new_take(&mut self) {
+        let map = std::mem::take(&mut self.marker.map);
+        *self = Self::default();
+        self.locked = !map.is_empty();
+        self.marker.map = map;
+    }
+    // No relabeling or eviction.
     fn grow(&mut self, t: u32, dots: &[V], p: Pose) {
         self.pending.retain(|c| t.wrapping_sub(c.tick) <= 2000);
         for &d in dots {
             let q = transform(p, d);
-            if !q.iter().all(|v| v.is_finite())
-                || self.marker.map.len() >= 256
-                || self.map().iter().any(|x| (x - q).norm() < 5.)
-            {
+            if !q.iter().all(|v| v.is_finite()) || self.map().iter().any(|x| (x - q).norm() < 5.) {
                 continue;
             }
             if let Some(i) = self.pending.iter().position(|c| (c.point - q).norm() < 2.) {
@@ -44,7 +48,7 @@ impl Assist {
                 if c.seen >= 4 {
                     self.marker.map.push(self.pending.swap_remove(i).point);
                 }
-            } else if self.pending.len() < 32 {
+            } else {
                 self.pending.push(Candidate {
                     point: q,
                     seen: 1,
@@ -130,11 +134,6 @@ impl Assist {
         if self.streak >= 2 && f.rms < 0.4 {
             self.grow(t, dots, p)
         }
-        for &(id, _) in &obs.matches {
-            self.marker.recent.retain(|&i| i != id);
-            self.marker.recent.insert(0, id);
-        }
-        self.marker.recent.truncate(16);
         f.obs = Some(obs);
         f
     }
@@ -191,6 +190,25 @@ mod tests {
         h.update(0, &dots, g, &gyro, 0.1);
         let f = h.update(250, &dots, g, &gyro, 0.1);
         assert!(f.used_gyro && f.blocked && f.measured.is_none());
+    }
+    #[test]
+    fn grow_beyond_256_and_preserve_ids_on_restart() {
+        let mut h = Assist::default();
+        let scene: Vec<_> = (0..360)
+            .map(|i| V::new(i as f32 * 8., (i * i % 73) as f32, 320.))
+            .collect();
+        for i in 1..=4 {
+            h.grow(250 * i, &scene, Pose::identity());
+        }
+        assert_eq!(h.map().len(), scene.len());
+        let saved = h.map().to_vec();
+        h.new_take();
+        assert_eq!(h.map(), saved);
+        assert!(h.locked());
+        assert!(
+            h.update(0, &[], Some((Pose::identity(), 0.2)), &[], 0.5)
+                .blocked
+        );
     }
     #[test]
     fn stable_growth_and_recent_relocation() {

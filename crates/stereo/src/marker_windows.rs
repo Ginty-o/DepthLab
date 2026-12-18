@@ -81,9 +81,6 @@ pub fn find(raw: &[u8]) -> Vec<([f64; 2], f64, usize)> {
         {
             continue;
         }
-        if heads.len() >= 64 {
-            break;
-        }
         heads.push((x, y));
         let mut tile = Vec::with_capacity(80 * 80);
         for k in y - 40..y + 40 {
