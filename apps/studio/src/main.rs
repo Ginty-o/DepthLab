@@ -1,3 +1,4 @@
+mod alignment;
 mod archive;
 mod capture;
 mod catalog;
@@ -10,7 +11,9 @@ mod fine;
 mod fine_panel;
 mod fusion;
 mod geometry_tools;
+mod home;
 mod hybrid;
+mod layers;
 mod live;
 mod marker_track;
 mod mesh_export;
@@ -26,11 +29,15 @@ mod processing;
 mod project;
 mod rays;
 mod recover;
+mod registration;
+mod retention;
 mod review;
 mod revisit;
 mod samples;
 mod scan;
 mod sensors;
+mod shelf;
+mod station;
 mod trajectory;
 mod viewport;
 mod workbench;
@@ -188,6 +195,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 short_ir: true,
                 ..Default::default()
             };
+            app.home = home::Home::new(
+                &app.library,
+                offline.is_none() && mesh.is_none() && timer.is_none(),
+            );
             if let Some(action) = offline {
                 app.handle_library(action);
             }
@@ -216,6 +227,7 @@ fn library(local: &std::path::Path) -> Vec<PathBuf> {
 type Job = thread::JoinHandle<Result<(PathBuf, Take), String>>;
 #[derive(Default)]
 struct Studio {
+    home: home::Home,
     gpu: mesh_gpu::Device,
     meshes: meshes::Viewer,
     catalog: catalog::Library,
@@ -360,6 +372,9 @@ impl Studio {
         self.recording = false;
     }
     fn scan_panel(&mut self, ui: &mut Ui) {
+        if self.library.join(".dlspace").is_file() {
+            ui.strong(self.library.file_name().unwrap().to_string_lossy());
+        }
         let count = self.project.takes.len();
         ui.horizontal(|ui| {
             ui.label(
@@ -978,7 +993,9 @@ impl eframe::App for Studio {
     }
     fn ui(&mut self, ui: &mut Ui, _: &mut eframe::Frame) {
         self.poll(ui.ctx());
-        if self.live.is_none()
+        if !self.home.locked()
+            && !self.home.visible
+            && self.live.is_none()
             && self.job.is_none()
             && self.building.is_none()
             && let Some(p) =

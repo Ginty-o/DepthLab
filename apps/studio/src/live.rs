@@ -1447,6 +1447,9 @@ fn phase(
     "Preparing"
 }
 impl Live {
+    pub fn destination(&self) -> &std::path::Path {
+        &self.dest
+    }
     pub fn source_label(&self) -> &str {
         &self.source
     }

@@ -52,7 +52,7 @@ fn note(path: &Path) -> String {
     }
     s.trim().to_owned()
 }
-fn thumbnail(path: &Path) -> Option<ColorImage> {
+pub(super) fn thumbnail(path: &Path) -> Option<ColorImage> {
     let mut reader = png::Decoder::new(BufReader::new(fs::File::open(path).ok()?))
         .read_info()
         .ok()?;
@@ -160,7 +160,17 @@ fn index(dir: &Path) -> Index {
                         "{mode}   /   {} take(s)   /   {} mm standard{}",
                         p.takes.len(),
                         p.voxel,
-                        if ok { "" } else { "   /   Missing recording" }
+                        if ok {
+                            ""
+                        } else if p
+                            .takes
+                            .iter()
+                            .all(|t| t.is_file() || super::retention::marker(t).is_file())
+                        {
+                            "   /   Mesh only"
+                        } else {
+                            "   /   Missing recording"
+                        }
                     ),
                     ok,
                 )

@@ -445,8 +445,28 @@ impl Bench {
             self.changed();
         }
     }
+    pub fn landmarks(&mut self, ui: &mut Ui, device: Device, preview: bool) {
+        self.tool = if preview { Tool::Orbit } else { Tool::Measure };
+        self.canvas(ui, device, !preview);
+    }
+    pub fn highlight_from(&mut self, face: usize) {
+        let all = &self.g.faces;
+        self.buf = Arc::new(Buffers {
+            ordinary: all[..face].to_vec(),
+            selected: all[face..].to_vec(),
+        });
+    }
+    pub fn geometry(&self) -> Arc<Geometry> {
+        self.g.clone()
+    }
+    pub fn marks(&mut self) -> &mut Vec<V> {
+        &mut self.picks
+    }
     pub fn ui(&mut self, ui: &mut Ui, path: &Path, device: Device) {
         self.toolbar(ui, path);
+        self.canvas(ui, device, false);
+    }
+    fn canvas(&mut self, ui: &mut Ui, device: Device, landmarks: bool) {
         let (r, response) = ui.allocate_exact_size(
             ui.available_size().max(vec2(32., 60.)),
             Sense::click_and_drag(),
@@ -495,12 +515,14 @@ impl Bench {
             }
             if self.tool == Tool::Measure {
                 if let Some((_, p)) = t::pick(&self.g, &self.history.states, &m, r, mouse, cut) {
-                    if self.picks.len() == self.measure.count() {
+                    if !landmarks && self.picks.len() == self.measure.count() {
                         self.picks.clear();
                         self.step = None;
                     }
                     self.picks.push(p);
-                    self.step = self.flat_step();
+                    if !landmarks {
+                        self.step = self.flat_step();
+                    }
                 } else {
                     self.notice = "No surface here".into();
                 }

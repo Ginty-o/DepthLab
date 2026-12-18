@@ -9,7 +9,13 @@ use eframe::egui::*;
 use std::time::Duration;
 
 impl Studio {
-    fn switch(&mut self, tab: usize) {
+    pub(super) fn switch(&mut self, tab: usize) {
+        self.home.visible = tab == 4;
+        if self.home.visible {
+            self.home.enter(&self.library);
+        } else {
+            self.home.leave();
+        }
         self.ready = false;
         self.play = None;
         self.tools = tab == 3;
@@ -37,10 +43,13 @@ impl Studio {
             },
             live::Live::state,
         );
-        let safe = self.job.is_none()
+        let safe = !self.home.locked()
+            && self.job.is_none()
             && self.building.is_none()
             && self.live.as_ref().is_none_or(live::Live::can_browse);
-        let tab = if self.browsing {
+        let tab = if self.home.visible {
+            4
+        } else if self.browsing {
             2
         } else if self.meshes.visible {
             1
@@ -66,7 +75,28 @@ impl Studio {
                 ));
             }
             ui.strong(RichText::new("DepthLab").size(19.));
-            ui.colored_label(MUTED, "Studio");
+            let end = ui.colored_label(MUTED, "Studio").rect;
+            let home = ui
+                .interact(r.union(end), Id::unique("studio-home"), Sense::click())
+                .on_hover_text(if safe {
+                    "Home"
+                } else {
+                    "Finish the current operation to return Home"
+                });
+            if safe && home.hovered() {
+                ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
+            }
+            if home.clicked() && safe {
+                self.switch(4);
+                self.home.show_root();
+            }
+            if tab == 4 {
+                ui.painter().hline(
+                    r.left()..=end.right(),
+                    r.bottom() + 2.,
+                    Stroke::new(2., MINT),
+                );
+            }
             ui.add_space(16.);
             for (i, title) in ["Scan", "Meshes", "Library", "Diagnostics"]
                 .iter()
@@ -85,6 +115,7 @@ impl Studio {
             }
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 if tab != 2
+                    && tab != 4
                     && (self.live.is_none() || tab == 1)
                     && ui
                         .button(if self.collapsed {
@@ -128,6 +159,7 @@ impl Studio {
                 self.meshes.open(p);
             }
             Action::Folder(d) => {
+                self.home.set_root(&d);
                 self.library = d;
                 self.catalog.refresh(&self.library);
                 self.files = library(&self.library);
@@ -197,10 +229,13 @@ impl Studio {
         if let Some(run) = &mut self.live {
             let active = run.running();
             run.poll();
+            if active && !run.running() && self.home.visible {
+                self.home.refresh();
+            }
             if active && !run.running() && self.browsing {
                 self.catalog.refresh(&self.library);
             }
-            if run.running() && (self.browsing || self.meshes.visible) {
+            if run.running() && (self.home.visible || self.browsing || self.meshes.visible) {
                 ui.ctx().request_repaint_after(Duration::from_millis(200));
                 if ui.input(|i| i.viewport().close_requested()) {
                     ui.ctx().send_viewport_cmd(ViewportCommand::CancelClose);
@@ -215,6 +250,20 @@ impl Studio {
             }
             ui.ctx().request_repaint_after(Duration::from_millis(150));
             ui.small("Export running. Please keep Studio open.");
+        }
+        if self.home.visible {
+            let idle =
+                self.live.as_ref().is_none_or(|l| !l.running()) && !super::mesh_export::busy();
+            let active = self
+                .live
+                .as_ref()
+                .filter(|l| l.running())
+                .map(|l| l.destination());
+            let action = self.home.ui(ui, &self.root, &self.library, idle, active);
+            if let Some(a) = action {
+                self.home_action(a);
+            }
+            return;
         }
         if self.browsing {
             if let Some(act) = self.catalog.ui(ui, &self.library, self.live.is_none()) {

@@ -1,5 +1,9 @@
 # DepthLab Studio · Acquisition and review
 
+## E156 / Home
+
+Click the logo to return to [Home and multi-scan projects](home.md). This is the default start page. The USB and calibration actions, saved-surface alignment, import restrictions and storage tradeoffs are covered there.
+
 ## E155 / Scan, process and compare
 
 Read the [workspace guide](ui.md) for navigation, orbit, editing, measurement, exports, project history and cancellation.

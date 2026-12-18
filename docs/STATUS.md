@@ -1,6 +1,10 @@
-# Handoff · 2026-12-17
+# Handoff · 2026-12-18
 
-## Current handoff - E155
+## Current handoff - E156
+
+[Home and projects](home.md) describes the logo, USB check, calibration launcher, independent IR layers, imported laser surfaces, landmark alignment and manual recording retirement. Use the regular depthlab-studio.exe. No hardware operation or user recording removal in E156. The previous process was kept open because its offline result had selected triangles. Export any edits before closing it. Multiple Studio clients block physical use. Private Next156 has controls, the EXStar IR adapter import, alternative.txt landmark list and Assembly-1797581838766.ply with its alignment report. Do not mistake the EXStar IR reference for a laser capture. Native laser-line acquisition remains unimplemented. The new USB and calibration buttons still need an operator test. Tracking work stays paused. Do not delete captures autonomously.
+
+## Previous handoff - E155
 
 [Studio UI1 through UI8](ui.md) covers saved mesh orbit and depth, capture feedback, button controls, trimming, measurement, sections, library, export and reconstruction progress. Build the regular depthlab-studio.exe. The E153 PCB-400.ply opened at 6,573,799 triangles with 4/4 GPU checks passing. Front or F restores the scanner view. Rear views are amber. E154 standard and full detail rebuilt byte for byte. Private Next155 contains final.log, the camera orientation reference and a separate Library with reruns and cancellation history. No scanner access. Keep tracking work paused. Next physical check when the operator is available is a supervised early center stop, then a separate pause, resume and Finish check for multiple takes. Experimental Auto remains optional and unverified on hardware.
 
