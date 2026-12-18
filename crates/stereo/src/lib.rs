@@ -13,6 +13,7 @@ mod matching;
 pub mod metrology;
 pub mod native;
 pub mod oriented;
+pub mod pairs;
 pub mod patch;
 #[cfg(test)]
 mod phase_test;
@@ -22,6 +23,7 @@ pub mod stripe;
 mod surface;
 mod tabletop;
 pub mod tracking;
+pub mod trajectory;
 mod visibility;
 pub mod volume;
 use depthlab_calibration::{Result, Rig, rotation, translation};

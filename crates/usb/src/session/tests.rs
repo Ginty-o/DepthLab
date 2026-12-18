@@ -341,3 +341,40 @@ fn long_writer_replay() -> Result<()> {
     assert_eq!(report.mapping_end() - report.mapping_start(), 5000);
     Ok(())
 }
+
+#[test]
+fn ordered_read_ahead_preserves_checks_and_cancellation() {
+    let bytes = fixture();
+    let mut events = vec![];
+    let mut other = vec![];
+    let a = indexed(
+        &bytes[..],
+        |t, _| {
+            events.push(t);
+            Ok(())
+        },
+        |_| Ok(()),
+    )
+    .unwrap();
+    let b = parallel(
+        &bytes[..],
+        |t, _| {
+            other.push(t);
+            Ok(())
+        },
+        |_| Ok(()),
+    )
+    .unwrap();
+    assert_eq!(format!("{a:?}"), format!("{b:?}"));
+    assert_eq!(events, other);
+    assert!(parallel(&bytes[..], |_, _| Err("cancel".into()), |_| Ok(())).is_err());
+    let mut corrupt = bytes.clone();
+    corrupt[33] ^= 1;
+    for invalid in [
+        &corrupt[..],
+        &bytes[..bytes.len() - 1],
+        &[bytes.as_slice(), &[1]].concat()[..],
+    ] {
+        assert!(parallel(invalid, |_, _| Ok(()), |_| Ok(())).is_err());
+    }
+}

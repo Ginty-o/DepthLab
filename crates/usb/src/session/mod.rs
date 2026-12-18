@@ -1,4 +1,6 @@
 //! DLFR0002. Record native reads without re-encoding or synchronizing by receipt time.
+mod stream;
+pub use stream::parallel;
 mod storage;
 /// Free bytes for a library, without opening the scanner.
 pub fn free_space(path: &std::path::Path) -> std::io::Result<u64> {
@@ -193,57 +195,4 @@ pub(crate) fn write_session(
 pub fn replay(input: impl Read, visit: impl FnMut(u64, Event<'_>) -> Result<()>) -> Result<Report> {
     indexed(input, visit, |_| Ok(()))
 }
-pub fn indexed(
-    mut input: impl Read,
-    mut visit: impl FnMut(u64, Event<'_>) -> Result<()>,
-    mut index: impl FnMut(Index) -> Result<()>,
-) -> Result<Report> {
-    let mut magic = [0; 8];
-    input.read_exact(&mut magic)?;
-    if &magic != MAGIC {
-        return Err("expected DLFR0002".into());
-    }
-    let mut state = timeline::State::default();
-    let mut buf = vec![];
-    let mut last = 0;
-    let mut source = None;
-    for n in 0u64.. {
-        buf.resize(22, 0);
-        input.read_exact(&mut buf)?;
-        let link = match buf[0] {
-            1 => Link::Usb,
-            2 => Link::Wifi,
-            3 => Link::Rapid,
-            4 => Link::RapidShort,
-            5 => Link::RapidFill,
-            _ => return Err("invalid transport".into()),
-        };
-        let us = u64::from_le_bytes(buf[10..18].try_into()?);
-        let len = u32::from_le_bytes(buf[18..22].try_into()?) as usize;
-        if !(1..=MAX).contains(&len)
-            || buf[2..10] != n.to_le_bytes()
-            || us < last
-            || *source.get_or_insert(link) != link
-        {
-            return Err("invalid block metadata".into());
-        }
-        last = us;
-        buf.resize(22 + len, 0);
-        input.read_exact(&mut buf[22..])?;
-        let mut hash = [0; 8];
-        input.read_exact(&mut hash)?;
-        if hash != crate::recording::checksum(&buf).to_le_bytes() {
-            return Err("block checksum".into());
-        }
-        let data = &buf[22..];
-        if buf[1] == 0 {
-            if input.read(&mut [0])? != 0 {
-                return Err("trailing bytes".into());
-            }
-            return state.finish(link, u64::from_le_bytes(data.try_into()?), index);
-        }
-        state.feed(link, buf[1], data, us, &mut visit)?;
-        state.drain_index(&mut index, false)?;
-    }
-    unreachable!()
-}
+pub use stream::indexed;

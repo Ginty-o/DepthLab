@@ -6,6 +6,8 @@ use std::{
     collections::HashMap,
     io::{Read, Seek, SeekFrom},
 };
+#[path = "fusion.rs"]
+mod fusion;
 type V = Vector3<f32>;
 #[derive(Default, Clone, Copy)]
 struct Vote {
@@ -147,27 +149,61 @@ impl Grid {
         }
     }
     fn extract(&self) -> Result<Mesh> {
-        let mut edges = vec![];
-        for &block in self.idx.keys() {
-            for i in 0..512 {
-                let k = std::array::from_fn(|j| 8 * block[j] + ((i >> (3 * j)) & 7));
-                let Some(d) = self.get(k) else { continue };
-                if d.abs() > self.pitch * 1.9 {
-                    continue;
-                }
-                for axis in 0..3 {
-                    if let Some(e) = self.get(shift(k, axis, 1))
-                        && (e < 0.) != (d < 0.)
-                        && (d - e).abs() < self.pitch * 2.8
-                    {
-                        edges.push((k, axis, d < 0.));
-                    }
-                }
+        let blocks = self.idx.keys().copied().collect::<Vec<_>>();
+        let workers = std::thread::available_parallelism().map_or(4, |n| n.get().clamp(1, 12));
+        let count = std::sync::atomic::AtomicUsize::new(0);
+        // Budget edges independently from votes. Keep more for small or mainly coarse grids.
+        let votes = self
+            .data
+            .iter()
+            .map(|v| v.len() * size_of::<Vote>())
+            .sum::<usize>();
+        let budget = ((2400usize << 20).saturating_sub(votes) / 160).min(10_000_000);
+        let mut edges = std::thread::scope(|scope| -> Result<Vec<_>> {
+            let jobs = blocks
+                .chunks(blocks.len().div_ceil(workers).max(1))
+                .map(|part| {
+                    let count = &count;
+                    scope.spawn(move || {
+                        let mut result = vec![];
+                        for &block in part {
+                            let before = result.len();
+                            for i in 0..512 {
+                                let k =
+                                    std::array::from_fn(|j| 8 * block[j] + ((i >> (3 * j)) & 7));
+                                let Some(d) = self.get(k) else { continue };
+                                if d.abs() > self.pitch * 1.9 {
+                                    continue;
+                                }
+                                for axis in 0..3 {
+                                    if let Some(e) = self.get(shift(k, axis, 1))
+                                        && (e < 0.) != (d < 0.)
+                                        && (d - e).abs() < self.pitch * 2.8
+                                    {
+                                        result.push((k, axis, d < 0.));
+                                    }
+                                }
+                            }
+                            let n = result.len() - before;
+                            if count.fetch_add(n, std::sync::atomic::Ordering::Relaxed) + n > budget
+                            {
+                                return None;
+                            }
+                        }
+                        Some(result)
+                    })
+                })
+                .collect::<Vec<_>>();
+            let mut edges = vec![];
+            for job in jobs {
+                edges.extend(
+                    job.join()
+                        .map_err(|_| "edge worker failed")?
+                        .ok_or("detail edge memory budget exceeded, increase pitch")?,
+                );
             }
-            if edges.len() > 6_000_000 {
-                return Err("detail extraction exceeds six million edges, increase pitch".into());
-            }
-        }
+            Ok(edges)
+        })?;
         edges.sort_unstable();
         let mut v = Volume::import_fine(self.pitch);
         v.quality = true;
@@ -205,12 +241,12 @@ impl Frame {
         }
         let w = 768 * scale;
         let h = 632 * scale;
-        let mut buf = vec![0; 4 * w * h];
-        reader.read_exact(&mut buf)?;
-        let depth: Vec<f32> = buf
-            .chunks_exact(4)
-            .map(|bytes| f32::from_le_bytes(bytes.try_into().unwrap()))
-            .collect();
+        let mut depth = vec![0f32; w * h];
+        reader.read_exact(bytemuck::cast_slice_mut(&mut depth))?;
+        #[cfg(target_endian = "big")]
+        depth
+            .iter_mut()
+            .for_each(|z| *z = f32::from_bits(z.to_bits().swap_bytes()));
         if depth
             .iter()
             .any(|z| *z != 0. && !(100.0..=600.0).contains(z))
@@ -276,23 +312,35 @@ pub fn reconstruct_checked(
     {
         return Err("bad detail volume header or pitch".into());
     }
+    let start = std::time::Instant::now();
     let mut census = HashMap::<Key, (u16, u16)>::new();
     let mut schedule = vec![];
     let mut entries = 0usize;
-    for _ in 0..n {
+    // A small batch overlaps tile lookup for adjacent views. Consume the
+    // resulting schedules in camera order. Do not retain decoded depth maps.
+    for first in (0..n).step_by(6) {
         check()?;
-        let f = Frame::read(reader, scale)?;
-        let tiles = f.tiles(pitch);
-        entries += tiles.len();
-        if census.len() + tiles.len() > 1_250_000 || entries > 24_000_000 {
-            return Err("excessive sparse volume footprint".into());
-        }
-        for (&k, &fine) in &tiles {
-            let c = census.entry(k).or_default();
-            c.0 += 1;
-            c.1 += u16::from(fine);
-        }
-        schedule.push(tiles.into_keys().collect::<Vec<_>>());
+        std::thread::scope(|scope| -> Result<()> {
+            let mut batch = vec![];
+            for _ in first..(first + 6).min(n) {
+                let f = Frame::read(reader, scale)?;
+                batch.push(scope.spawn(move || f.tiles(pitch)));
+            }
+            for task in batch {
+                let tiles = task.join().map_err(|_| "tile census failed")?;
+                entries += tiles.len();
+                if census.len() + tiles.len() > 1_250_000 || entries > 24_000_000 {
+                    return Err("excessive sparse volume footprint".into());
+                }
+                for (&k, &fine) in &tiles {
+                    let c = census.entry(k).or_default();
+                    c.0 += 1;
+                    c.1 += u16::from(fine);
+                }
+                schedule.push(tiles.into_keys().collect::<Vec<_>>());
+            }
+            Ok(())
+        })?;
     }
     if reader.read(&mut [0; 1])? != 0 {
         return Err("trailing depth data".into());
@@ -327,13 +375,28 @@ pub fn reconstruct_checked(
         grid.fine.iter().filter(|&&b| b).count()
     );
     reader.seek(SeekFrom::Start(16))?;
+    println!("tile selection {:?}", start.elapsed());
+    let gpu = if std::env::var("DEPTHLAB_GPU_FUSION").as_deref() == Ok("1") {
+        Some(fusion::Integrator::new(&grid)?)
+    } else {
+        None
+    };
     for keys in schedule {
         check()?;
         let f = Frame::read(reader, scale)?;
-        grid.integrate(&keys, &f);
+        if let Some(gpu) = &gpu {
+            gpu.add(&grid, &keys, &f);
+        } else {
+            grid.integrate(&keys, &f);
+        }
     }
+    if let Some(gpu) = gpu {
+        gpu.finish(&mut grid)?;
+    }
+    println!("votes ready {:?}", start.elapsed());
     check()?;
     let mesh = grid.extract()?;
+    println!("extracted {:?}", start.elapsed());
     let mesh = mesh.components(Some(96));
     if mesh.faces.is_empty() {
         return Err("no supported surface".into());

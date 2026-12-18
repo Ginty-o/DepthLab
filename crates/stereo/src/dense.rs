@@ -9,7 +9,29 @@ pub const HALF: usize = W * H;
 pub const FULL: usize = 4 * HALF;
 pub const BYTES: usize = 2 * FULL;
 pub const DEPTHS: usize = HALF + FULL;
+const RAW: usize = 1536 * 1263;
+/// Identity of the stereo warp and metric scale for short-lived capture reuse.
+pub fn calibration_key(m: &super::Model) -> u64 {
+    use std::hash::{DefaultHasher, Hasher};
+    let mut h = DefaultHasher::new();
+    for v in m
+        .axes
+        .iter()
+        .chain(m.right.iter())
+        .chain(m.lens.iter().flatten())
+        .chain([&m.baseline])
+    {
+        h.write_u64(v.to_bits());
+    }
+    h.finish()
+}
+struct Warp {
+    pixels: Buffer,
+    kernel: ComputePipeline,
+    group: BindGroup,
+}
 pub struct Matcher {
+    warp: Option<Warp>,
     device: Device,
     queue: Queue,
     input: Buffer,
@@ -35,7 +57,11 @@ impl Matcher {
         let (d, q) = pollster::block_on(adapter.request_device(&DeviceDescriptor::default()))?;
         let bytes = (DEPTHS * 4) as u64;
         let storage = BufferUsages::STORAGE;
-        let input = buffer(&d, BYTES as u64, storage | BufferUsages::COPY_DST);
+        let input = buffer(
+            &d,
+            BYTES as u64,
+            storage | BufferUsages::COPY_DST | BufferUsages::COPY_SRC,
+        );
         let images = buffer(&d, bytes * 2, storage);
         let seeds = buffer(&d, HALF as u64 * 8, storage);
         let fine = buffer(&d, FULL as u64 * 8, storage);
@@ -69,6 +95,7 @@ impl Matcher {
             steps.push((pipe, group, groups));
         }
         Ok(Self {
+            warp: None,
             device: d,
             queue: q,
             input,
@@ -78,12 +105,87 @@ impl Matcher {
             name: info.name,
         })
     }
+    pub fn calibrated(m: &super::Model) -> Result<Self> {
+        let mut matcher = Self::new(m.baseline as f32)?;
+        let d = &matcher.device;
+        let pixels = buffer(
+            d,
+            (RAW * 2) as u64,
+            BufferUsages::STORAGE | BufferUsages::COPY_DST,
+        );
+        let table = buffer(
+            d,
+            (BYTES * 12) as u64,
+            BufferUsages::STORAGE | BufferUsages::COPY_DST,
+        );
+        for eye in 0..2 {
+            let maps = m
+                .warp_map(eye, 2)
+                .into_iter()
+                .map(|(j, a, b)| {
+                    [
+                        if j == 0 { 0 } else { j + (eye * RAW) as u32 },
+                        a.to_bits(),
+                        b.to_bits(),
+                    ]
+                })
+                .collect::<Vec<_>>();
+            matcher.queue.write_buffer(
+                &table,
+                (eye * FULL * 12) as u64,
+                bytemuck::cast_slice(&maps),
+            );
+        }
+        let kernel = compute(d, include_str!("rectify.wgsl"), "rectify");
+        let group = super::native::bind(d, &kernel, &[&pixels, &table, &matcher.input]);
+        matcher.warp = Some(Warp {
+            pixels,
+            kernel,
+            group,
+        });
+        Ok(matcher)
+    }
+    /// Remap straight into the persistent disparity input. Only retain the
+    /// left luma and depth maps needed for downstream features and fusion.
+    pub fn native(
+        &mut self,
+        left: &[u8],
+        right: &[u8],
+        luma: &mut [u8],
+        depth: &mut [f32],
+    ) -> Result<()> {
+        if left.len() != RAW || right.len() != RAW || depth.len() != DEPTHS || luma.len() != FULL {
+            return Err("bad native dimensions".into());
+        }
+        let w = self.warp.as_ref().ok_or("missing calibration")?;
+        self.queue.write_buffer(&w.pixels, 0, left);
+        self.queue.write_buffer(&w.pixels, RAW as u64, right);
+        let mut enc = self.device.create_command_encoder(&Default::default());
+        {
+            let mut pass = enc.begin_compute_pass(&Default::default());
+            pass.set_pipeline(&w.kernel);
+            pass.set_bind_group(0, &w.group, &[]);
+            pass.dispatch_workgroups(3, 2528, 1);
+        }
+        self.execute(enc, depth, Some(luma))
+    }
     pub fn process(&mut self, pixels: &[u8], depth: &mut [f32]) -> Result<()> {
         if pixels.len() != BYTES || depth.len() != DEPTHS {
             return Err("Wrong stereo buffer dimensions".into());
         }
         self.queue.write_buffer(&self.input, 0, pixels);
-        let mut enc = self.device.create_command_encoder(&Default::default());
+        self.execute(
+            self.device.create_command_encoder(&Default::default()),
+            depth,
+            None,
+        )
+    }
+    fn execute(
+        &self,
+        mut enc: CommandEncoder,
+        depth: &mut [f32],
+        luma: Option<&mut [u8]>,
+    ) -> Result<()> {
         for (kernel, group, [x, y, z]) in &self.steps {
             let mut pass = enc.begin_compute_pass(&Default::default());
             pass.set_pipeline(kernel);
@@ -102,6 +204,19 @@ impl Matcher {
             depth.copy_from_slice(bytemuck::cast_slice(&mapped));
         }
         self.staging.unmap();
+        if let Some(luma) = luma {
+            {
+                let mapped = readback(
+                    &self.device,
+                    &self.queue,
+                    &self.input,
+                    &self.staging,
+                    FULL as u64,
+                )?;
+                luma.copy_from_slice(&mapped);
+            }
+            self.staging.unmap();
+        }
         Ok(())
     }
 }
