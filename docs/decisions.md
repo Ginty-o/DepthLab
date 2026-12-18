@@ -371,3 +371,7 @@ Keep point display budgets independent of full-resolution evidence. Weight disti
 ## E153 - [Select by evidence and keep standard output](d39-40.md)
 
 Reject inconsistent IR revisits before pose optimization. Retain the unfiltered metrics and allow coherent motion at fast transitions. Additional direct plane fitting regressed an independent visual check. Keep it outside Studio. Use up to 400 native views and 0.38 mm fine spacing for optional Finish. Doubling triangle count by shrinking pitch barely helped the comparison, while using more independent times recovered missing surfaces. The patch experiment improves some small features but reduces split repeatability. Neither the patch nor the reference mesh replaces measured regions. Keep the experimental job off by default because it needs Python, substantial temporary disk, minutes of processing and adequate synchronized observations.
+
+## E154 / Exposure and full-detail review
+
+Keep manual stereo exposure as the default. On a fixed target, increasing exposure changed image offset more than useful pattern contrast. Agreement-weighted blending reduced coverage. Keep Auto experimental. Enable full detail on eligible first takes by default because preview hides supported geometry. Retain standard as a quick result, comparison and fallback. Accept extra time, disk use and memory to hold both meshes. Report named stages because the steps have unequal costs. Tracking work paused at the owner's request. See [D41](d41.md).

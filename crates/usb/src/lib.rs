@@ -1,4 +1,5 @@
 //! Descriptor inspection, explicit claim and bounded input checks. Fixed HID status requests are isolated in status.rs.
+pub mod exposure;
 mod listen;
 pub use listen::listen;
 use nusb::MaybeFuture;

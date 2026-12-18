@@ -48,8 +48,9 @@ pub fn build_project(
     root: &Path,
     project: &super::project::Project,
     out: &Path,
+    progress: impl FnMut(usize, usize, usize),
 ) -> Result<(String, super::viewport::Scene)> {
-    reconstruct(root, project, out, false)
+    replay_with_stages(root, project, out, false, &[], progress)
 }
 pub fn reconstruct(
     root: &Path,
@@ -57,7 +58,7 @@ pub fn reconstruct(
     out: &Path,
     include_preview: bool,
 ) -> Result<(String, super::viewport::Scene)> {
-    replay_with_stages(root, project, out, include_preview, &[])
+    replay_with_stages(root, project, out, include_preview, &[], |_, _, _| {})
 }
 
 /// Export cumulative meshes at chosen elapsed times using a single, unchanged
@@ -85,7 +86,7 @@ pub fn stages(root: &Path, recipe: &Path, out: &Path, seconds: &[String]) -> Res
             return Err("choose a fresh checkpoint output stem".into());
         }
     }
-    let (msg, _) = replay_with_stages(root, &project, out, false, &times)?;
+    let (msg, _) = replay_with_stages(root, &project, out, false, &times, |_, _, _| {})?;
     println!("{msg}");
     Ok(())
 }
@@ -96,6 +97,7 @@ fn replay_with_stages(
     out: &Path,
     include_preview: bool,
     stages: &[u32],
+    mut progress: impl FnMut(usize, usize, usize),
 ) -> Result<(String, super::viewport::Scene)> {
     if out.extension().is_none_or(|x| x != "ply") {
         return Err("expected new .ply output".into());
@@ -128,6 +130,7 @@ fn replay_with_stages(
     let mut journal = super::trajectory::Journal::default();
     let mut constraints = std::collections::HashMap::new();
     for (part, path) in project.takes.iter().enumerate() {
+        progress(part + 1, 0, 0);
         tracker.new_take();
         tracker.recovery_experiment = project.recovery && !project.hybrid;
         let before = tracker.accepted;
@@ -187,6 +190,13 @@ fn replay_with_stages(
             };
             if (!hybrid || project.auto) && window.start >= 35 {
                 zero.observe(rows.len(), p.left.tick, &gyro);
+            }
+            if window.end != usize::MAX && rows.len().is_multiple_of(4) {
+                progress(
+                    part + 1,
+                    rows.len().saturating_sub(window.start).min(window.len()),
+                    window.len(),
+                );
             }
             if !window.contains(&rows.len()) {
                 rows.push((p.left.id, p.left.tick, 0, "control,0,,,,,,,,".to_string()));
@@ -338,6 +348,7 @@ fn replay_with_stages(
         }
         all.push((rows, times, texture));
     }
+    progress(0, 0, 0);
     let poses = out.with_extension("poses.csv");
     let raw = if hybrid {
         out.with_extension("geometry.csv")
@@ -474,6 +485,7 @@ pub(super) fn render(mesh: depthlab_stereo::tracking::Mesh) -> super::viewport::
         .map(|n| n.try_normalize(1e-8).unwrap_or_default().into())
         .collect();
     scene.faces = mesh.faces;
+    scene.surface_mode();
     scene
 }
 

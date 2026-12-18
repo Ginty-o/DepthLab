@@ -11,6 +11,7 @@ mod fusion;
 mod hybrid;
 mod live;
 mod marker_track;
+mod meshes;
 mod navigation;
 mod observations;
 mod optimize;
@@ -100,6 +101,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
         return Ok(());
     }
+    let mesh = if args.peek().is_some_and(|arg| arg == "--view") {
+        args.next();
+        Some(PathBuf::from(args.next().ok_or("Use --view MESH.ply")?))
+    } else {
+        None
+    };
     if args.peek().is_some_and(|arg| arg == "--library") {
         args.next();
         local = args
@@ -125,7 +132,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         options,
         Box::new(move |cc| {
             cc.egui_ctx.set_visuals(Visuals::dark());
-            let app = Studio {
+            let mut app = Studio {
+                detail_finish: true,
                 root,
                 files: library(&local),
                 library: local,
@@ -144,6 +152,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 short_ir: true,
                 ..Default::default()
             };
+            if let Some(p) = mesh {
+                app.meshes.refresh(&app.library);
+                app.meshes.open(p);
+            }
             Ok(Box::new(app))
         }),
     )?;
@@ -165,6 +177,7 @@ fn library(local: &std::path::Path) -> Vec<PathBuf> {
 type Job = thread::JoinHandle<Result<(PathBuf, Take), String>>;
 #[derive(Default)]
 struct Studio {
+    meshes: meshes::Viewer,
     live: Option<live::Live>,
     project: project::Project,
     limit: depthlab_usb::sdk::ScanLimit,
@@ -361,14 +374,14 @@ impl Studio {
                     (self.timer_secs + 2) as f64 * 0.16
                 ));
             }
-            ui.small("Scan or Space stops and saves. Finish rebuilds the mesh. About 9.6 GB/min.");
+            ui.small("Scan or Space stops and saves. About 9.6 GB/min.");
             ui.checkbox(&mut self.continuous_guide, "Alternate Shift and Arc cues");
             if self.continuous_guide {
                 ui.small("New movement every 30 s. Recording stays active.");
             }
         } else {
             ui.small(format!(
-                "~{:.1} GB per take · Space pauses",
+                "~{:.1} GB per take · Space stops",
                 (self.limit as u64 + 2) as f32 * 0.16
             ));
         }
@@ -384,7 +397,7 @@ impl Studio {
             );
         }
         ui.horizontal(|ui| {
-            ui.label("Voxel");
+            ui.label("Standard (mm)");
             for v in [0.75, 1., 1.5] {
                 ui.selectable_value(&mut self.project.voxel, v, format!("{v}"));
             }
@@ -440,7 +453,22 @@ impl Studio {
                 "Detailed live mesh · 1.5 mm",
             ),
         );
+        let eligible = !self.project.hybrid && !self.project.auto;
+        ui.add_enabled(eligible && count<=1,Checkbox::new(&mut self.detail_finish,"Full detail / 0.38 mm"))
+            .on_hover_text("One markerless take with color and IMU, up to 7,200 pose rows. Requires Python and several GB of scratch space. Standard mesh is retained.");
+        ui.small(if !eligible || count > 1 {
+            "Full detail requires one markerless take."
+        } else if !self.detail_finish {
+            "Stop to save. Use Finish to rebuild."
+        } else if count == 1 {
+            "Finish rebuilds full detail. Appending switches to standard."
+        } else {
+            "Auto-build after stop. Up to 7,200 pairs. Allow several GB of scratch space."
+        });
         ui.checkbox(&mut self.sounds, "Tracking sound alerts");
+        ui.small(
+            "Scan starts when ready. Tap again to stop. + / \u{2212} adjusts stereo exposure.",
+        );
         let guided = !self.lead && self.limit as u64 == 30;
         if guided {
             use live::DetailGuide::*;
@@ -483,7 +511,7 @@ impl Studio {
                     || (guided && (self.sweep || self.detail_guide != live::DetailGuide::Standard)),
                 self.project.clone(),
                 live::Options {
-                    detail: false,
+                    detail: self.detail_finish && eligible && count == 0,
                     key: self.key_start && !self.lead,
                     feedback: self.sounds,
                     lead: self.lead,
@@ -501,12 +529,6 @@ impl Studio {
         if let Some(last) = self.project.takes.last() {
             let single =
                 self.project.takes.len() == 1 && !self.project.hybrid && !self.project.auto;
-            let option =
-                eframe::egui::Checkbox::new(&mut self.detail_finish, "Detail pass after Finish");
-            ui.add_enabled(single, option).on_hover_text(concat!(
-                "Experimental. One markerless take up to 7,200 pairs with color and IMU. ",
-                "Needs Python and several GB of scratch space. Preserves the standard mesh."
-            ));
             if ui.button("Finish · Rebuild mesh").clicked() {
                 self.ready = false;
                 self.play = None;
@@ -539,15 +561,33 @@ impl Studio {
         ui.set_width(214.);
         ui.horizontal(|ui| {
             if ui
-                .selectable_value(&mut self.tools, false, "Scan")
-                .changed()
-                | ui.selectable_value(&mut self.tools, true, "Diagnostics")
-                    .changed()
+                .selectable_label(!self.tools && !self.meshes.visible, "Scan")
+                .clicked()
             {
+                self.tools = false;
+                self.meshes.visible = false;
+                self.ready = false;
+            }
+            if ui.selectable_label(self.meshes.visible, "Meshes").clicked() {
+                self.meshes.visible = true;
+                self.meshes.refresh(&self.library);
+                self.ready = false;
+                self.play = None;
+            }
+            if ui
+                .selectable_label(self.tools && !self.meshes.visible, "Diagnostics")
+                .clicked()
+            {
+                self.tools = true;
+                self.meshes.visible = false;
                 self.ready = false;
             }
         });
         ui.separator();
+        if self.meshes.visible {
+            self.meshes.side(ui, &self.library);
+            return;
+        }
         ui.label(RichText::new("RECORDINGS").strong().color(MUTED));
         ui.add_space(6.);
         let mut chosen = None;
@@ -751,6 +791,10 @@ impl Studio {
         ui.small("Rapid records stereo + IMU (~1 GB) and builds a mesh.");
     }
     fn viewer(&mut self, ui: &mut Ui) {
+        if self.live.is_none() && self.meshes.visible {
+            self.meshes.ui(ui);
+            return;
+        }
         if let Some(live) = &mut self.live {
             if live.ui(ui, &self.root) {
                 if let Some(project) = live.project() {
@@ -964,6 +1008,18 @@ impl Studio {
 impl eframe::App for Studio {
     fn ui(&mut self, ui: &mut Ui, _: &mut eframe::Frame) {
         self.poll(ui.ctx());
+        if self.live.is_none()
+            && self.job.is_none()
+            && self.building.is_none()
+            && let Some(p) =
+                ui.input(|i| i.raw.dropped_files.first().map(|f| f.path().to_path_buf()))
+            && p.extension().is_some_and(|e| e.eq_ignore_ascii_case("ply"))
+        {
+            self.ready = false;
+            self.play = None;
+            self.meshes.refresh(&self.library);
+            self.meshes.open(p);
+        }
         *ui.visuals_mut() = Visuals::dark();
         ui.visuals_mut().override_text_color = Some(Color32::from_rgb(230, 238, 246));
         ui.spacing_mut().item_spacing = vec2(9., 8.);

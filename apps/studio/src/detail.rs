@@ -43,10 +43,15 @@ pub fn finish(root: &Path, take: &Path, trace: &Path, out: &Path, pitch: f32) ->
     if !status.success() {
         return Err(format!("detail checks failed. See {}", log_path.display()).into());
     }
+    fs::write(dest.join("stage.txt"), "10 Reconstructing the full surface")?;
     let mesh = depthlab_stereo::volume::detail::reconstruct(
         &mut File::open(dest.join("depth.vol"))?,
         pitch,
     )?;
-    mesh.save(&dest.join("scene.ply"))?;
+    fs::write(dest.join("stage.txt"), "11 Saving full detail")?;
+    let part = dest.join("scene.partial");
+    mesh.save(&part)?;
+    fs::rename(part, dest.join("scene.ply"))?;
+    let _ = fs::write(dest.join("stage.txt"), "12 Preparing the viewer");
     Ok(mesh)
 }

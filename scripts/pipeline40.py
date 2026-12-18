@@ -16,6 +16,11 @@ from graph38 import load_trace
 
 def run(take, poses, out, studio):
     cv2.setNumThreads(1)
+
+    def progress(stage, label):
+        (out / "stage.txt").write_text(f"{stage} {label}", encoding="ascii")
+
+    progress(2, "Checking recording and disk space")
     rows = load_trace(poses)
     if len(rows) > 7200 or any(r.get("take", "1") != "1" for r in rows):
         raise ValueError("experimental detail needs one take up to 7200 stereo pairs")
@@ -34,12 +39,19 @@ def run(take, poses, out, studio):
     motion, links = rgb / "motion.csv", out / "color.npz"
     maps, gate = out / "capture-ir", out / "gates.npz"
     fit = out / "corrected"
+    progress(3, "Reading color and motion")
     replay("--rgbd-motion", poses, rgb)
+    progress(4, "Linking overlapping views")
     links38.run(rgb, poses, links)
+    progress(5, "Reading native stereo frames")
     replay("--rays", poses, rays, "12")
+    progress(6, "Matching stereo detail")
     stereo38.run(rays, maps)
+    progress(7, "Verifying surface support")
     verify39.verify(links, stem, gate)
+    progress(8, "Aligning accepted views")
     bundle39.run(links, maps / "links.npz", gate, poses, motion, fit)
+    progress(9, "Combining depth measurements")
     maps40.archive(
         rays, maps, fit.with_suffix(".npz"), out / "depth.vol", limit=400, full=True
     )

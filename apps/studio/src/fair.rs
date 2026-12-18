@@ -41,6 +41,12 @@ pub fn run(root: &Path, src: &Path, dest: &Path, pitch: f32) -> Result<()> {
     Ok(())
 }
 pub fn read(src: &Path) -> Result<Mesh> {
+    parse(src, false)
+}
+pub fn read_viewer(src: &Path) -> Result<Mesh> {
+    parse(src, true)
+}
+fn parse(src: &Path, viewer: bool) -> Result<Mesh> {
     let mut lines = BufReader::new(File::open(src)?).lines();
     let mut line = || -> Result<String> { Ok(lines.next().ok_or("truncated mesh")??) };
     let mut counts = [0usize; 2];
@@ -65,7 +71,7 @@ pub fn read(src: &Path) -> Result<Mesh> {
                 .strip_prefix(expected)
                 .ok_or("expected element count")?
                 .parse()?;
-        } else if &s != expected {
+        } else if &s != expected && !(viewer && i == 2 && s == "comment DepthLab D38 local mm") {
             return Err("Expected DepthLab XYZ triangle mesh".into());
         }
     }

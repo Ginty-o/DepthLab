@@ -270,6 +270,7 @@ fn gyro_history_survives_lag_and_rejects_overflow() {
 }
 #[derive(Default)]
 pub struct DepthControl {
+    pub exposure: crate::exposure::Controls,
     /// Optional operator deadline for an UntilStop take. Zero means manual stop.
     pub stop_after_secs: std::sync::atomic::AtomicU64,
     pub disk_stop: std::sync::atomic::AtomicBool,
@@ -367,7 +368,7 @@ impl DepthControl {
         }
         self.armed.store(true, Release);
         let start = std::time::Instant::now();
-        let mut clear = false;
+        let mut edges = crate::exposure::Edges::default();
         let mut tick = self.ticks().0;
         let mut seen = start;
         let result = (|| {
@@ -381,10 +382,9 @@ impl DepthControl {
                     return Err("UI stalled while armed".into());
                 }
                 let keys = crate::status::read_keys(h)?;
-                if clear && keys == [1, 0, 0] {
+                if edges.scan(keys, &self.exposure) {
                     return Ok(());
                 }
-                clear = keys == [0; 3];
                 std::thread::sleep(Duration::from_millis(40));
             }
             Err("Arm cancelled or timed out".into())

@@ -516,7 +516,7 @@ fn run(
         crate::camera::Profile::LightRepeat => Some(lighting::Trial::repeat()),
         _ => None,
     };
-    let mut scan_ready = false;
+    let mut edges = crate::exposure::Edges::default();
     let mut paused_at = None;
     let mut drain_until = None;
     let mut ambient = 0.;
@@ -791,8 +791,8 @@ fn run(
         }
         if rapid && !ended && onset.is_some() && t.elapsed() >= next_key {
             let keys = crate::status::read_keys(&h)?;
-            if scan_ready && keys == [1, 0, 0] {
-                let c = depth.unwrap();
+            let c = depth.unwrap();
+            if edges.scan(keys, &c.exposure) {
                 if c.preview_only.load(std::sync::atomic::Ordering::Acquire) {
                     c.start_mapping
                         .store(true, std::sync::atomic::Ordering::Release);
@@ -800,7 +800,20 @@ fn run(
                     c.pause();
                 }
             }
-            scan_ready = keys == [0; 3];
+            if fill
+                && plan.is_none()
+                && !c.paused()
+                && !c.stopped()
+                && c.optical_response
+                    .load(std::sync::atomic::Ordering::Acquire)
+            {
+                let n = stream.as_ref().ok_or("Expected rapid stream")?.pairs();
+                if let Some(value) = c.exposure.next(n) {
+                    send(&h, &crate::camera::report(18, 8, value))?;
+                    c.exposure.ack(n, value);
+                    println!("stereo exposure pairs={n} command_ack_raw={value}");
+                }
+            }
             next_key = t.elapsed() + Duration::from_millis(50);
         }
         if fill && !ended && onset.is_some() {

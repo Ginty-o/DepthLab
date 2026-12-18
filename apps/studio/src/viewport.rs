@@ -26,6 +26,8 @@ pub struct Scene {
     ids: Vec<usize>,
     image: Option<TextureHandle>,
     dirty: bool,
+    moving: bool,
+    dpi: f32,
     message: String,
 }
 type Vec3d = [f32; 3];
@@ -62,6 +64,8 @@ impl Scene {
             ids: vec![],
             image: None,
             dirty: true,
+            moving: false,
+            dpi: 1.,
             message: String::new(),
         }
     }
@@ -79,6 +83,11 @@ impl Scene {
         self.camera = Some(camera);
     }
     pub fn refresh_surface(&mut self, mut scene: Self) {
+        self.copy_view(&mut scene);
+        *self = scene;
+    }
+    /// Keep framing across meshes of the same take. Picks stay with their own vertex IDs.
+    pub fn copy_view(&self, scene: &mut Self) {
         scene.follow = self.follow;
         scene.camera = self.camera;
         scene.pan = self.pan;
@@ -89,7 +98,10 @@ impl Scene {
         scene.clip = self.clip;
         scene.center = self.center;
         scene.span = self.span;
-        *self = scene;
+        if matches!(self.mode, 0 | 3) {
+            scene.mode = self.mode;
+        }
+        scene.dirty = true;
     }
     pub fn replace(&mut self, points: Vec<Point>) {
         self.picks.clear();
@@ -127,7 +139,14 @@ impl Scene {
     pub fn reset_mode(&mut self) {
         self.mode = 0;
     }
+    pub fn surface_mode(&mut self) {
+        self.mode = 3;
+        self.dirty = true;
+    }
     fn color(&self, p: Point) -> Color32 {
+        if self.mode == 3 {
+            return Color32::from_rgb(132, 194, 222);
+        }
         if self.mode == 2 && self.has_support {
             return Color32::from_rgb(69, 150, 192);
         }
@@ -169,11 +188,26 @@ impl Scene {
         let (s, c) = self.yaw.sin_cos();
         let (a, b) = self.pitch.sin_cos();
         let scale = (w as f32).min(h as f32 * 1.45) * self.zoom * 0.72 / self.span;
+        let lighting = |n: Vec3d| {
+            let [x, y, z] = if let Some(view) = self.camera.filter(|_| self.follow) {
+                view.direction(n)
+            } else {
+                let [x, y, z] = n;
+                let v = c * z - s * x;
+                [c * x + s * z, b * y - a * v, a * y + b * v]
+            };
+            0.30 + 0.70 * (0.84 * z - 0.32 * x - 0.42 * y).abs().min(1.)
+        };
         let mut screen = vec![];
-        if !self.faces.is_empty() {
+        if !self.faces.is_empty() && !self.moving {
             screen.resize(self.points.len(), None);
         }
-        for (i, &p) in self.points.iter().enumerate() {
+        let stride = if self.moving {
+            self.points.len().div_ceil(300_000).max(1)
+        } else {
+            1
+        };
+        for (i, &p) in self.points.iter().enumerate().step_by(stride) {
             if p.xyz[2] > self.clip {
                 continue;
             }
@@ -185,7 +219,7 @@ impl Scene {
                 (
                     pos2(w as f32 * 0.5, h as f32 * 0.5)
                         + vec2(x - 383.5, y - 315.5) * ratio
-                        + self.pan,
+                        + self.pan * self.dpi,
                     z,
                 )
             } else {
@@ -200,8 +234,8 @@ impl Scene {
                 };
                 (
                     pos2(
-                        w as f32 * 0.5 - u * f + self.pan.x,
-                        h as f32 * 0.5 - (b * y - a * v) * f + self.pan.y,
+                        w as f32 * 0.5 - u * f + self.pan.x * self.dpi,
+                        h as f32 * 0.5 - (b * y - a * v) * f + self.pan.y * self.dpi,
                     ),
                     depth,
                 )
@@ -215,7 +249,11 @@ impl Scene {
             if px < 0 || py < 0 || px as usize + self.size > w || py as usize + self.size > h {
                 continue;
             }
-            let color = self.color(p);
+            let color = if self.moving {
+                self.color(p).gamma_multiply(lighting(self.normals[i]))
+            } else {
+                self.color(p)
+            };
             for j in 0..self.size {
                 for k in 0..self.size {
                     let pos = (py as usize + j) * w + px as usize + k;
@@ -227,20 +265,10 @@ impl Scene {
                 }
             }
         }
-        let shades: Vec<_> = self
-            .normals
-            .iter()
-            .map(|&n| {
-                let [x, y, z] = if let Some(view) = self.camera.filter(|_| self.follow) {
-                    view.direction(n)
-                } else {
-                    let [x, y, z] = n;
-                    let v = c * z - s * x;
-                    [c * x + s * z, b * y - a * v, a * y + b * v]
-                };
-                0.30 + 0.70 * (0.84 * z - 0.32 * x - 0.42 * y).abs().min(1.)
-            })
-            .collect();
+        if self.moving {
+            return img;
+        }
+        let shades: Vec<_> = self.normals.iter().copied().map(lighting).collect();
         for (fi, &face) in self.faces.iter().enumerate() {
             let [Some((p, z)), Some((q, zq)), Some((r, zr))] = face.map(|i| screen[i]) else {
                 continue;
@@ -306,6 +334,9 @@ impl Scene {
     }
     pub fn ui(&mut self, ui: &mut Ui, base: &Path) {
         ui.horizontal_wrapped(|ui| {
+            if !self.faces.is_empty() {
+                self.dirty |= ui.selectable_value(&mut self.mode, 3, "Surface").changed();
+            }
             for (i, label) in ["Depth", "Match score", "Intensity"].iter().enumerate() {
                 if !self.faces.is_empty() && i > 2 * usize::from(self.has_support) {
                     break;
@@ -378,14 +409,33 @@ impl Scene {
             self.pan += delta;
             self.dirty = true;
         }
+        let mut moving = response.dragged();
         if response.hovered() {
             let scroll = ui.input(|i| i.smooth_scroll_delta.y);
             if scroll != 0. {
-                self.zoom = (self.zoom * (scroll * 0.002).exp()).clamp(0.2, 10.);
+                moving = true;
+                let prev = self.zoom;
+                self.zoom = (self.zoom * (scroll * 0.002).exp()).clamp(0.2, 40.);
+                if let Some(pointer) = response.hover_pos() {
+                    let offset = pointer - rect.center();
+                    self.pan = offset - (offset - self.pan) * (self.zoom / prev);
+                }
                 self.dirty = true;
             }
         }
-        let [w, h] = [rect.width(), rect.height()].map(|v| v.clamp(1., 2048.) as usize);
+        moving &= self.faces.len() > 600_000;
+        self.dirty |= self.moving != moving;
+        self.moving = moving;
+        if moving {
+            ui.ctx().request_repaint();
+        }
+        self.dpi = if self.faces.is_empty() || moving {
+            1.
+        } else {
+            ui.ctx().pixels_per_point()
+        }
+        .min(4096. / rect.width().max(rect.height()).max(1.));
+        let [w, h] = [rect.width(), rect.height()].map(|v| (v * self.dpi).max(1.) as usize);
         if self.dirty || self.image.as_ref().is_none_or(|t| t.size() != [w, h]) {
             let img = self.render(w, h);
             self.image = Some(ui.ctx().load_texture("depth", img, TextureOptions::NEAREST));
@@ -447,4 +497,43 @@ impl Scene {
         }
         ui.small(&self.message);
     }
+}
+
+#[test]
+fn comparison_preserves_view_and_restores_surface_after_motion() {
+    let mut a = Scene::new(vec![
+        Point {
+            xyz: [-4., -4., 100.],
+            confidence: 1.,
+            intensity: 1,
+        },
+        Point {
+            xyz: [4., -4., 100.],
+            confidence: 1.,
+            intensity: 1,
+        },
+        Point {
+            xyz: [0., 4., 100.],
+            confidence: 1.,
+            intensity: 1,
+        },
+    ]);
+    a.zoom = 1.5;
+    a.pan = vec2(2., 3.);
+    a.mode = 3;
+    a.picks.push(2);
+    let mut b = Scene::new(a.points.clone());
+    b.faces = vec![[0, 1, 2]];
+    b.normals = vec![[0., 0., 1.]; 3];
+    a.copy_view(&mut b);
+    assert_eq!(a.pan, b.pan);
+    assert_eq!(a.zoom, b.zoom);
+    assert_eq!(b.mode, 3);
+    assert!(b.picks.is_empty());
+    b.moving = true;
+    b.render(128, 128);
+    assert_eq!(b.ids[64 * 128 + 64], usize::MAX);
+    b.moving = false;
+    b.render(128, 128);
+    assert_ne!(b.ids[64 * 128 + 64], usize::MAX);
 }

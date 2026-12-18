@@ -1,6 +1,10 @@
 # Handoff · 2026-12-17
 
-## Current handoff - E153
+## Current handoff - E154
+
+[D41](d41.md) and [Studio](studio.md) describe the fixed adapter exposure comparison and full-detail viewer. Use the rebuilt regular depthlab-studio.exe. Private Next154 has scored, D41.png, full-comparison.png, full-comparison.log, app.log and Studio. The 24-second markerless take 1797558677856 built standard and 0.38 mm detail automatically. Launch with --view pointing at its .detail/scene.ply and --library pointing at Studio. USB returned idle. This take measured 2.033 mm on the 2.00 mm adapter with 99.97% center support versus 2.125 mm and 87.85% on the owner's EXStar STL, but acquisition differed and outer spans were short. Do not generalize accuracy. Physical start and five exposure changes were recorded. A timer stopped this take. Early stop via center and opt-in Auto remain to be tested on hardware. Preserve the user's pause on tracking development.
+
+## Previous handoff - E153
 
 [D39 and D40](d39-40.md) cover visual-inertial correction and full-scene detail. No scanner changes. The existing Studio process was left alone. Use the separate depthlab-studio-e153.exe build, one markerless take with synchronized color and IMU, and opt in to Detail pass after Finish. The standard mesh survives job failure. Private Next153 has PCB-400.ply, main-10/local.ply, compare/scene.png, compare/adapter.png, final.png and result.log. The subdirectory PCBFinish is the 96-view control. The full 400-view archive is all.vol. PCB coverage improved from 88.10% to 94.15%, with EXStar at 98.44%. Median residual against earlier local fits is still 0.587 mm. Adapter thickness error fell to 0.078 mm against EXStar 0.111, but the outer spans are short. No claim of general 0.05 mm, twofold accuracy or continuous lock. Next isolate exposure and mixed pixels with the camera and stepped object fixed across exposures. Validate the actual surfaces on a fresh object with independent dimensions before changing capture defaults.
 

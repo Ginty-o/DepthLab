@@ -1,5 +1,15 @@
 # DepthLab Studio · Acquisition and review
 
+## E154 / Scan, process and compare
+
+Build with `cargo build --release --locked -p depthlab-studio`. Use the regular depthlab-studio.exe. Offline detail requires Python and the local dependencies in [D39 and D40](d39-40.md). This workflow supersedes the E153 opt-in setting.
+
+- **Prepare.** In Scan, choose a duration or Continuous, select Markerless and leave Full detail / 0.38 mm checked for a new single take. Close vendor apps, use a clear path and stock cooling, confirm readiness and click Prepare scanner. The center key is armed for 30 seconds.
+- **Capture.** Tap center once to start. While mapping, tap again or press Space to stop and save. With a lit preview selected, center first enters mapping. Esc cancels a take. Keep monitoring the scanner until lights are off.
+- **Exposure.** Tap + or minus to step through 650, 2000 and 4000 raw stereo settings. Use the same controls on screen. Requests while armed wait until the stream settles. Release between actions. A held or double gesture changes one level. Mixed keys are ignored. Manual steps override experimental Auto. The per-take exposure.csv records commands against completed pair counts. It does not label individual images.
+- **Processing.** Live preview uses 2.5 mm voxels or 1.5 mm with Detailed live mesh. The standard mesh uses the selected pitch, 1 mm by default. Full detail starts after standard for one eligible markerless take, including on physical stop. The stage bar counts operations. The standard mesh stays available during processing and on detail failure. Detail requires color, IMU, sufficient verified overlap and motion, up to 7,200 pose rows and several GB of scratch space. A static view or short test may fail the checks. Longer recording still works. For multi-take work disable Full detail, pause, resume and select Finish. A disk-reserve stop prioritizes saving.
+- **Review.** Switch Standard and Full detail at matching zoom and orientation. Copy the shown mesh path. Open Meshes to revisit results without replaying. Select a file, drop a PLY, paste a path or use `depthlab-studio.exe --view PATH.ply`. Saved pairs use NAME.ply and NAME.detail/scene.ply. The viewer accepts native DepthLab ASCII triangle meshes and D38 local mm meshes, up to 4 million vertices and 8 million triangles. Use Surface or Depth shading. The wheel zooms at the cursor. Large meshes show sampled points while moving and return to all triangles at rest. Fine crop requires standard coordinates. Voxel pitch describes the reconstruction grid. See [D41](d41.md) for measurement results.
+
 For long USB IR Rapid takes see [Continuous](continuous.md). The 4, 12 and 30 second presets remain available. Use --library with an absolute directory to store new recordings and derivatives on a suitable volume.
 
 See [stationary 3D](stereo.md) for the E90 IR snapshot, geometry and exports. The ambient control remains separate.

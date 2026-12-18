@@ -142,7 +142,10 @@ struct Stats {
     cue_lost: bool,
 
     building: bool,
+    standard_progress: Option<(usize, usize, usize)>,
     detail_building: bool,
+    detail_surface: Option<super::viewport::Scene>,
+    detail_requested: bool,
     surface: Option<super::viewport::Scene>,
     tracking: String,
     name: String,
@@ -806,6 +809,10 @@ fn run(
             monitor.color(f.ticks, f.packet);
         }
         if let Some(mut pair) = p.accept(f)? {
+            if !paced && c.active_ir.load(std::sync::atomic::Ordering::Acquire) {
+                c.exposure
+                    .observe(&pair.left.data, &pair.right.data, p.count as u64);
+            }
             if let Some(trigger) = c.scan_start.get() {
                 c.first_pair_ms
                     .get_or_init(|| trigger.elapsed().as_millis());
@@ -1361,6 +1368,9 @@ pub struct Live {
     status: String,
     source: String,
     dest: PathBuf,
+    progress: Option<(Instant, Instant, usize, String)>,
+    other_mesh: Option<super::viewport::Scene>,
+    showing_detail: bool,
 }
 impl Live {
     pub fn project(&self) -> Option<super::project::Project> {
@@ -1442,6 +1452,7 @@ impl Live {
         );
         {
             let mut s = stats.lock().unwrap();
+            s.detail_requested = detail;
             s.hybrid = project.hybrid;
             s.recovery_experiment = project.recovery && !project.hybrid;
             s.auto = project.auto;
@@ -1450,6 +1461,7 @@ impl Live {
                 s.far = project.far;
             }
             if matches!(source, Source::Usb(DepthMode::RapidFill(_))) {
+                control.exposure.enable();
                 s.preview = project.preview.take();
                 s.keep_preview = true;
                 s.timed_seconds = (!lead && limit > 0).then_some(limit as u32);
@@ -1482,6 +1494,13 @@ impl Live {
                 )
                 .map_err(|e| e.to_string())?
             };
+            if rapid
+                && c.exposure.status().is_some()
+                && let Err(e) =
+                    std::fs::write(path.with_extension("exposure.csv"), c.exposure.log())
+            {
+                result.push_str(&format!(" / Exposure log unavailable {e}"));
+            }
             if rapid && let Err(e) = write_trace(&s.lock().unwrap(), &log) {
                 result.push_str(&format!(" · CSV failed: {e}"));
             }
@@ -1489,7 +1508,13 @@ impl Live {
                 return Ok(format!("{result} · preview saved, no mapping requested"));
             }
             if (rapid || replay) && !c.stopped() && path.exists() {
-                s.lock().unwrap().building = !c.paused();
+                let full = detail
+                    && (rapid || finish_only)
+                    && !project.hybrid
+                    && !project.auto
+                    && !c.disk_stop.load(std::sync::atomic::Ordering::Acquire)
+                    && (project.takes.is_empty() || (finish_only && project.takes.len() == 1));
+                s.lock().unwrap().building = !c.paused() || full;
                 if !project.takes.contains(&path) {
                     project.add(&path).map_err(|e| e.to_string())?;
                     project.preview = s.lock().unwrap().preview.take();
@@ -1497,7 +1522,7 @@ impl Live {
                 let recipe = dest_mesh.with_extension("dlproj");
                 project.save(&recipe).map_err(|e| e.to_string())?;
                 s.lock().unwrap().project = Some(project.clone());
-                if c.paused() {
+                if c.paused() && !full {
                     return Ok(format!(
                         "{result} · Saved. Resume near this view or Finish to mesh.{}",
                         if c.disk_stop.load(std::sync::atomic::Ordering::Acquire) {
@@ -1507,16 +1532,13 @@ impl Live {
                         }
                     ));
                 }
-                match super::scan::build_project(&root, &project, &dest_mesh) {
+                match super::scan::build_project(&root, &project, &dest_mesh, |take, n, total| {
+                    s.lock().unwrap().standard_progress = Some((take, n, total));
+                }) {
                     Ok((msg, pts)) => {
                         result.push_str(&format!(" / {msg}"));
                         s.lock().unwrap().surface = Some(pts);
-                        if detail
-                            && finish_only
-                            && project.takes.len() == 1
-                            && !project.hybrid
-                            && !project.auto
-                        {
+                        if full {
                             s.lock().unwrap().detail_building = true;
                             let out = dest_mesh.with_extension("detail");
                             match super::detail::finish(
@@ -1533,7 +1555,10 @@ impl Live {
                                             model.view(depthlab_stereo::tracking::Pose::identity()),
                                         );
                                     }
-                                    s.lock().unwrap().surface = Some(scene);
+                                    {
+                                        let mut state = s.lock().unwrap();
+                                        state.detail_surface = Some(scene);
+                                    }
                                     result.push_str(&format!(
                                         " / Detail saved {}",
                                         out.join("scene.ply").display()
@@ -1560,6 +1585,9 @@ impl Live {
             inset: None,
             limit,
             sweep,
+            progress: None,
+            other_mesh: None,
+            showing_detail: false,
             detail_guide: DetailGuide::Standard,
             control,
             stats,
@@ -1592,14 +1620,65 @@ impl Live {
             ui.ctx().send_viewport_cmd(ViewportCommand::CancelClose);
         }
         let mut back = false;
-        ui.horizontal(|ui| {
-            ui.heading(&self.source);
-            let building = self.stats.lock().unwrap().building;
-            if active && self.stats.lock().unwrap().detail_building {
-                ui.label("Offline detail pass in progress. Standard mesh saved.");
-            } else if active && building {
-                ui.label("Offline · Building mesh…");
+        let (building, requested, detail, dense) = {
+            let s = self.stats.lock().unwrap();
+            (
+                s.building,
+                s.detail_requested,
+                s.detail_building,
+                s.dense_preview,
+            )
+        };
+        if active && building {
+            let now = Instant::now();
+            let (start, poll, stage, label) = self
+                .progress
+                .get_or_insert_with(|| (now, now, 1, "Building standard mesh".into()));
+            if !detail && let Some((take, n, total)) = self.stats.lock().unwrap().standard_progress
+            {
+                *label = match (take, total) {
+                    (0, _) => "Extracting and saving the standard mesh".into(),
+                    (_, 0) => format!("Checking take {take}"),
+                    _ => format!("Standard mesh / take {take} / {n} of {total} pairs"),
+                };
             }
+            if detail && *stage == 1 {
+                *stage = 2;
+                *label = "Checking recording".into();
+            }
+            if detail && now >= *poll {
+                *poll = now + Duration::from_millis(400);
+                if let Ok(text) =
+                    std::fs::read_to_string(self.dest.with_extension("detail").join("stage.txt"))
+                    && let Some((n, name)) = text.split_once(' ')
+                    && let Ok(n @ 2..=12) = n.parse::<usize>()
+                {
+                    *stage = n;
+                    *label = name.into();
+                }
+            }
+            ui.horizontal(|ui| {
+                ui.spinner();
+                ui.strong(label.as_str());
+                if requested {
+                    ui.label(format!("Step {stage} of 12"));
+                }
+                let secs = start.elapsed().as_secs();
+                ui.label(format!("{}m {:02}s", secs / 60, secs % 60));
+                if detail {
+                    ui.colored_label(super::MINT, "Standard mesh saved");
+                }
+            });
+            if requested {
+                ui.add(
+                    ProgressBar::new((*stage - 1) as f32 / 12.)
+                        .fill(super::MINT)
+                        .desired_height(4.),
+                );
+            }
+        }
+        ui.horizontal_wrapped(|ui| {
+            ui.heading(&self.source);
             if active {
                 ui.ctx().request_repaint_after(Duration::from_millis(15));
                 if !building
@@ -1652,7 +1731,7 @@ impl Live {
             && self.source.starts_with("USB")
             && self.stats.lock().unwrap().rapid
             && stage < 4;
-        let settling = active && stage == 5;
+        let settling = active && !building && stage == 5;
         if active
             && self
                 .control
@@ -1775,7 +1854,7 @@ impl Live {
                 .load(std::sync::atomic::Ordering::Acquire)
             && !self.control.paused()
             && (ui
-                .button(if self.limit == 0 {
+                .button(if self.limit == 0 || requested {
                     "Stop and save · Space / Scan"
                 } else {
                     "Pause and save sweep · Space / Scan"
@@ -1785,7 +1864,32 @@ impl Live {
         {
             self.control.pause();
         }
-        if active && self.control.paused() {
+        if active
+            && !building
+            && !settling
+            && !self.control.paused()
+            && let Some((ack, request, mut auto)) = self.control.exposure.status()
+        {
+            ui.horizontal_wrapped(|ui| {
+                ui.label("Stereo exposure");
+                if ui.button("\u{2212}").clicked() {
+                    self.control.exposure.step(false);
+                }
+                ui.strong(format!("{request} raw"));
+                if ui.button("+").clicked() {
+                    self.control.exposure.step(true);
+                }
+                if ui.checkbox(&mut auto, "Auto (experimental)").changed() {
+                    self.control.exposure.automatic(auto);
+                }
+                if request != ack {
+                    ui.label(format!("Pending / last setting {ack}"));
+                } else {
+                    ui.small("Scanner + / \u{2212} overrides Auto");
+                }
+            });
+        }
+        if active && self.control.paused() && !building && !settling {
             ui.label("Stopping and saving · Wait for shutdown and recording verification.");
         }
         if self.sweep
@@ -1813,7 +1917,21 @@ impl Live {
             ui.label(tracking);
         }
         if !self.status.is_empty() {
-            ui.label(&self.status);
+            if self.scene.as_ref().is_some_and(|s| !s.faces.is_empty()) {
+                if self.status.contains("Standard mesh retained") {
+                    ui.colored_label(
+                        Color32::YELLOW,
+                        "Detail checks failed. Standard mesh retained.",
+                    );
+                } else if self.other_mesh.is_some() {
+                    ui.colored_label(super::MINT, "Reconstruction complete");
+                }
+                ui.collapsing("Processing log", |ui| {
+                    ui.label(&self.status);
+                });
+            } else {
+                ui.label(&self.status);
+            }
         }
         if let Some(pts) = pts {
             if let Some(scene) = &mut self.scene
@@ -1826,6 +1944,14 @@ impl Live {
         }
         if let Some(surface) = self.stats.lock().unwrap().surface.take() {
             self.scene = Some(surface);
+        }
+        if let Some(mut surface) = self.stats.lock().unwrap().detail_surface.take() {
+            if let Some(standard) = self.scene.take() {
+                standard.copy_view(&mut surface);
+                self.other_mesh = Some(standard);
+            }
+            self.scene = Some(surface);
+            self.showing_detail = true;
         }
         let (feed, track, camera, building, view) = {
             let mut s = self.stats.lock().unwrap();
@@ -1865,7 +1991,49 @@ impl Live {
             }
         }
         let final_mesh = self.scene.as_ref().is_some_and(|s| !s.faces.is_empty());
-        if track.locked > 0 || self.inset.is_some() {
+        if final_mesh {
+            ui.horizontal_wrapped(|ui| {
+                if let (Some(other), Some(shown)) = (&mut self.other_mesh, &mut self.scene) {
+                    let old = self.showing_detail;
+                    ui.selectable_value(&mut self.showing_detail, false, "Standard");
+                    ui.selectable_value(&mut self.showing_detail, true, "Full detail");
+                    if old != self.showing_detail {
+                        shown.copy_view(other);
+                        std::mem::swap(shown, other);
+                        self.isolation.clear();
+                    }
+                }
+                let (name, file) = if self.showing_detail {
+                    (
+                        "Full detail  /  0.38 mm voxels".into(),
+                        self.dest.with_extension("detail").join("scene.ply"),
+                    )
+                } else {
+                    (
+                        format!(
+                            "Standard  /  {} mm voxels",
+                            self.project().map_or(1., |p| p.voxel)
+                        ),
+                        self.dest.with_extension("ply"),
+                    )
+                };
+                ui.colored_label(super::MINT, name);
+                if ui.small_button("Copy mesh path").clicked() {
+                    ui.ctx().copy_text(file.display().to_string());
+                }
+            });
+        } else if self.use_fused
+            && self.fused.is_some()
+            && (track.valid || building)
+            && !self.show_corrected
+        {
+            ui.small(if dense {
+                "Live preview  /  1.5 mm voxels"
+            } else {
+                "Live preview  /  2.5 mm voxels"
+            });
+        }
+        if !final_mesh && (track.locked > 0 || self.inset.is_some()) {
             ui.horizontal(|ui| {
                 track.draw(ui);
                 if let Some(tex) = &self.inset {
@@ -1951,6 +2119,7 @@ impl Live {
         if !active
             && final_mesh
             && let Some(project) = self.project()
+            && !self.showing_detail
             && let [take] = project.takes.as_slice()
         {
             ui.horizontal(|ui| {
@@ -1993,8 +2162,16 @@ impl Live {
             self.isolation = super::fair::export(
                 root,
                 mesh,
-                project.voxel,
-                &self.dest.with_extension("smooth.ply"),
+                if self.showing_detail {
+                    0.38
+                } else {
+                    project.voxel
+                },
+                &self.dest.with_extension(if self.showing_detail {
+                    "detail.smooth.ply"
+                } else {
+                    "smooth.ply"
+                }),
             )
             .unwrap_or_else(|e| e.to_string());
         }
