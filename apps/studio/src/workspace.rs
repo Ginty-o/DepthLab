@@ -188,7 +188,7 @@ impl Studio {
             if !title.is_empty() {
                 ui.colored_label(MUTED, "/");
                 ui.allocate_ui_with_layout(
-                    vec2((ui.available_width() - 182.).clamp(70., 350.), 30.),
+                    vec2((ui.available_width() - 295.).clamp(70., 350.), 30.),
                     Layout::left_to_right(Align::Center),
                     |ui| {
                         ui.add(Label::new(RichText::new(title).strong()).truncate());
@@ -226,9 +226,46 @@ impl Studio {
                 {
                     self.navigate(Leave::Project, ui.ctx())
                 }
+                if !self.home.visible {
+                    self.reprocess(ui, busy);
+                }
             });
         });
         ui.separator();
+    }
+    fn reprocess(&mut self, ui: &mut Ui, busy: bool) {
+        let path = if self.meshes.visible {
+            self.meshes.recipe()
+        } else {
+            self.live.as_ref().and_then(live::Live::recipe)
+        };
+        let Some(path) = path else { return };
+        if !path.is_file() {
+            return;
+        }
+        let changed = self.edited();
+        let project = Project::load(&path)
+            .ok()
+            .filter(|p| !p.takes.is_empty() && p.takes.iter().all(|t| t.is_file()));
+        let hint = if changed {
+            "Save or undo your trims before reprocessing."
+        } else if project.is_none() {
+            "Original recording unavailable."
+        } else {
+            "Rebuild from the original recording. Keep this version."
+        };
+        let response = ui
+            .add_enabled(
+                !changed && !busy && project.is_some(),
+                Button::new("Reprocess"),
+            )
+            .on_hover_text(hint);
+        if response.clicked()
+            && let Some(p) = project
+        {
+            self.meshes = Default::default();
+            self.offline(Offline::Build(p));
+        }
     }
     pub fn workspace(&mut self, ui: &mut Ui) {
         if let Some(run) = &mut self.live {

@@ -151,7 +151,7 @@ pub fn new_folder(root: &Path, label: &str) -> Result<PathBuf> {
     Ok(path)
 }
 pub fn write(mesh: &Mesh, dest: &Path) -> Result<()> {
-    if mesh.vertices.len() > 4_000_000 || mesh.faces.len() > 8_000_000 {
+    if !fair::fits(mesh.vertices.len(), mesh.faces.len()) {
         return Err(
             "Combined mesh exceeds the viewer limit. Use a smaller selection or standard mesh."
                 .into(),
@@ -176,7 +176,7 @@ fn stl(input: &Path) -> Result<Mesh> {
     let mut header = [0; 84];
     f.read_exact(&mut header)?;
     let n = u32::from_le_bytes(header[80..84].try_into()?) as usize;
-    if n == 0 || n > 8_000_000 || f.get_ref().metadata()?.len() != 84 + 50 * n as u64 {
+    if n == 0 || !fair::fits(0, n) || f.get_ref().metadata()?.len() != 84 + 50 * n as u64 {
         return Err("Choose a binary STL triangle mesh in millimeters.".into());
     }
     let mut map = HashMap::new();
@@ -202,8 +202,10 @@ fn stl(input: &Path) -> Result<Mesh> {
                     mesh.vertices.len() - 1
                 });
         }
-        if mesh.vertices.len() > 4_000_000 {
-            return Err("STL exceeds 4 million unique vertices".into());
+        if mesh.vertices.len() > 8_000_000
+            || (mesh.vertices.len().is_multiple_of(65536) && !fair::fits(mesh.vertices.len(), n))
+        {
+            return Err("STL exceeds available viewer memory".into());
         }
         let [a, b, c] = face.map(|i| mesh.vertices[i]);
         if (b - a).cross(&(c - a)).norm_squared() > 1e-16 {

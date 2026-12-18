@@ -66,6 +66,18 @@ impl Viewer {
         self.title = super::layers::title(&p);
         self.loaded = Some((p, scene));
     }
+    pub fn recipe(&self) -> Option<PathBuf> {
+        if self.job.is_some() {
+            return None;
+        }
+        let path = &self.loaded.as_ref()?.0;
+        let stem = if path.file_name()? == "scene.ply" && path.parent()?.extension()?.eq("detail") {
+            path.parent()?
+        } else {
+            path.as_path()
+        };
+        Some(stem.with_extension("dlproj"))
+    }
     pub fn edited(&self) -> bool {
         self.loaded
             .iter()

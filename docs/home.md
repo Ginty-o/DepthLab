@@ -31,7 +31,7 @@ Choose the fixed reference and a second scan. For a small detail scan, use the b
 
 The landmark solve allows rotation and translation only. Optional refinement uses trimmed closest-point iterations on sampled vertices. A two-color preview shows the fixed surface in blue and newly placed triangles in orange. Inspect the sides and distinctive features. Symmetry or a flat background can produce misleadingly small errors. Worked example E156 had a second orientation that aligned a portion of the backing while reversing the target. The 2 mm window measures local overlap. It is not an accuracy tolerance.
 
-**Save aligned copy** writes an Assembly PLY, a transform and landmark report, and a preview if rendering succeeds. Use the assembly as the next reference or start from individual layers to revise an earlier fit. Overlapping triangles remain separate. The assembly does not weld seams, fill holes, recover discarded frames or improve sensor resolution. The viewer limit per assembly is 4 million vertices and 8 million triangles. Trim and export copies or choose a smaller reference if necessary.
+**Save aligned copy** writes an Assembly PLY, a transform and landmark report, and a preview if rendering succeeds. Use the assembly as the next reference or start from individual layers to revise an earlier fit. Overlapping triangles remain separate. The assembly does not weld seams, fill holes, recover discarded frames or improve sensor resolution. The assembly limit depends on free memory. It can rise from 4 million vertices and 8 million triangles to 8 million vertices and 16 million triangles. Trim and export copies or choose a smaller reference if necessary.
 
 ## Reclaim storage deliberately
 

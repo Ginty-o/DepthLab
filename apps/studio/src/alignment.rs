@@ -20,8 +20,10 @@ fn load(p: &Path) -> Result<Bench, String> {
     Ok(Bench::new(&super::scan::render(mesh)))
 }
 fn combine(a: &Geometry, b: &Geometry, fit: &Fit) -> Result<Bench, String> {
-    if a.vertices.len() + b.vertices.len() > 4_000_000 || a.faces.len() + b.faces.len() > 8_000_000
-    {
+    if !super::fair::fits(
+        a.vertices.len() + b.vertices.len(),
+        a.faces.len() + b.faces.len(),
+    ) {
         return Err(
             "Too large for a single assembly. Trim a copy or choose a standard layer.".into(),
         );

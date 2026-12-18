@@ -1,6 +1,12 @@
 # Handoff · 2026-12-18
 
-## Current handoff - E158
+## Current handoff - E159
+
+Read [Studio](studio.md), [the E159 pipeline and test plan](e159.md) and [GPU detail](dense-stereo.md). Restart Studio after saving edits. Use the new release executable with its matching scripts. The recording and previous outputs are retained. **Reprocess** builds another layer from the original capture. The repaired Windows worker launch was exercised through the editor, including reopening the new 8.4 million triangle layer. Trim uses left drag to select, right drag to orbit and middle drag to pan. The cube also orbits and snaps views.
+
+Default reference fusion, the Rust graph solver and compact stereo stream preserved both recorded depth volumes on the benchmark setup. Verification, OpenCV feature detection and final inertial refinement still require the local Python environment. GPU fusion is experimental due to outlier geometry. Capture-time preparation is opt-in pending a supervised on/off comparison for dropped frames and latency. No scanner changes or physical measurements in E159.
+
+## Previous handoff - E158
 
 Read [GPU detail](dense-stereo.md) and [E158](experiments.md) before comparing results. Build and restart Studio after saving edits. Older executables do not expose the new worker commands. Offline replay now overlaps stages for a single markerless Rapid take. Detail stereo correspondence runs on the GPU under Rust. Python still drives the overall finish, feature links and alignment. A dominant tracked interval can produce **Partial detail**. Watch the actual pitch and coverage when comparing meshes. Both standard output and original recording are retained.
 

@@ -64,13 +64,30 @@ impl View {
         self.zoom = 1.;
     }
     fn orientation(&self) -> &'static str {
-        let facing = self.rotation()[(2, 2)];
-        if facing < -0.08 {
+        let direction = self.rotation().inverse() * (-V::z());
+        if direction.y.abs() > 0.9999 {
+            return if direction.y > 0. {
+                "Top view"
+            } else {
+                "Bottom view"
+            };
+        }
+        if direction.x.abs() > 0.9999 {
+            return if direction.x > 0. {
+                "Left view"
+            } else {
+                "Right view"
+            };
+        }
+        if direction.iter().all(|v| (v.abs() - 0.57735).abs() < 0.001) {
+            return "Isometric";
+        }
+        if direction.z > 0.98 {
             "Back view"
-        } else if facing > 0.08 {
+        } else if direction.z < -0.98 {
             "Front view"
         } else {
-            "Edge view"
+            "Orbit view"
         }
     }
     fn orbit(&mut self, delta: Vec2) {
@@ -102,7 +119,7 @@ pub struct Bench {
     material: i32,
     light: f32,
     wire: bool,
-    drag: Option<Pos2>,
+    drag: super::mesh_input::Gesture,
     picks: Vec<V>,
     step: Option<depthlab_stereo::metrology::Step>,
     nominal: f64,
@@ -161,7 +178,7 @@ impl Bench {
             material: 0,
             light: 125.,
             wire: false,
-            drag: None,
+            drag: Default::default(),
             picks: vec![],
             step: None,
             nominal: 0.,
@@ -291,7 +308,7 @@ impl Bench {
         if changed {
             self.changed();
         }
-        ui.colored_label(MUTED,"Drag through all layers or click a connected piece. Shift adds, Ctrl subtracts. Save a copy to keep edits.");
+        ui.colored_label(MUTED,"Left drag selects through layers. Click a piece. Shift adds, Ctrl subtracts. Right drag orbits. Middle drag pans.");
     }
     fn toolbar(&mut self, ui: &mut Ui, path: &Path) {
         ui.horizontal_wrapped(|ui| {
@@ -302,7 +319,7 @@ impl Bench {
                 (Tool::Section, "Section"),
             ] {
                 if ui.selectable_value(&mut self.tool, tool, title).changed() {
-                    self.drag = None;
+                    self.drag = Default::default();
                     self.notice.clear();
                 }
             }
@@ -504,19 +521,10 @@ impl Bench {
             self.view
                 .wheel(mouse - r.center(), ui.input(|i| i.smooth_scroll_delta.y));
         }
-        if response.dragged_by(PointerButton::Secondary)
-            || response.dragged_by(PointerButton::Middle)
-        {
-            self.view.pan += response.drag_delta();
-        } else if response.dragged_by(PointerButton::Primary) {
-            if self.tool == Tool::Select {
-                if self.drag.is_none() {
-                    self.drag = ui.input(|i| i.pointer.press_origin());
-                }
-            } else {
-                self.view.orbit(response.drag_delta());
-            }
-        }
+        let trim = self.tool == Tool::Select;
+        let motion = self.drag.read(ui, r, trim);
+        self.view.pan += motion.pan;
+        self.view.orbit(motion.orbit);
         let (m, rotation) = self
             .view
             .camera(r, (self.max - self.min).norm().max(1.) * 1.2);
@@ -525,13 +533,9 @@ impl Bench {
             cut[self.axis] = 1.;
             cut[3] = self.level;
         }
-        if self.tool == Tool::Select
-            && response.drag_stopped_by(PointerButton::Primary)
-            && let Some(a) = self.drag.take()
-        {
-            self.mark(ui, &m, r, a, mouse);
-        }
-        if response.clicked() {
+        if trim && let Some((a, b)) = motion.selection {
+            self.mark(ui, &m, r, a, b);
+        } else if response.clicked() && !super::view_cube::area(r).contains(mouse) {
             self.notice.clear();
             if self.tool == Tool::Select {
                 self.mark(ui, &m, r, mouse, mouse);
@@ -565,7 +569,14 @@ impl Bench {
                 cut,
             },
         );
-        if r.width() > 280. && r.height() > 175. {
+        if let Some((pitch, yaw)) = super::view_cube::draw(ui, r, rotation) {
+            self.drag = Default::default();
+            self.view.pitch = pitch;
+            self.view.yaw = yaw;
+            self.view.fit(self.min, self.max);
+            ui.ctx().request_repaint();
+        }
+        if r.width() > 280. && r.height() > 300. {
             // Native left-camera basis, rotated with the mesh.
             let o = r.right_bottom() - vec2(52., 52.);
             let mut axes = [
@@ -593,7 +604,7 @@ impl Bench {
                 );
             }
         }
-        if let Some(a) = self.drag {
+        if let Some(a) = self.drag.pending() {
             painter.rect(
                 Rect::from_two_pos(a, mouse),
                 0.,
