@@ -108,7 +108,7 @@ fn recipe(p: PathBuf) -> Item {
     } else if log.starts_with("Check log") {
         "Check log"
     } else if detail.is_file() {
-        "Full detail"
+        super::detail::Info::load(&p.with_extension("detail")).label()
     } else if std.is_file() {
         "Standard"
     } else if log.starts_with("Paused") {
@@ -142,6 +142,23 @@ fn recipe(p: PathBuf) -> Item {
             } else {
                 "Missing raw"
             };
+        }
+        if e.status == "Check log"
+            && std.is_file()
+            && !detail.is_file()
+            && let Some((_, why)) = log.split_once("Standard mesh retained. ")
+        {
+            let reason = why.split(" See ").next().unwrap_or(why).trim();
+            // E154-E157 saved only a generic error in the history.
+            let reason = if reason == "detail checks failed."
+                && fs::read_to_string(p.with_extension("detail").join("build.log"))
+                    .is_ok_and(|s| s.contains("ValueError: too little color support"))
+            {
+                "Too few color views matched for detail."
+            } else {
+                reason
+            };
+            e.note = format!("Standard mesh saved. {reason}");
         }
         e.raw = s.takes.into_iter().filter(|p| p.is_file()).collect();
         e.bytes = e.raw.iter().map(|p| size(p)).sum();
@@ -332,6 +349,37 @@ fn mixed_project_lists_layers_and_retired_state() {
     assert_eq!(e.len(), 1);
     assert!(e[0].note.contains("IR + Laser"));
     assert_eq!(e[0].bytes, 4);
+    let detail = recipe.with_extension("detail");
+    fs::create_dir(&detail).unwrap();
+    let history = recipe.with_extension("history.txt");
+    fs::write(
+        &history,
+        "Check log / Standard mesh retained. detail checks failed. See path",
+    )
+    .unwrap();
+    fs::write(
+        detail.join("build.log"),
+        "ValueError: too little color support",
+    )
+    .unwrap();
+    let find = || {
+        scan(&d, false)
+            .into_iter()
+            .find(|item| item.path == recipe)
+            .unwrap()
+    };
+    assert!(find().note.contains("Too few color views"));
+    fs::write(&history, "Complete / offline").unwrap();
+    fs::write(detail.join("scene.ply"), "test").unwrap();
+    fs::write(detail.join("partial.txt"), "Limited coverage").unwrap();
+    fs::write(detail.join("pitch.txt"), "0.480").unwrap();
+    assert_eq!(find().status, "Partial detail");
+    assert_eq!(super::detail::Info::load(&detail).pitch, Some(0.48));
+    for name in ["build.log", "scene.ply", "partial.txt", "pitch.txt"] {
+        fs::remove_file(detail.join(name)).unwrap();
+    }
+    fs::remove_file(history).unwrap();
+    fs::remove_dir(detail).unwrap();
     fs::remove_file(&raw).unwrap();
     fs::write(retention::marker(&raw), "test").unwrap();
     assert!(

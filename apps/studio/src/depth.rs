@@ -70,9 +70,15 @@ pub fn planes(path: &Path, index: usize) -> Result<(Vec<u8>, Vec<u8>)> {
 pub fn cli(root: &Path, args: &[String]) -> Result<()> {
     match args {
  [arg,take,trace,out,pitch] if arg=="--finish-detail"=>{
-    let mesh=crate::detail::finish(root,Path::new(take),Path::new(trace),Path::new(out),pitch.parse()?)?;
+    let mesh=if pitch=="auto"{
+        crate::detail::controlled(root,Path::new(take),Path::new(trace),Path::new(out),&std::sync::atomic::AtomicBool::new(false))?
+    }else{
+        crate::detail::finish(root,Path::new(take),Path::new(trace),Path::new(out),pitch.parse()?)?
+    };
     println!("{} triangles",mesh.faces.len());
  },
+ [arg,take,trace,out,rays] if arg=="--detail-inputs"=>crate::observations::detail_inputs(root,Path::new(take),Path::new(trace),Path::new(out),Path::new(rays))?,
+ [arg,source,out] if arg=="--stereo-depth"=>crate::dense::run(Path::new(source),Path::new(out))?,
  [arg,source,out,pitch] if arg=="--detail-volume"=>{
     let mut f=File::open(source)?;
     let mesh=depthlab_stereo::volume::detail::reconstruct(&mut f,pitch.parse()?)?;
@@ -193,7 +199,7 @@ pub fn cli(root: &Path, args: &[String]) -> Result<()> {
             );
             depthlab_stereo::export(Path::new(dest), &p)?;
         }
-        _ => return Err("Use --finish-detail TAKE POSES NEW_DIR PITCH, --detail-volume MAPS NEW.ply PITCH, --motion-csv TAKE NEW.csv, --point-replay TAKE POSES NEW.ply FAR, --coverage-audit TAKE POSES NEW.bin FAR, --close-inertial TAKE TRACE LANDMARKS NEW.csv, --close-loops TRACE LANDMARKS NEW.csv, --score-detail-paced or --score-detail-recovery TAKE NEW.csv, --landmarks RGBD NEW.csv, --score-recovery[-paced] TAKE NEW.csv, --score-complete TAKE NEW.csv, --rgbd[-motion] TAKE POSES NEW_DIR, --adaptive-mesh TAKE POSES NEW.ply, --repeatability TAKE FIRST, --samples TAKE POSES NEW.bin STRIDE base|local CX CY CZ NX NY NZ, --local-bench, --evidence TAKE POSES MESH NEW.ply, --plane-mesh TAKE POSES NEW.ply CX CY CZ NX NY NZ UX UY UZ HX HY HZ, --smooth-mesh INPUT.ply NEW.ply PITCH, --score-auto TAKE NEW.csv, --score-gap TAKE NEW.csv FIRST END, --optimize-model TAKE POSES NEW.csv, --photo-stack TAKE POSES NEW_DIR CX CY CZ NX NY NZ, --score-markerless TAKE NEW.csv, --score TAKE NEW.csv, --recover TAKE BASE.poses.csv NEW.csv, --optimize-anchored TAKE POSES NEW.csv, --quality-mesh TAKE POSES NEW.ply, --consistent-mesh TAKE POSES NEW.ply, --shadow-mesh TAKE POSES NEW.ply, --mesh-poses TAKE POSES NEW.ply, --marker-mesh TAKE GEOMETRY NEW.ply, --hybrid TAKE POSES_OR_DASH NEW.csv, --replay-hybrid TAKE, --optimize TAKE POSES NEW.csv, --marker-track TAKE STRIDE NEW.csv, --marker-windows TAKE STRIDE NEW.csv, --board-motion DIR, --hq, --relief or --refine TAKE POSES NEW.ply PITCH MIB STRIDE X0 X1 Y0 Y1 Z0 Z1, --stress-detail FILE, --stress-scan FILE, --mesh-stages PROJECT NEW.ply 15 30 60, --mesh FILE NEW.ply, --rate-test FILE FIRST, --cloud FILE INDEX NEW.ply, --stationary FILE FIRST NEW.ply, --preview FILE INDEX NEW.png, --benchmark FILE INDEX, --replay-depth FILE or --board-check CSV...".into()),
+        _ => return Err("Use --stereo-depth INPUT.rays NEW.bin, --detail-inputs TAKE POSES NEW_DIR NEW.rays, --finish-detail TAKE POSES NEW_DIR PITCH|auto, --detail-volume MAPS NEW.ply PITCH, --motion-csv TAKE NEW.csv, --point-replay TAKE POSES NEW.ply FAR, --coverage-audit TAKE POSES NEW.bin FAR, --close-inertial TAKE TRACE LANDMARKS NEW.csv, --close-loops TRACE LANDMARKS NEW.csv, --score-detail-paced or --score-detail-recovery TAKE NEW.csv, --landmarks RGBD NEW.csv, --score-recovery[-paced] TAKE NEW.csv, --score-complete TAKE NEW.csv, --rgbd[-motion] TAKE POSES NEW_DIR, --adaptive-mesh TAKE POSES NEW.ply, --repeatability TAKE FIRST, --samples TAKE POSES NEW.bin STRIDE base|local CX CY CZ NX NY NZ, --local-bench, --evidence TAKE POSES MESH NEW.ply, --plane-mesh TAKE POSES NEW.ply CX CY CZ NX NY NZ UX UY UZ HX HY HZ, --smooth-mesh INPUT.ply NEW.ply PITCH, --score-auto TAKE NEW.csv, --score-gap TAKE NEW.csv FIRST END, --optimize-model TAKE POSES NEW.csv, --photo-stack TAKE POSES NEW_DIR CX CY CZ NX NY NZ, --score-markerless TAKE NEW.csv, --score TAKE NEW.csv, --recover TAKE BASE.poses.csv NEW.csv, --optimize-anchored TAKE POSES NEW.csv, --quality-mesh TAKE POSES NEW.ply, --consistent-mesh TAKE POSES NEW.ply, --shadow-mesh TAKE POSES NEW.ply, --mesh-poses TAKE POSES NEW.ply, --marker-mesh TAKE GEOMETRY NEW.ply, --hybrid TAKE POSES_OR_DASH NEW.csv, --replay-hybrid TAKE, --optimize TAKE POSES NEW.csv, --marker-track TAKE STRIDE NEW.csv, --marker-windows TAKE STRIDE NEW.csv, --board-motion DIR, --hq, --relief or --refine TAKE POSES NEW.ply PITCH MIB STRIDE X0 X1 Y0 Y1 Z0 Z1, --stress-detail FILE, --stress-scan FILE, --mesh-stages PROJECT NEW.ply 15 30 60, --mesh FILE NEW.ply, --rate-test FILE FIRST, --cloud FILE INDEX NEW.ply, --stationary FILE FIRST NEW.ply, --preview FILE INDEX NEW.png, --benchmark FILE INDEX, --replay-depth FILE or --board-check CSV...".into()),
     }
     Ok(())
 }

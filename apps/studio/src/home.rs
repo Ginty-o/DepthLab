@@ -488,7 +488,8 @@ impl Home {
                                     };
                                 }
                             }
-                            ui.add(Label::new(RichText::new(&e.note).color(MUTED)).truncate());
+                            ui.add(Label::new(RichText::new(&e.note).color(MUTED)).truncate())
+                                .on_hover_text(&e.note);
                             ui.horizontal_wrapped(|ui| {
                                 let status = e.status;
                                 ui.colored_label(
@@ -891,7 +892,10 @@ impl Home {
 fn surface_label(p: &Path) -> String {
     let title = layers::title(p);
     if p.file_name().is_some_and(|s| s == "scene.ply") {
-        format!("{title} / Full detail")
+        format!(
+            "{title} / {}",
+            super::detail::Info::load(p.parent().unwrap()).caption()
+        )
     } else {
         title
     }

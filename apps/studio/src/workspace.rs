@@ -324,7 +324,7 @@ impl Studio {
                             ui.horizontal_top(|ui|{ui.colored_label(MINT,RichText::new(key).strong());ui.add(Label::new(tip).wrap());});
                         }
                         ui.separator();
-                        ui.label(if self.setup.mode==0{"Full detail runs automatically on eligible scans. A standard mesh is saved first."}else{"Marker tracking builds a standard mesh automatically."});
+                        ui.label(if self.setup.mode==0{"A standard mesh is saved first. Studio then checks whether it can recover finer detail."}else{"Marker tracking builds a standard mesh automatically."});
                         ui.add_space(6.);
                         ui.checkbox(&mut self.ready,"EXStar is closed. I am behind the scanner with a clear light path and open vents.");
                         let name=self.setup.name.trim();

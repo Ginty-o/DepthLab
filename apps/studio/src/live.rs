@@ -1390,6 +1390,7 @@ pub struct Live {
     offline: bool,
     other_mesh: Option<super::viewport::Scene>,
     showing_detail: bool,
+    detail_info: super::detail::Info,
 }
 fn phase(
     control: &DepthControl,
@@ -1638,7 +1639,6 @@ impl Live {
                                 &path,
                                 &dest_mesh.with_extension("poses.csv"),
                                 &out,
-                                0.38,
                                 &r.cancel,
                             ) {
                                 Ok(mesh) => {
@@ -1686,6 +1686,7 @@ impl Live {
             offline: replay,
             other_mesh: None,
             showing_detail: false,
+            detail_info: Default::default(),
             control,
             stats,
             job: Some(job),
@@ -1864,7 +1865,7 @@ impl Live {
         } else if !self.status.is_empty() {
             if self.failed || self.control.disk_stop.load(Acquire) {
                 let warning = if self.status.contains("Standard mesh retained") {
-                    "Detail processing stopped. Your standard mesh is saved."
+                    "Standard mesh saved. Detail could not finish."
                 } else if self.status.contains("Arm cancelled") {
                     "Preparation cancelled or timed out. Return to your project to try again."
                 } else if self.status.contains("mesh error") {
@@ -1878,6 +1879,9 @@ impl Live {
                         .unwrap_or("The scan stopped. Check the scanner before restarting.")
                 };
                 ui.colored_label(Color32::YELLOW, warning);
+                if let Some((_, why)) = self.status.split_once("Standard mesh retained. ") {
+                    ui.label(why.split(" See ").next().unwrap_or(why));
+                }
                 ui.collapsing("Details", |ui| {
                     ui.label(&self.status);
                 });
@@ -1903,6 +1907,7 @@ impl Live {
                 self.other_mesh = Some(standard);
             }
             self.scene = Some(surface);
+            self.detail_info = super::detail::Info::load(&self.dest.with_extension("detail"));
             self.showing_detail = true;
         }
         let (feed, track, camera, building, view) = {
@@ -1934,11 +1939,14 @@ impl Live {
         }
         let final_mesh = self.scene.as_ref().is_some_and(|s| !s.faces.is_empty());
         if final_mesh {
+            if let Some(note) = &self.detail_info.partial {
+                ui.colored_label(Color32::YELLOW, note);
+            }
             ui.horizontal_wrapped(|ui| {
                 if let (Some(other), Some(shown)) = (&mut self.other_mesh, &mut self.scene) {
                     let old = self.showing_detail;
                     ui.selectable_value(&mut self.showing_detail, false, "Standard");
-                    ui.selectable_value(&mut self.showing_detail, true, "Full detail");
+                    ui.selectable_value(&mut self.showing_detail, true, self.detail_info.label());
                     if old != self.showing_detail {
                         shown.copy_view(other);
                         std::mem::swap(shown, other);
@@ -1947,7 +1955,7 @@ impl Live {
                 }
                 let (name, file) = if self.showing_detail {
                     (
-                        "Full detail  /  0.38 mm voxels".into(),
+                        self.detail_info.caption(),
                         self.dest.with_extension("detail").join("scene.ply"),
                     )
                 } else {
@@ -2071,7 +2079,7 @@ impl Live {
                 root,
                 mesh,
                 if self.showing_detail {
-                    0.38
+                    self.detail_info.pitch.unwrap_or(0.38)
                 } else {
                     project.voxel
                 },

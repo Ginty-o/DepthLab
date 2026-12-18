@@ -185,6 +185,17 @@ fn replay_with_stages(
         let mut rows = vec![];
         let mut texture = Vec::new();
         let mut times = std::collections::HashMap::new();
+        let mut parallel = if project.takes.len() == 1
+            && stages.is_empty()
+            && !hybrid
+            && project.layout.is_none()
+            && window.start >= 35
+        {
+            let volume = std::mem::replace(&mut map, Volume::new(project.voxel)?);
+            Some(super::rebuild::Worker::start(root, volume, project.far))
+        } else {
+            None
+        };
         let mut accept = |f: Frame<'_>| -> Result<()> {
             let Some(p) = pairs.accept(f)? else {
                 return Ok(());
@@ -292,14 +303,18 @@ fn replay_with_stages(
                     );
                     journal.record(t, n, g, e, accepted);
                 } else if let Some(fix) = fix {
-                    let cloud = if live_depth {
-                        rectified(&model, &gpu.borrowed(&model, &planes)?)
+                    if let Some(worker) = &mut parallel {
+                        worker.send(fix.pose, planes)?;
                     } else {
-                        cloud
-                    };
-                    let filtered: Vec<_> =
-                        cloud.into_iter().filter(|p| p.z <= project.far).collect();
-                    map.integrate(fix.pose, &filtered)?;
+                        let cloud = if live_depth {
+                            rectified(&model, &gpu.borrowed(&model, &planes)?)
+                        } else {
+                            cloud
+                        };
+                        let filtered: Vec<_> =
+                            cloud.into_iter().filter(|p| p.z <= project.far).collect();
+                        map.integrate(fix.pose, &filtered)?;
+                    }
                 }
             } else if tracker.accepted > 0 && project.layout.is_none() {
                 row = "lost,0,,,,,,,,".into();
@@ -348,6 +363,9 @@ fn replay_with_stages(
                 r.verify()?;
             }
             _ => return Err("expected DLFR".into()),
+        }
+        if let Some(mut worker) = parallel {
+            map = worker.finish()?;
         }
         if next_stage.peek().is_some() {
             return Err("Checkpoint outside accepted time span".into());

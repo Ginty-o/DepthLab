@@ -9,15 +9,33 @@ use std::{
     process::Command,
 };
 pub fn finish(root: &Path, take: &Path, trace: &Path, out: &Path, pitch: f32) -> Result<Mesh> {
-    controlled(root, take, trace, out, pitch, &AtomicBool::new(false))
+    process(
+        root,
+        take,
+        trace,
+        out,
+        pitch,
+        &AtomicBool::new(false),
+        false,
+    )
 }
 pub fn controlled(
     root: &Path,
     take: &Path,
     trace: &Path,
     out: &Path,
+    cancel: &AtomicBool,
+) -> Result<Mesh> {
+    process(root, take, trace, out, 0.38, cancel, true)
+}
+fn process(
+    root: &Path,
+    take: &Path,
+    trace: &Path,
+    out: &Path,
     pitch: f32,
     cancel: &AtomicBool,
+    adapt: bool,
 ) -> Result<Mesh> {
     let check = || -> Result<()> {
         if cancel.load(Ordering::Acquire) {
@@ -69,20 +87,104 @@ pub fn controlled(
         }
         std::thread::sleep(std::time::Duration::from_millis(150));
     };
+    // The private, paired depth maps are only consumed by this child.
+    // Release them on cancellation and failed checks as well as success.
+    let _ = fs::remove_file(dest.join("matched.bin"));
     check()?;
     if !status.success() {
-        return Err(format!("detail checks failed. See {}", log_path.display()).into());
+        let reason = fs::read_to_string(dest.join("error.txt")).unwrap_or_else(|_| {
+            "Detail worker stopped. Check the Python environment and build log.".into()
+        });
+        return Err(format!("{reason} See {}", log_path.display()).into());
     }
-    fs::write(dest.join("stage.txt"), "10 Reconstructing the full surface")?;
-    let mesh = depthlab_stereo::volume::detail::reconstruct(
-        &mut File::open(dest.join("depth.vol"))?,
-        pitch,
-    )?;
+    let mut spacing = pitch;
+    let mesh = loop {
+        check()?;
+        fs::write(
+            dest.join("stage.txt"),
+            format!("10 Reconstructing the surface at {spacing:.2} mm"),
+        )?;
+        let result = depthlab_stereo::volume::detail::reconstruct_checked(
+            &mut File::open(dest.join("depth.vol"))?,
+            spacing,
+            check,
+        );
+        let reason = match result {
+            Ok(m) if !adapt || (m.vertices.len() <= 4_000_000 && m.faces.len() <= 8_000_000) => {
+                break m;
+            }
+            Ok(_) => "detail exceeds the viewer limit".to_string(),
+            Err(e) => e.to_string(),
+        };
+        let Some(next) = next_pitch(spacing, &reason).filter(|_| adapt) else {
+            return Err(reason.into());
+        };
+        use std::io::Write;
+        if let Ok(mut log) = fs::OpenOptions::new().append(true).open(&log_path) {
+            let _ = writeln!(log, "Surface retry {spacing:.2} to {next:.2} mm / {reason}");
+        }
+        spacing = next;
+    };
+    fs::write(dest.join("pitch.txt"), format!("{spacing:.3}"))?;
     check()?;
-    fs::write(dest.join("stage.txt"), "11 Saving full detail")?;
+    fs::write(dest.join("stage.txt"), "11 Saving the detail mesh")?;
     let part = dest.join("scene.partial");
     mesh.save(&part)?;
     fs::rename(part, dest.join("scene.ply"))?;
     let _ = fs::write(dest.join("stage.txt"), "12 Preparing the viewer");
     Ok(mesh)
+}
+
+fn next_pitch(pitch: f32, reason: &str) -> Option<f32> {
+    if !matches!(
+        reason,
+        "detail exceeds the viewer limit"
+            | "detail tile budget exceeded, increase pitch"
+            | "detail extraction exceeds six million edges, increase pitch"
+            | "excessive sparse volume footprint"
+    ) {
+        return None;
+    }
+    [0.48, 0.60].into_iter().find(|&p| p > pitch)
+}
+
+#[derive(Default, Clone)]
+pub struct Info {
+    pub partial: Option<String>,
+    pub pitch: Option<f32>,
+}
+impl Info {
+    pub fn load(dir: &Path) -> Self {
+        Self {
+            partial: fs::read_to_string(dir.join("partial.txt"))
+                .ok()
+                .filter(|s| !s.is_empty()),
+            pitch: fs::read_to_string(dir.join("pitch.txt"))
+                .ok()
+                .and_then(|s| s.trim().parse::<f32>().ok())
+                .filter(|x| (0.18..=1.).contains(x)),
+        }
+    }
+    pub fn label(&self) -> &'static str {
+        if self.partial.is_some() {
+            "Partial detail"
+        } else {
+            "Full detail"
+        }
+    }
+    pub fn caption(&self) -> String {
+        self.pitch.map_or_else(
+            || self.label().to_string(),
+            |p| format!("{}  /  {p:.2} mm voxels", self.label()),
+        )
+    }
+}
+#[test]
+fn only_resource_limits_can_trigger_an_adaptive_rebuild() {
+    let why = "detail extraction exceeds six million edges, increase pitch";
+    assert_eq!(next_pitch(0.38, why), Some(0.48));
+    assert_eq!(next_pitch(0.48, why), Some(0.60));
+    assert_eq!(next_pitch(0.60, why), None);
+    assert_eq!(next_pitch(0.38, "no supported surface"), None);
+    assert_eq!(next_pitch(0.38, "Detail cancelled"), None);
 }

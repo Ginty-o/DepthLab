@@ -13,7 +13,7 @@ from rig31 import fast, rect
 from sweep25 import load
 
 
-def verify(src, ir, output):
+def verify(src, ir, output, depth=None):
     rgb, edges, _ = split(src)
     if len(np.unique(edges[:, :2])) < len(rgb) * 0.68:
         raise ValueError("too little color support")
@@ -32,7 +32,8 @@ def verify(src, ir, output):
         raise ValueError("no IR revisits")
     split(maps / "links.npz")
     hint = sample(rgb, prior, ids)
-    depth = [np.load(maps / f"{k}.npy") for k in range(len(frames))]
+    if depth is None:
+        depth = [np.load(maps / f"{k}.npy") for k in range(len(frames))]
     world = []
     mat = frames["P"].astype(float)
     mat[:, :, :3] = mat[:, :, :3] @ axes.T

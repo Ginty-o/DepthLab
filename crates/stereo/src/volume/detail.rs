@@ -94,7 +94,9 @@ impl Grid {
             return;
         }
         jobs.sort_unstable_by_key(|v| v.0);
-        let chunk = self.data.len().div_ceil(6);
+        let workers =
+            std::thread::available_parallelism().map_or(6, |v| v.get().div_ceil(2).clamp(1, 12));
+        let chunk = self.data.len().div_ceil(workers);
         let pitch = self.pitch;
         std::thread::scope(|scope| {
             for (i, blocks) in self.data.chunks_mut(chunk).enumerate() {
@@ -255,6 +257,14 @@ impl Frame {
 }
 /// Select observed blocks before allocating accumulators. Process every tile once per view.
 pub fn reconstruct(reader: &mut (impl Read + Seek), pitch: f32) -> Result<Mesh> {
+    reconstruct_checked(reader, pitch, || Ok(()))
+}
+pub fn reconstruct_checked(
+    reader: &mut (impl Read + Seek),
+    pitch: f32,
+    mut check: impl FnMut() -> Result<()>,
+) -> Result<Mesh> {
+    check()?;
     let mut magic = [0; 8];
     reader.read_exact(&mut magic)?;
     let n = word(reader)?;
@@ -270,6 +280,7 @@ pub fn reconstruct(reader: &mut (impl Read + Seek), pitch: f32) -> Result<Mesh> 
     let mut schedule = vec![];
     let mut entries = 0usize;
     for _ in 0..n {
+        check()?;
         let f = Frame::read(reader, scale)?;
         let tiles = f.tiles(pitch);
         entries += tiles.len();
@@ -317,9 +328,11 @@ pub fn reconstruct(reader: &mut (impl Read + Seek), pitch: f32) -> Result<Mesh> 
     );
     reader.seek(SeekFrom::Start(16))?;
     for keys in schedule {
+        check()?;
         let f = Frame::read(reader, scale)?;
         grid.integrate(&keys, &f);
     }
+    check()?;
     let mesh = grid.extract()?;
     let mesh = mesh.components(Some(96));
     if mesh.faces.is_empty() {

@@ -58,13 +58,17 @@ def match(frame, b):
     )
     depth = np.zeros(l.shape, "f")
     depth[:, lo:] = np.where(mask, 660 * b / d, 0)
+    return depth, describe(frame, left, depth)
+
+
+def describe(frame, left, depth):
     # Feature descriptors see the low-pass reflectance field. Exclude isolated depth edges.
     gray = cv2.GaussianBlur(left, (0, 0), 2.2)
     kps, desc = cv2.SIFT_create(
         nfeatures=900, contrastThreshold=0.009, sigma=2.2
     ).detectAndCompute(gray, None)
     if len(kps) < 10:
-        return depth, None
+        return None
     uv = np.array([p.pt for p in kps])
     x, y = np.rint(uv).astype(int).T
     x = x.clip(0, depth.shape[1] - 1)
@@ -73,7 +77,7 @@ def match(frame, b):
     z = med[y, x]
     ok = (z > 155) & (z < 550) & (np.abs(z - depth[y, x]) < 1.0) & (gray[y, x] > 65)
     if ok.sum() < 8:
-        return depth, None
+        return None
     _, sel = np.unique(np.round(uv[ok] / 4.0), axis=0, return_index=True)
     sel = np.sort(sel)[:420]
     pts = np.c_[(uv[ok] + 0.25 - [384, 316]) / 660, np.ones(ok.sum())] * z[ok, None]
@@ -81,7 +85,7 @@ def match(frame, b):
     native = (pts - mat[:, 3]) @ mat[:, :3]
     position = native @ frame["axes"].T
     d = desc[ok][sel]
-    return depth, (position[sel], np.sqrt(d / np.maximum(d.sum(1, keepdims=True), 1)))
+    return (position[sel], np.sqrt(d / np.maximum(d.sum(1, keepdims=True), 1)))
 
 
 def run(src, dst):
@@ -110,13 +114,17 @@ def run(src, dst):
                     len(item[0]) if item else 0,
                     flush=True,
                 )
-        pairs = [
-            (i, j)
-            for j in range(len(seq))
-            for i in range(j)
-            if j - i <= 4 or (j - i) % 19 == 0 or i % 31 == 0
-        ]
-        good = [v for v in pool.map(lambda p: links(seq, p), pairs) if v is not None]
+        link_frames(seq, frames, dst, pool)
+
+
+def link_frames(seq, frames, dst, pool):
+    pairs = [
+        (i, j)
+        for j in range(len(seq))
+        for i in range(j)
+        if j - i <= 4 or (j - i) % 19 == 0 or i % 31 == 0
+    ]
+    good = [v for v in pool.map(lambda p: links(seq, p), pairs) if v is not None]
     e = np.vstack(good) if good else np.empty((0, 8))
     print(
         len(good), "links", len(e), "pairs", len(np.unique(e[:, :2])), "linked frames"

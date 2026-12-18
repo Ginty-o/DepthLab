@@ -106,9 +106,8 @@ impl Progress {
                     self.label = label.trim().to_owned();
                 }
             }
-            // Relative stage weights from the E154 single-take replay. Fusion is
-            // considerably longer than the verification and linking steps.
-            let percent = [0, 1, 13, 17, 30, 43, 45, 47, 90, 95, 99][self.stage - 2];
+            // E158 GPU replay. Input decoding and surface fusion dominate.
+            let percent = [0, 1, 39, 55, 57, 70, 72, 77, 80, 96, 99][self.stage - 2];
             ratio = percent as f32 / 100.;
             if percent >= 13 {
                 remaining = estimate(d.elapsed().as_secs_f32(), percent, 100);

@@ -130,14 +130,14 @@ def links(seq, pair):
     )
 
 
-def run(folder, trace, out):
+def run(folder, trace, out, *, workers=5):
     rows = load_trace(trace)
     poses = {(int(r["id"]), int(r["tick"])): r for r in rows}
     items = load_trace(folder / "frames.csv")
     ids = np.array([int(r["id"]) for r in items])
     if len(ids) < 5 or np.any(np.diff(ids) <= 0):
         raise ValueError("expected ordered synchronized frames")
-    with ThreadPoolExecutor(5) as pool:
+    with ThreadPoolExecutor(workers) as pool:
         seq = list(pool.map(lambda r: features(folder, r, poses), items))
         print(
             "views",

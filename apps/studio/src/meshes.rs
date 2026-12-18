@@ -15,6 +15,7 @@ pub struct Viewer {
     counterpart: Option<PathBuf>,
     error: String,
     title: String,
+    info: super::detail::Info,
     job: Option<thread::JoinHandle<Result<(PathBuf, Scene), String>>>,
 }
 fn companion(path: &Path) -> Option<PathBuf> {
@@ -56,6 +57,12 @@ impl Viewer {
         if let Some((_, prev)) = &self.paired {
             prev.copy_view(&mut scene);
         }
+        let dir = if p.file_name().is_some_and(|v| v == "scene.ply") {
+            p.parent().unwrap_or(Path::new("")).to_owned()
+        } else {
+            p.with_extension("detail")
+        };
+        self.info = super::detail::Info::load(&dir);
         self.title = super::layers::title(&p);
         self.loaded = Some((p, scene));
     }
@@ -90,6 +97,9 @@ impl Viewer {
         if !self.error.is_empty() {
             ui.colored_label(Color32::YELLOW, &self.error);
         }
+        if let Some(note) = &self.info.partial {
+            ui.colored_label(Color32::YELLOW, note);
+        }
         if let Some(next) = self.counterpart.clone() {
             let detail = next.file_name().is_some_and(|f| f == "scene.ply");
             let old = !detail;
@@ -97,7 +107,7 @@ impl Viewer {
             ui.add_enabled_ui(self.job.is_none(), |ui| {
                 ui.horizontal(|ui| {
                     ui.selectable_value(&mut show, false, "Standard");
-                    ui.selectable_value(&mut show, true, "Full detail");
+                    ui.selectable_value(&mut show, true, self.info.caption());
                     ui.small("Same viewpoint. Each version has its own edits.");
                 })
             });

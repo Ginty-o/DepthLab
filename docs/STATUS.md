@@ -1,6 +1,12 @@
 # Handoff · 2026-12-18
 
-## Current handoff - E157
+## Current handoff - E158
+
+Read [GPU detail](dense-stereo.md) and [E158](experiments.md) before comparing results. Build and restart Studio after saving edits. Older executables do not expose the new worker commands. Offline replay now overlaps stages for a single markerless Rapid take. Detail stereo correspondence runs on the GPU under Rust. Python still drives the overall finish, feature links and alignment. A dominant tracked interval can produce **Partial detail**. Watch the actual pitch and coverage when comparing meshes. Both standard output and original recording are retained.
+
+One prior failed finish has a separate recovered layer beside it in the private project. It shares the recording, and the original failure remains in history. Two real replays and synthetic checks used no scanner commands. The next useful performance work is profile-guided input decoding and surface integration. Validate both geometric bias and coverage on independent measured targets before making precision claims.
+
+## Previous handoff - E157
 
 [Studio](studio.md) and [Home](home.md) describe the shipping project workflow. Earlier scan lists, diagnostic screens, timed presets and guided test sweeps have been superseded. Open a named project and choose New IR scan. Use the physical key when Ready. Stop to save and build. Scanner sound alerts default on. Fixed markers require a surveyed layout of 5 to 16 centers, at least five matched. See [experiments](experiments.md) for E157 offline replay and UI verification. Live USB remains untested in this revision. Preserve prior Studio sessions with unsaved work. Multiple instances block device use.
 

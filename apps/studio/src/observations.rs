@@ -14,6 +14,50 @@ use std::{
     path::Path,
 };
 pub fn run(root: &Path, take: &Path, poses: &Path, out: &Path, with_motion: bool) -> Result<()> {
+    collect(root, take, poses, out, with_motion, None)
+}
+
+type Packet = (super::live::Pair, Pose);
+
+/// Decode the recording once. A short bounded queue overlaps rectification
+/// with motion and color extraction without retaining a second copy of a take.
+pub fn detail_inputs(
+    root: &Path,
+    take: &Path,
+    poses: &Path,
+    out: &Path,
+    rays: &Path,
+) -> Result<()> {
+    let model = super::depth::model(root)?;
+    let (tx, rx) = std::sync::mpsc::sync_channel::<Packet>(4);
+    std::thread::scope(|scope| {
+        let worker = scope.spawn(move || {
+            let job = || -> Result<()> {
+                let mut writer = super::rays::Writer::new(&model, rays)?;
+                for (pair, pose) in rx {
+                    writer.add(&model, &pair, pose)?;
+                }
+                writer.finish()
+            };
+            job().map_err(|e| e.to_string())
+        });
+        let result = collect(root, take, poses, out, true, Some(tx));
+        let written = worker.join().map_err(|_| "Stereo input worker stopped")?;
+        result?;
+        written?;
+        Ok(())
+    })
+}
+
+fn collect(
+    root: &Path,
+    take: &Path,
+    poses: &Path,
+    out: &Path,
+    with_motion: bool,
+    dense: Option<std::sync::mpsc::SyncSender<Packet>>,
+) -> Result<()> {
+    let mut seen = 0usize;
     let m = super::depth::model(root)?;
     let mut gpu = Preview::detailed()?;
     let csv = std::fs::read_to_string(poses)?;
@@ -49,7 +93,10 @@ pub fn run(root: &Path, take: &Path, poses: &Path, out: &Path, with_motion: bool
             }
             if let Some(p) = pairs.accept(f)? {
                 let row = rows.next().ok_or("short poses")?;
-                super::fine::row(row, p.left.id, p.left.tick)?;
+                let pose = super::fine::row(row, p.left.id, p.left.tick)?;
+                if dense.is_some() && pose.is_none() {
+                    return Ok(());
+                }
                 if let Some(id) = row.split(',').nth(16).filter(|v| !v.is_empty())
                     && row.split(',').nth(3) != Some("control")
                 {
@@ -69,6 +116,19 @@ pub fn run(root: &Path, take: &Path, poses: &Path, out: &Path, with_motion: bool
                     }
                     file.flush()?;
                     links.push((p.left.id, t, id));
+                }
+                if let (Some(tx), Some(pose)) = (&dense, pose) {
+                    seen += 1;
+                    if (seen - 1).is_multiple_of(12) {
+                        if out
+                            .parent()
+                            .is_some_and(|dir| dir.join("cancel.request").exists())
+                        {
+                            return Err("Detail cancelled".into());
+                        }
+                        tx.send((p, pose))
+                            .map_err(|_| "Cannot write rectified stereo input")?;
+                    }
                 }
             }
         }

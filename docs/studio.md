@@ -1,6 +1,6 @@
 # DepthLab Studio · Acquisition and review
 
-## E157 / From project to mesh
+## E158 / From project to mesh
 
 Build from the repository with `cargo build --release --workspace --locked`. Launch `target/release/depthlab-studio.exe`. Only one Studio instance can use the scanner. The CLI remains the default Cargo target.
 
@@ -9,11 +9,11 @@ Build from the repository with `cargo build --release --workspace --locked`. Lau
 3. **Prepare scanner.** Close EXStar and other Studio instances. Use SuperSpeed USB. Stay behind the scanner with the target steady, the light path and reflections clear and vents open. Confirm readiness. Wait for **Ready** and tap the center Scan button within 30 seconds. This is a start window. Capture has no duration limit. Cancel while waiting if the scene changes.
 4. **Scan.** Move slowly with overlapping views. The time shown is elapsed. The scanner chirp signals stable tracking or recovery. A lower sound signals sustained loss. Bring the last tracked view back into sight. Keep five or more fixed markers in view when using that mode. Scanner sound alerts default on. Tap the physical or on-screen + and minus buttons to step stereo exposure through Low, Medium and High. Release between presses.
 5. **Finish.** Tap Scan again, click **Stop and build mesh** or press Space. Esc during capture also requests a stop and save. Monitor until both lights are off. Power off the scanner if illumination remains on. Storage and device checks can stop acquisition early. A disk-reserve stop prioritizes saving. Let processing finish or use the available cancellation control before leaving.
-6. **Review.** The live 1.5 mm preview is for positioning. Studio builds a standard mesh first (1 mm for a new scan). Eligible single markerless takes then run full detail automatically. This requires the local [detail dependencies](d39-40.md), color, IMU, verified motion and overlap, at most 7,200 pose rows and scratch space. Recording can run longer. If detail fails, the saved standard mesh remains available. Marker modes currently build standard only. Voxel spacing describes the grid. See [D41](d41.md) for accuracy evidence.
+6. **Review.** The live 1.5 mm preview is for positioning. Studio builds a standard mesh first (1 mm for a new scan). Eligible single markerless takes then run the [GPU detail pass](dense-stereo.md) automatically. This requires a hardware compute adapter, the local [detail dependencies](d39-40.md), color, IMU, verified motion and overlap, at most 7,200 pose rows and scratch space. Recording can run longer. If detail fails, the saved standard mesh remains available. Marker modes currently build standard only. Voxel spacing describes the grid. See [D41](d41.md) for accuracy evidence.
 
 ### Working with the surface
 
-Open **View mesh** on the matching scan. If both versions exist, compare **Standard** and **Full detail** (0.38 mm) from the same viewpoint. Each keeps its own edits. The viewer accepts up to 4 million vertices and 8 million triangles.
+Open **View mesh** on the matching scan. If both versions exist, compare **Standard** and **Full detail** or **Partial detail** from the same viewpoint. Partial results identify the tracked interval used. Standard includes all accepted poses. The detail pass starts at 0.38 mm and retries at 0.48 or 0.60 mm only when the surface exceeds capacity. Check the displayed pitch. Each keeps its own edits. The viewer accepts up to 4 million vertices and 8 million triangles.
 
 - **Orbit** with a drag, pan with right drag, zoom with the wheel. **Front** or F resets the view. **Appearance** controls shading, lighting and wireframe.
 - **Trim** by clicking a connected part or dragging a box through all layers. Shift adds and Ctrl subtracts. Inspect with **Frame selection**, then **Keep only** or **Remove selected**. Undo and redo work in memory.
