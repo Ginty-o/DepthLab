@@ -12,3 +12,5 @@ zune-jpeg = "0.5.15"
 depthlab-stereo = {path="../../crates/stereo"}
 depthlab-calibration={path="../../crates/calibration"}
 png="0.18.1"
+bytemuck="1.25"
+nalgebra={version="0.34",default-features=false,features=["std"]}

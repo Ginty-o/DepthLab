@@ -126,6 +126,8 @@ struct Stats {
     corrected: usize,
     conflicts: usize,
     camera: Option<eframe::egui::ColorImage>,
+    sensor_frames: [Option<super::sensors::Sample>; 3],
+    show_sensors: bool,
     preview: Option<Arc<super::project::PreviewState>>,
     dense_preview: bool,
     keep_preview: bool,
@@ -142,7 +144,10 @@ struct Stats {
     cue_lost: bool,
 
     building: bool,
+    started: Option<Instant>,
+    started_detail: Option<Instant>,
     standard_progress: Option<(usize, usize, usize)>,
+    mesh_failed: bool,
     detail_building: bool,
     detail_surface: Option<super::viewport::Scene>,
     detail_requested: bool,
@@ -804,11 +809,26 @@ fn run(
     let mut arrival_start = None;
     let recorded = paced && stats.lock().unwrap().recorded;
     let burst = paced && stats.lock().unwrap().burst;
+    let show_sensors = stats.lock().unwrap().show_sensors;
     let mut submit = |f: Frame<'_>| -> Result<()> {
         if f.channel == 2 {
             monitor.color(f.ticks, f.packet);
+            if show_sensors && let Some(luma) = f.packet.get(64..64 + 1920 * 1200) {
+                let data = super::sensors::Sample::from_plane(luma, 1920);
+                if let Ok(mut s) = stats.try_lock() {
+                    s.sensor_frames[2] = data;
+                }
+            }
         }
         if let Some(mut pair) = p.accept(f)? {
+            if show_sensors && pair.ordinal.is_multiple_of(8) {
+                let [l, r] = [&pair.left, &pair.right]
+                    .map(|p| super::sensors::Sample::from_plane(&p.data, 1536));
+                if let Ok(mut s) = stats.try_lock() {
+                    s.sensor_frames[0] = l;
+                    s.sensor_frames[1] = r;
+                }
+            }
             if !paced && c.active_ir.load(std::sync::atomic::Ordering::Acquire) {
                 c.exposure
                     .observe(&pair.left.data, &pair.right.data, p.count as u64);
@@ -1344,6 +1364,7 @@ fn detail_guides_are_bounded() {
 }
 pub struct Options {
     pub detail: bool,
+    pub playback_only: bool,
     pub dir: PathBuf,
     pub key: bool,
     pub feedback: bool,
@@ -1355,6 +1376,7 @@ pub struct Live {
     crop: Option<super::fine_panel::Panel>,
     fused: Option<super::viewport::Scene>,
     inset: Option<eframe::egui::TextureHandle>,
+    sensors: super::sensors::Panel,
     use_fused: bool,
     corrected: Option<super::viewport::Scene>,
     show_corrected: bool,
@@ -1368,11 +1390,109 @@ pub struct Live {
     status: String,
     source: String,
     dest: PathBuf,
-    progress: Option<(Instant, Instant, usize, String)>,
+    progress: Option<super::processing::Progress>,
+    requests: super::processing::Requests,
+    since: Instant,
+    failed: bool,
+    offline: bool,
     other_mesh: Option<super::viewport::Scene>,
     showing_detail: bool,
 }
+fn phase(
+    control: &DepthControl,
+    stats: &Stats,
+    requests: &super::processing::Requests,
+    running: bool,
+    offline: bool,
+    failed: bool,
+) -> &'static str {
+    use std::sync::atomic::Ordering::Acquire;
+    if !running {
+        if requests.cancelled() && failed {
+            return "Cancelled";
+        }
+        if failed {
+            return "Check log";
+        }
+        if control.stopped() {
+            return "Cancelled";
+        }
+        if control.paused() && stats.project.is_some() && !stats.building {
+            return "Paused";
+        }
+        return "Complete";
+    }
+    if stats.building {
+        return if requests.cancelled() {
+            "Cancelling"
+        } else {
+            "Processing"
+        };
+    }
+    if offline {
+        return "Replay";
+    }
+    if control.stage.load(Acquire) == 5 || control.paused() || control.stopped() {
+        return "Stopping";
+    }
+    if control.armed.load(Acquire) {
+        return "Ready";
+    }
+    if control.active_ir.load(Acquire) && !control.preview_only.load(Acquire) {
+        return "Scanning";
+    }
+    if control.stage.load(Acquire) == 4 {
+        return "Preview";
+    }
+    "Preparing"
+}
 impl Live {
+    pub fn source_label(&self) -> &str {
+        &self.source
+    }
+    pub fn running(&self) -> bool {
+        self.job.is_some()
+    }
+    pub fn can_browse(&self) -> bool {
+        !self.running() || self.stats.lock().unwrap().building
+    }
+    pub fn poll(&mut self) {
+        if self.job.as_ref().is_some_and(|j| j.is_finished()) {
+            let result = self.job.take().unwrap().join();
+            self.failed = !matches!(result, Ok(Ok(_))) || self.stats.lock().unwrap().mesh_failed;
+            self.status = match result {
+                Ok(Ok(v)) => v,
+                Ok(Err(e)) => format!("{} failed / {e}", self.source),
+                Err(_) => "Worker stopped unexpectedly. Check device before retry.".into(),
+            };
+            if self.dest.with_extension("dlproj").is_file() {
+                use std::io::Write;
+                if let Ok(mut f) =
+                    std::fs::File::create_new(self.dest.with_extension("history.txt"))
+                {
+                    let _ = writeln!(
+                        f,
+                        "{} / {} / {} s\n{}",
+                        self.state(),
+                        self.source,
+                        self.since.elapsed().as_secs(),
+                        self.status
+                    );
+                }
+            }
+        }
+    }
+    pub fn state(&self) -> &'static str {
+        let state = self.stats.lock().unwrap();
+        phase(
+            &self.control,
+            &state,
+            &self.requests,
+            self.running(),
+            self.offline,
+            self.failed,
+        )
+    }
     pub fn project(&self) -> Option<super::project::Project> {
         self.stats.lock().unwrap().project.clone()
     }
@@ -1396,6 +1516,7 @@ impl Live {
             sweep,
             project,
             Options {
+                playback_only: false,
                 detail: false,
                 key,
                 feedback,
@@ -1411,6 +1532,7 @@ impl Live {
         sweep: bool,
         mut project: super::project::Project,
         Options {
+            playback_only,
             detail,
             key,
             feedback,
@@ -1433,6 +1555,7 @@ impl Live {
             _ => 0,
         };
         let title = match &source {
+            Source::Replay(p) if project.takes.contains(p) => "Offline rebuild".into(),
             Source::Replay(_) => "Depth replay".to_owned(),
             Source::Usb(DepthMode::RapidFill(_)) => "USB · IR + white".into(),
             Source::Usb(DepthMode::RapidShort) => "USB · 40 fps IR · 650".into(),
@@ -1453,6 +1576,7 @@ impl Live {
         {
             let mut s = stats.lock().unwrap();
             s.detail_requested = detail;
+            s.show_sensors = true;
             s.hybrid = project.hybrid;
             s.recovery_experiment = project.recovery && !project.hybrid;
             s.auto = project.auto;
@@ -1480,6 +1604,8 @@ impl Live {
             _ => dest.with_extension("dlfr"),
         };
         let replay = matches!(source, Source::Replay(_));
+        let requests = super::processing::Requests::default();
+        let r = requests.clone();
         let job = thread::spawn(move || {
             let finish_only = replay && project.takes.contains(&path);
             let mut result = if finish_only {
@@ -1507,14 +1633,23 @@ impl Live {
             if lead && c.preview_only.load(std::sync::atomic::Ordering::Acquire) && !c.stopped() {
                 return Ok(format!("{result} · preview saved, no mapping requested"));
             }
+            if replay && playback_only {
+                return Ok(result);
+            }
             if (rapid || replay) && !c.stopped() && path.exists() {
                 let full = detail
+                    && !r.pause.load(std::sync::atomic::Ordering::Acquire)
                     && (rapid || finish_only)
                     && !project.hybrid
                     && !project.auto
                     && !c.disk_stop.load(std::sync::atomic::Ordering::Acquire)
                     && (project.takes.is_empty() || (finish_only && project.takes.len() == 1));
-                s.lock().unwrap().building = !c.paused() || full;
+                {
+                    let mut state = s.lock().unwrap();
+                    state.building = !c.paused() || full;
+                    state.started = Some(Instant::now());
+                    state.detail_requested = full;
+                }
                 if !project.takes.contains(&path) {
                     project.add(&path).map_err(|e| e.to_string())?;
                     project.preview = s.lock().unwrap().preview.take();
@@ -1534,19 +1669,25 @@ impl Live {
                 }
                 match super::scan::build_project(&root, &project, &dest_mesh, |take, n, total| {
                     s.lock().unwrap().standard_progress = Some((take, n, total));
+                    r.checkpoint()
                 }) {
                     Ok((msg, pts)) => {
                         result.push_str(&format!(" / {msg}"));
                         s.lock().unwrap().surface = Some(pts);
                         if full {
-                            s.lock().unwrap().detail_building = true;
+                            {
+                                let mut state = s.lock().unwrap();
+                                state.detail_building = true;
+                                state.started_detail = Some(Instant::now());
+                            }
                             let out = dest_mesh.with_extension("detail");
-                            match super::detail::finish(
+                            match super::detail::controlled(
                                 &root,
                                 &path,
                                 &dest_mesh.with_extension("poses.csv"),
                                 &out,
                                 0.38,
+                                &r.cancel,
                             ) {
                                 Ok(mesh) => {
                                     let mut scene = super::scan::render(mesh);
@@ -1565,12 +1706,16 @@ impl Live {
                                     ));
                                 }
                                 Err(e) => {
+                                    s.lock().unwrap().mesh_failed = true;
                                     result.push_str(&format!(" / Standard mesh retained. {e}"))
                                 }
                             }
                         }
                     }
-                    Err(e) => result.push_str(&format!(" / mesh error {e}")),
+                    Err(e) => {
+                        s.lock().unwrap().mesh_failed = true;
+                        result.push_str(&format!(" / mesh error {e}"));
+                    }
                 }
             }
             Ok(result)
@@ -1583,9 +1728,14 @@ impl Live {
             crop: None,
             fused: None,
             inset: None,
+            sensors: Default::default(),
             limit,
             sweep,
             progress: None,
+            requests,
+            since: Instant::now(),
+            failed: false,
+            offline: replay,
             other_mesh: None,
             showing_detail: false,
             detail_guide: DetailGuide::Standard,
@@ -1606,13 +1756,7 @@ impl Live {
             return false;
         }
         use eframe::egui::*;
-        if self.job.as_ref().is_some_and(|j| j.is_finished()) {
-            self.status = match self.job.take().unwrap().join() {
-                Ok(Ok(v)) => v,
-                Ok(Err(e)) => format!("Preview failed · {e}"),
-                Err(_) => "Preview failed · check device before retry".into(),
-            };
-        }
+        self.poll();
         self.control.heartbeat();
         let active = self.job.is_some();
         let closing = ui.input(|i| i.viewport().close_requested());
@@ -1630,55 +1774,18 @@ impl Live {
             )
         };
         if active && building {
-            let now = Instant::now();
-            let (start, poll, stage, label) = self
-                .progress
-                .get_or_insert_with(|| (now, now, 1, "Building standard mesh".into()));
-            if !detail && let Some((take, n, total)) = self.stats.lock().unwrap().standard_progress
-            {
-                *label = match (take, total) {
-                    (0, _) => "Extracting and saving the standard mesh".into(),
-                    (_, 0) => format!("Checking take {take}"),
-                    _ => format!("Standard mesh / take {take} / {n} of {total} pairs"),
-                };
-            }
-            if detail && *stage == 1 {
-                *stage = 2;
-                *label = "Checking recording".into();
-            }
-            if detail && now >= *poll {
-                *poll = now + Duration::from_millis(400);
-                if let Ok(text) =
-                    std::fs::read_to_string(self.dest.with_extension("detail").join("stage.txt"))
-                    && let Some((n, name)) = text.split_once(' ')
-                    && let Ok(n @ 2..=12) = n.parse::<usize>()
-                {
-                    *stage = n;
-                    *label = name.into();
-                }
-            }
-            ui.horizontal(|ui| {
-                ui.spinner();
-                ui.strong(label.as_str());
-                if requested {
-                    ui.label(format!("Step {stage} of 12"));
-                }
-                let secs = start.elapsed().as_secs();
-                ui.label(format!("{}m {:02}s", secs / 60, secs % 60));
-                if detail {
-                    ui.colored_label(super::MINT, "Standard mesh saved");
-                }
-            });
-            if requested {
-                ui.add(
-                    ProgressBar::new((*stage - 1) as f32 / 12.)
-                        .fill(super::MINT)
-                        .desired_height(4.),
-                );
-            }
+            let (standard, start, started_detail) = {
+                let s = self.stats.lock().unwrap();
+                (s.standard_progress, s.started, s.started_detail)
+            };
+            let progress = self.progress.get_or_insert_with(Default::default);
+            progress.set_times(start, started_detail);
+            progress.ui(ui, &self.dest, &self.requests, detail, requested, standard);
         }
         ui.horizontal_wrapped(|ui| {
-            ui.heading(&self.source);
+            if !building || !active {
+                ui.heading(&self.source);
+            }
             if active {
                 ui.ctx().request_repaint_after(Duration::from_millis(15));
                 if !building
@@ -1687,7 +1794,13 @@ impl Live {
                         .stage
                         .load(std::sync::atomic::Ordering::Acquire)
                         != 5
-                    && (ui.button("Cancel take · Esc").clicked()
+                    && (ui
+                        .button(if self.offline {
+                            "End replay / Esc"
+                        } else {
+                            "Cancel take / Esc"
+                        })
+                        .clicked()
                         || closing
                         || ui.input(|i| i.key_pressed(Key::Escape)))
                 {
@@ -1846,6 +1959,13 @@ impl Live {
                 .start_mapping
                 .store(true, std::sync::atomic::Ordering::Release);
         }
+        ui.horizontal_wrapped(|ui|{
+        if active && !preview && !building && !settling && !self.control.paused()
+            && self.control.active_ir.load(std::sync::atomic::Ordering::Acquire)
+            && ui.button("Pause for another take").on_hover_text("Stop lights and save now. Resume or finish from the project. Multiple takes use standard reconstruction.").clicked(){
+                self.requests.pause.store(true,std::sync::atomic::Ordering::Release);
+                self.control.pause();
+        }
         if active
             && !preview
             && self
@@ -1864,6 +1984,7 @@ impl Live {
         {
             self.control.pause();
         }
+        });
         if active
             && !building
             && !settling
@@ -1906,7 +2027,9 @@ impl Live {
             };
             ui.label(RichText::new(cue).size(22.).strong().color(super::MINT));
         }
-        ui.label(label);
+        if !building {
+            ui.label(label);
+        }
         let tracking = self.stats.lock().unwrap().tracking.clone();
         if active
             && !preparing
@@ -1916,7 +2039,16 @@ impl Live {
         {
             ui.label(tracking);
         }
-        if !self.status.is_empty() {
+        if !self.status.is_empty() && self.requests.cancelled() && self.failed {
+            ui.colored_label(
+                Color32::YELLOW,
+                if self.dest.with_extension("ply").is_file() {
+                    "Rebuild cancelled. Standard mesh retained."
+                } else {
+                    "Rebuild cancelled. Recording and project retained."
+                },
+            );
+        } else if !self.status.is_empty() {
             if self.scene.as_ref().is_some_and(|s| !s.faces.is_empty()) {
                 if self.status.contains("Standard mesh retained") {
                     ui.colored_label(
@@ -2033,12 +2165,22 @@ impl Live {
                 "Live preview  /  2.5 mm voxels"
             });
         }
-        if !final_mesh && (track.locked > 0 || self.inset.is_some()) {
-            ui.horizontal(|ui| {
-                track.draw(ui);
-                if let Some(tex) = &self.inset {
-                    ui.image((tex.id(), vec2(138., 114.)));
-                }
+        ui.horizontal_top(|ui| {
+        if !final_mesh && (track.locked > 0 || self.inset.is_some() || (active&&!building&&!preparing&&!settling)) {
+            ui.vertical(|ui|{
+            ui.set_width(216.);
+            ScrollArea::vertical().id_salt("instruments").show(ui,|ui|{
+            ui.set_width(208.);
+            ui.spacing_mut().item_spacing=vec2(6.,5.);
+            if active&&!building{
+            let (samples, far) = {
+                let mut s = self.stats.lock().unwrap();
+                (std::mem::take(&mut s.sensor_frames), s.far)
+            };
+            self.sensors.update(ui.ctx(), samples);
+            self.sensors.ui(ui, z, far);
+            ui.separator();}
+            if track.locked>0||self.inset.is_some(){
                 ui.vertical(|ui| {
                     ui.strong(if track.valid {
                         "Last accepted pose"
@@ -2066,7 +2208,7 @@ impl Live {
                     }
                     let summary = self.stats.lock().unwrap().quality.clone();
                     if summary.is_empty() {
-                        ui.small("Gold arrow = camera · inset = live depth");
+                        ui.small("Depth and camera path");
                     } else {
                         let color = if summary.contains("paused") || summary.contains("no lock") {
                             Color32::LIGHT_RED
@@ -2095,11 +2237,9 @@ impl Live {
                                 format!("Map agreement {:.0}% of {total} samples", 100. * score),
                             )
                         };
-                        ui.add(
-                            eframe::egui::ProgressBar::new(if total < 160 { 0. } else { score })
-                                .fill(color)
-                                .text(format!("{label} · {withheld} views withheld")),
-                        );
+                        ui.small(label);
+                        ui.add(ProgressBar::new(if total<160{0.}else{score}).desired_height(4.).fill(color));
+                        ui.small(format!("{withheld} views withheld"));
                     }
                     if !final_mesh && self.fused.is_some() {
                         ui.checkbox(&mut self.use_fused, "Live fused mesh");
@@ -2113,9 +2253,14 @@ impl Live {
                     if let Some(e) = err {
                         ui.colored_label(Color32::YELLOW, e);
                     }
+                    if let Some(tex)=&self.inset{ui.image((tex.id(),vec2(192.,158.)));}
+                    track.draw(ui);
                 });
-            });
+            }
+            });});
+            ui.separator();
         }
+        ui.vertical(|ui|{
         if !active
             && final_mesh
             && let Some(project) = self.project()
@@ -2204,12 +2349,26 @@ impl Live {
                 );
             }
             let start = Instant::now();
-            scene.ui(ui, &self.dest.with_extension(format!("{id}.ply")));
+            if final_mesh {
+                let path = if self.showing_detail {
+                    self.dest.with_extension("detail").join("scene.ply")
+                } else {
+                    self.dest.with_extension("ply")
+                };
+                scene.inspect(ui, &path);
+            } else {
+                scene.ui(ui, &self.dest.with_extension(format!("{id}.ply")));
+            }
             let elapsed = start.elapsed();
             if active && let Ok(mut s) = self.stats.try_lock() {
                 s.ui_time += elapsed;
                 s.ui_calls += 1;
             }
+        } else if building && active {
+            ui.add_space(26.);
+            ui.heading("Rebuilding from the recording");
+            ui.label("You can review saved surfaces in Meshes or Library while this runs.");
+            ui.small("Return to Scan for progress and cancellation.");
         } else if preparing || settling {
             ui.spinner();
         } else if held || !active {
@@ -2226,6 +2385,8 @@ impl Live {
             ui.spinner();
             ui.label("Preparing GPU and waiting for synchronized frames…");
         }
+        });
+        });
         back
     }
 }
@@ -2238,6 +2399,34 @@ impl Drop for Live {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn phases_do_not_report_ready_during_stop_or_processing() {
+        use std::sync::atomic::Ordering::Release;
+        let c = DepthControl::default();
+        let mut s = Stats::default();
+        let r = super::super::processing::Requests::default();
+        let state = |stats: &Stats, running| phase(&c, stats, &r, running, false, false);
+        assert_eq!(state(&s, true), "Preparing");
+        c.armed.store(true, Release);
+        assert_eq!(state(&s, true), "Ready");
+        c.armed.store(false, Release);
+        c.stage.store(4, Release);
+        c.active_ir.store(true, Release);
+        c.preview_only.store(true, Release);
+        assert_eq!(state(&s, true), "Preview");
+        c.preview_only.store(false, Release);
+        assert_eq!(state(&s, true), "Scanning");
+        c.pause();
+        assert_eq!(state(&s, true), "Stopping");
+        s.project = Some(Default::default());
+        assert_eq!(state(&s, false), "Paused");
+        s.building = true;
+        assert_eq!(state(&s, true), "Processing");
+        assert_eq!(state(&s, false), "Complete");
+        r.cancel.store(true, Release);
+        assert_eq!(state(&s, true), "Cancelling");
+        assert_eq!(phase(&c, &s, &r, false, false, true), "Cancelled");
+    }
     #[test]
     fn timed_tail_retains_buffered_depth() {
         use std::sync::atomic::Ordering::Release;

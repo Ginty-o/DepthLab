@@ -1,0 +1,680 @@
+//! Review tools share one camera matrix, geometry and edit history per surface.
+use super::{
+    MINT, MUTED,
+    geometry_tools::{self as t, Measure, REMOVED, SELECTED, V},
+    mesh_gpu::{Buffers, Device, Draw},
+    viewport::Scene,
+};
+use eframe::egui::*;
+use nalgebra::{Matrix4, Rotation3};
+use std::{path::Path, sync::Arc};
+
+pub struct Geometry {
+    pub vertices: Vec<[f32; 6]>,
+    pub faces: Vec<[u32; 3]>,
+}
+impl Geometry {
+    pub fn at(&self, i: u32) -> V {
+        V::from_column_slice(&self.vertices[i as usize][..3])
+    }
+    #[cfg(test)]
+    pub fn fixture() -> Self {
+        let mut vertices = Vec::new();
+        for z in [-0.5, 0.5] {
+            for [x, y] in [[-0.8, -0.8], [0.8, -0.8], [0., 0.8]] {
+                vertices.push([x, y, z, 0., 0., 1.]);
+            }
+        }
+        Self {
+            vertices,
+            faces: vec![[0, 1, 2], [3, 4, 5]],
+        }
+    }
+}
+#[derive(Clone)]
+pub struct View {
+    center: V,
+    span: f32,
+    pan: Vec2,
+    zoom: f32,
+    pitch: f32,
+    yaw: f32,
+}
+impl View {
+    fn camera(&self, r: Rect, depth: f32) -> (Matrix4<f32>, Rotation3<f32>) {
+        let rot = self.rotation();
+        let k = 1.75 * self.zoom * r.width().min(r.height() * 1.45) / self.span;
+        let mut m =
+            Matrix4::new_nonuniform_scaling(&V::new(-k / r.width(), k / r.height(), 1. / depth))
+                * rot.to_homogeneous()
+                * Matrix4::new_translation(&-self.center);
+        m[(0, 3)] += self.pan.x * 2. / r.width();
+        m[(1, 3)] -= self.pan.y * 2. / r.height();
+        (m, rot)
+    }
+    fn rotation(&self) -> Rotation3<f32> {
+        Rotation3::from_axis_angle(&V::x_axis(), self.pitch)
+            * Rotation3::from_axis_angle(&V::y_axis(), self.yaw)
+    }
+    fn fit(&mut self, lo: V, hi: V) {
+        self.center = (lo + hi) * 0.5;
+        let extent = self.rotation().matrix().abs() * (hi - lo);
+        self.span = extent.x.max(extent.y * 1.45).max(0.01);
+        self.pan = Vec2::ZERO;
+        self.zoom = 1.;
+    }
+    fn orientation(&self) -> &'static str {
+        let facing = self.rotation()[(2, 2)];
+        if facing < -0.08 {
+            "Back view"
+        } else if facing > 0.08 {
+            "Front view"
+        } else {
+            "Edge view"
+        }
+    }
+    fn orbit(&mut self, delta: Vec2) {
+        self.yaw += delta.x * 0.008;
+        self.pitch = (self.pitch - delta.y * 0.008)
+            .clamp(-std::f32::consts::FRAC_PI_2, std::f32::consts::FRAC_PI_2);
+    }
+    fn wheel(&mut self, offset: Vec2, delta: f32) {
+        let scale = (self.zoom * (delta * 0.0025).exp()).clamp(0.05, 200.);
+        self.pan = offset + (self.pan - offset) * (scale / self.zoom);
+        self.zoom = scale;
+    }
+}
+#[derive(PartialEq, Eq, Clone, Copy)]
+enum Tool {
+    Orbit,
+    Select,
+    Measure,
+    Section,
+}
+pub struct Bench {
+    pub view: View,
+    g: Arc<Geometry>,
+    buf: Arc<Buffers>,
+    history: t::History,
+    min: V,
+    max: V,
+    tool: Tool,
+    material: i32,
+    light: f32,
+    wire: bool,
+    drag: Option<Pos2>,
+    picks: Vec<V>,
+    step: Option<depthlab_stereo::metrology::Step>,
+    nominal: f64,
+    measure: Measure,
+    export: super::mesh_export::Export,
+    axis: usize,
+    level: f32,
+    lines: Arc<Vec<[V; 2]>>,
+    slice: Option<(usize, f32)>,
+    notice: String,
+}
+impl Bench {
+    pub fn new(scene: &Scene) -> Self {
+        let mut min = V::repeat(f32::MAX);
+        let mut max = V::repeat(f32::MIN);
+        let vertices = scene
+            .points
+            .iter()
+            .enumerate()
+            .map(|(i, p)| {
+                let [x, y, z] = p.xyz;
+                let point = V::from(p.xyz);
+                min = min.inf(&point);
+                max = max.sup(&point);
+                let [a, b, c] = scene.normals.get(i).copied().unwrap_or([0., 0., 1.]);
+                [x, y, z, a, b, c]
+            })
+            .collect();
+        let g = Arc::new(Geometry {
+            vertices,
+            faces: scene.faces.iter().map(|f| f.map(|k| k as u32)).collect(),
+        });
+        let home = View {
+            center: (min + max) * 0.5,
+            span: (max.x - min.x).max((max.y - min.y) * 1.45).max(0.01),
+            pan: Vec2::ZERO,
+            zoom: 1.,
+            pitch: 0.,
+            yaw: 0.,
+        };
+        let buf = Arc::new(Buffers {
+            ordinary: g.faces.clone(),
+            selected: Vec::new(),
+        });
+        Self {
+            view: View {
+                center: V::from(scene.center),
+                span: scene.span.max(0.01),
+                ..home
+            },
+            level: scene.center[2],
+            history: t::History::new(g.faces.len()),
+            g,
+            buf,
+            min,
+            max,
+            tool: Tool::Orbit,
+            material: 0,
+            light: 125.,
+            wire: false,
+            drag: None,
+            picks: vec![],
+            step: None,
+            nominal: 0.,
+            measure: Measure::Distance,
+            export: Default::default(),
+            axis: 2,
+            lines: Default::default(),
+            slice: None,
+            notice: String::new(),
+        }
+    }
+    pub fn span_picks(&self) -> Option<[[f32; 3]; 2]> {
+        if self.measure != Measure::Distance {
+            return None;
+        }
+        let [a, b] = self.picks.as_slice() else {
+            return None;
+        };
+        Some([(*a).into(), (*b).into()])
+    }
+    fn changed(&mut self) {
+        let mut ids = Buffers::default();
+        for (&f, &s) in self.g.faces.iter().zip(self.history.states.iter()) {
+            match s {
+                SELECTED => ids.selected.push(f),
+                REMOVED => (),
+                _ => ids.ordinary.push(f),
+            }
+        }
+        self.buf = Arc::new(ids);
+        self.slice = None;
+        self.picks.clear();
+        self.step = None;
+        self.notice.clear();
+    }
+    fn flat_step(&self) -> Option<depthlab_stereo::metrology::Step> {
+        let [a, b] = self.span_picks()?;
+        // Restrict the fit to vertices still incident on retained triangles.
+        let mut visible = vec![false; self.g.vertices.len()];
+        for f in self.buf.ordinary.iter().chain(&self.buf.selected) {
+            for &i in f {
+                visible[i as usize] = true;
+            }
+        }
+        let pts: Vec<_> = visible
+            .into_iter()
+            .enumerate()
+            .filter_map(|(i, ok)| {
+                let p = self.g.at(i as u32);
+                (ok && (p - V::from(a))
+                    .norm_squared()
+                    .min((p - V::from(b)).norm_squared())
+                    < 25.01)
+                    .then(|| depthlab_stereo::Point {
+                        xyz: p.into(),
+                        intensity: 0,
+                        confidence: 1.,
+                    })
+            })
+            .collect();
+        depthlab_stereo::metrology::step(&pts, a, b, 5.)
+    }
+    fn edit(&mut self, ui: &mut Ui) {
+        let keys = ui.memory(|m| m.focused().is_none());
+        let n = self.buf.selected.len();
+        let rest = self.buf.ordinary.len();
+        let mut changed = false;
+        ui.horizontal_wrapped(|ui| {
+            ui.colored_label(MINT, format!("{n} selected"));
+            if ui.button("Invert").clicked() {
+                changed = self.history.apply(|_, s| 1 - s);
+            }
+            if ui.add_enabled(n > 0, Button::new("Clear")).clicked() {
+                changed = self.history.apply(|_, _| 0);
+            }
+            let delete = ui
+                .add_enabled(n > 0 && rest > 0, Button::new("Delete"))
+                .clicked()
+                || (keys && ui.input(|i| i.key_pressed(Key::Delete)));
+            if n > 0 && rest > 0 && delete {
+                changed = self
+                    .history
+                    .apply(|_, s| if s == SELECTED { REMOVED } else { 0 });
+            }
+            if ui
+                .add_enabled(n > 0 && rest > 0, Button::new("Keep only"))
+                .clicked()
+            {
+                changed = self
+                    .history
+                    .apply(|_, s| if s == SELECTED { 0 } else { REMOVED });
+            }
+            for (redo, enabled, title) in [
+                (false, self.history.undoable(), "Undo"),
+                (true, self.history.redoable(), "Redo"),
+            ] {
+                if ui.add_enabled(enabled, Button::new(title)).clicked()
+                    || ui.input(|i| {
+                        keys && i.modifiers.command
+                            && i.key_pressed(if redo { Key::Y } else { Key::Z })
+                    })
+                {
+                    changed |= self.history.step(redo);
+                }
+            }
+        });
+        if changed {
+            self.changed();
+        }
+        ui.small("Drag a box through all layers or click an island. Shift adds, Ctrl subtracts. Export before closing to keep edits.");
+    }
+    fn toolbar(&mut self, ui: &mut Ui, path: &Path) {
+        ui.horizontal_wrapped(|ui| {
+            for (tool, title) in [
+                (Tool::Orbit, "Orbit"),
+                (Tool::Select, "Trim"),
+                (Tool::Measure, "Measure"),
+                (Tool::Section, "Section"),
+            ] {
+                if ui.selectable_value(&mut self.tool, tool, title).changed() {
+                    self.drag = None;
+                    self.notice.clear();
+                }
+            }
+            ui.separator();
+            if ui
+                .button("Front")
+                .on_hover_text("Return to the upright front and fit the scene (F)")
+                .clicked()
+                || (ui.memory(|m| m.focused().is_none())
+                    && ui.input(|i| i.key_pressed(Key::F) && i.modifiers.is_none()))
+            {
+                self.view.yaw = 0.;
+                self.view.pitch = 0.;
+                self.view.fit(self.min, self.max);
+            }
+            let materials = ["Ice", "Clay", "Metal", "Depth", "Normals"];
+            ComboBox::from_id_salt("finish")
+                .width(83.)
+                .selected_text(materials[self.material as usize])
+                .show_ui(ui, |ui| {
+                    for (i, v) in materials.iter().enumerate() {
+                        ui.selectable_value(&mut self.material, i as i32, *v);
+                    }
+                });
+            ui.checkbox(&mut self.wire, "Wire");
+            if self.material < 3 {
+                ui.add(
+                    Slider::new(&mut self.light, 0.0..=360.)
+                        .text("Light")
+                        .show_value(false),
+                );
+            }
+            self.export.ui(
+                ui,
+                path,
+                &self.g,
+                &self.history.states,
+                &self.lines,
+                self.tool == Tool::Section,
+            );
+        });
+        match self.tool {
+            Tool::Select => self.edit(ui),
+            Tool::Measure => {
+                ui.horizontal_wrapped(|ui| {
+                    for m in [
+                        Measure::Distance,
+                        Measure::Diameter,
+                        Measure::Plane,
+                        Measure::Angle,
+                    ] {
+                        if ui
+                            .selectable_value(&mut self.measure, m, m.title())
+                            .changed()
+                        {
+                            self.picks.clear();self.step=None;
+                        }
+                    }
+                    if ui.button("Reset picks").clicked() {
+                        self.picks.clear();self.step=None;
+                    }
+                    if let Some(v) = self.measure.value(&self.picks) {
+                        ui.colored_label(
+                            MINT,
+                            format!(
+                                "{v:.3} {}",
+                                if self.measure == Measure::Angle {
+                                    "deg"
+                                } else {
+                                    "mm"
+                                }
+                            ),
+                        );
+                        if let Some(s)=&self.step{
+                            ui.label(format!("Step {:.3} mm   RMS {:.3}",s.height,s.rms)).on_hover_text(format!("5 mm patches, {} or more vertices, {:.2} deg apart. Normal spread {:.3} mm.",s.count,s.angle_deg,s.spread));
+                            ui.label("Reference");
+                            ui.add(DragValue::new(&mut self.nominal).speed(0.01).range(0.0..=10000.).suffix(" mm"));
+                            if self.nominal>0.{ui.label(format!("Error {:+.3} mm",s.height-self.nominal));}
+                        }
+                    } else if self.picks.len() == self.measure.count() {
+                        ui.colored_label(Color32::YELLOW, "Degenerate picks");
+                    } else {
+                        ui.small(self.measure.hint());
+                    }
+                });
+            }
+            Tool::Section => {
+                ui.horizontal_wrapped(|ui| {
+                    for (i, name) in ["X", "Y", "Z"].iter().enumerate() {
+                        if ui.selectable_value(&mut self.axis, i, *name).changed() {
+                            self.level = self.view.center[i];
+                        }
+                    }
+                    let k = self.axis;
+                    ui.add(
+                        Slider::new(&mut self.level, self.min[k]..=self.max[k])
+                            .suffix(" mm")
+                            .max_decimals(3),
+                    );
+                    if self.slice != Some((k, self.level)) {
+                        self.lines =
+                            Arc::new(t::section(&self.g, &self.history.states, k, self.level));
+                        self.slice = Some((k, self.level));
+                    }
+                    ui.small(format!("{} segments", self.lines.len()));
+                });
+            }
+            Tool::Orbit => {
+                ui.horizontal_wrapped(|ui| {
+                    if ui.button("Fit").clicked() {
+                        self.view.fit(self.min, self.max);
+                    }
+                    for (label, p, y) in [
+                        ("Back", 0., std::f32::consts::PI),
+                        ("Right", 0., -std::f32::consts::FRAC_PI_2),
+                        ("Top", -std::f32::consts::FRAC_PI_2, 0.),
+                    ] {
+                        if ui.small_button(label).clicked() {
+                            self.view.pitch = p;
+                            self.view.yaw = y;
+                            self.view.fit(self.min, self.max);
+                        }
+                    }
+                    ui.colored_label(MUTED, "Drag to orbit    Right drag to pan    Wheel to zoom");
+                });
+            }
+        }
+    }
+    fn mark(&mut self, ui: &Ui, m: &Matrix4<f32>, r: Rect, a: Pos2, b: Pos2) {
+        let mods = ui.input(|i| i.modifiers);
+        let g = &self.g;
+        let mask = if a.distance(b) < 4. {
+            let Some((id, _)) = t::pick(g, &self.history.states, m, r, b, [0.; 4]) else {
+                self.notice = "Click a surface to select an island".into();
+                return;
+            };
+            Some(t::component(g, &self.history.states, id))
+        } else {
+            None
+        };
+        let rect = Rect::from_two_pos(a, b);
+        if self.history.apply(|i, old| {
+            let inside = mask.as_ref().map_or_else(
+                || {
+                    let [u, v, w] = g.faces[i];
+                    rect.contains(t::project(m, (g.at(u) + g.at(v) + g.at(w)) / 3., r))
+                },
+                |mask| mask[i],
+            );
+            if inside {
+                u8::from(!mods.command)
+            } else if mods.shift || mods.command {
+                old
+            } else {
+                0
+            }
+        }) {
+            self.changed();
+        }
+    }
+    pub fn ui(&mut self, ui: &mut Ui, path: &Path, device: Device) {
+        self.toolbar(ui, path);
+        let (r, response) = ui.allocate_exact_size(
+            ui.available_size().max(vec2(32., 60.)),
+            Sense::click_and_drag(),
+        );
+        let painter = ui.painter_at(r);
+        painter.rect_filled(r, 4., Color32::from_rgb(11, 18, 25));
+        let mouse = response
+            .interact_pointer_pos()
+            .or(response.hover_pos())
+            .unwrap_or(r.center());
+        if response.hovered() {
+            self.view
+                .wheel(mouse - r.center(), ui.input(|i| i.smooth_scroll_delta.y));
+        }
+        if response.dragged_by(PointerButton::Secondary)
+            || response.dragged_by(PointerButton::Middle)
+        {
+            self.view.pan += response.drag_delta();
+        } else if response.dragged_by(PointerButton::Primary) {
+            if self.tool == Tool::Select {
+                if self.drag.is_none() {
+                    self.drag = ui.input(|i| i.pointer.press_origin());
+                }
+            } else {
+                self.view.orbit(response.drag_delta());
+            }
+        }
+        let (m, rotation) = self
+            .view
+            .camera(r, (self.max - self.min).norm().max(1.) * 1.2);
+        let mut cut = [0.; 4];
+        if self.tool == Tool::Section {
+            cut[self.axis] = 1.;
+            cut[3] = self.level;
+        }
+        if self.tool == Tool::Select
+            && response.drag_stopped_by(PointerButton::Primary)
+            && let Some(a) = self.drag.take()
+        {
+            self.mark(ui, &m, r, a, mouse);
+        }
+        if response.clicked() {
+            self.notice.clear();
+            if self.tool == Tool::Select {
+                self.mark(ui, &m, r, mouse, mouse);
+            }
+            if self.tool == Tool::Measure {
+                if let Some((_, p)) = t::pick(&self.g, &self.history.states, &m, r, mouse, cut) {
+                    if self.picks.len() == self.measure.count() {
+                        self.picks.clear();
+                        self.step = None;
+                    }
+                    self.picks.push(p);
+                    self.step = self.flat_step();
+                } else {
+                    self.notice = "No surface here".into();
+                }
+            }
+        }
+        device.paint(
+            ui,
+            r,
+            Draw {
+                model: self.g.clone(),
+                faces: self.buf.clone(),
+                matrix: m,
+                rotation: rotation.into_inner(),
+                material: self.material,
+                light: self.light.to_radians(),
+                wire: self.wire,
+                cut,
+            },
+        );
+        if r.width() > 280. && r.height() > 175. {
+            // Native left-camera basis, rotated with the mesh.
+            let o = r.right_bottom() - vec2(52., 52.);
+            let mut axes = [
+                (V::x(), "X", Color32::from_rgb(255, 131, 118)),
+                (V::y(), "Y", MINT),
+                (V::z(), "Z", Color32::LIGHT_BLUE),
+            ];
+            axes.sort_by(|a, b| (rotation * b.0).z.total_cmp(&(rotation * a.0).z));
+            painter.circle_filled(o, 43., Color32::from_black_alpha(135));
+            for (axis, name, col) in axes {
+                let v = rotation * axis;
+                let dir = vec2(-v.x, -v.y);
+                painter.line_segment([o, o + dir * 26.], (1.7, col));
+                let label = if dir.length() < 0.23 {
+                    format!("{name}{}", if v.z > 0. { " in" } else { " out" })
+                } else {
+                    name.to_owned()
+                };
+                painter.text(
+                    o + dir * 34.,
+                    Align2::CENTER_CENTER,
+                    label,
+                    FontId::monospace(12.),
+                    col,
+                );
+            }
+        }
+        if let Some(a) = self.drag {
+            painter.rect(
+                Rect::from_two_pos(a, mouse),
+                0.,
+                MINT.gamma_multiply(0.14),
+                Stroke::new(1., MINT),
+                StrokeKind::Inside,
+            );
+        }
+        let project = |&p: &V| t::project(&m, p, r);
+        if self.tool == Tool::Section {
+            for line in self
+                .lines
+                .iter()
+                .step_by(self.lines.len().div_ceil(60000).max(1))
+            {
+                painter.line_segment([project(&line[0]), project(&line[1])], (1.6, MINT));
+            }
+        }
+        if self.tool == Tool::Measure {
+            for pair in self.picks.windows(2) {
+                painter.line_segment([project(&pair[0]), project(&pair[1])], (2., MINT));
+            }
+            for (i, point) in self.picks.iter().enumerate() {
+                let p = project(point);
+                painter.circle_filled(p, 8., MINT);
+                painter.text(
+                    p,
+                    Align2::CENTER_CENTER,
+                    i + 1,
+                    FontId::proportional(12.),
+                    Color32::BLACK,
+                );
+            }
+        }
+        let n = self.buf.selected.len() + self.buf.ordinary.len();
+        let label = format!(
+            "GPU   /   {n} triangles   /   {:.0}%   /   {}   {}",
+            self.view.zoom * 100.,
+            self.view.orientation(),
+            self.notice
+        );
+        let pos = r.left_bottom() + vec2(12., -12.);
+        let font = FontId::monospace(12.);
+        let tint = if self.view.orientation() == "Back view" {
+            Color32::from_rgb(255, 188, 94)
+        } else {
+            MINT
+        };
+        let bounds = painter.layout_no_wrap(label, font, tint);
+        let corner = pos - vec2(0., bounds.size().y);
+        painter.rect_filled(
+            Rect::from_min_size(corner, bounds.size()).expand(5.),
+            4.,
+            Color32::from_black_alpha(188),
+        );
+        painter.galley(corner, bounds, tint);
+    }
+}
+#[test]
+fn orbit_and_zoom_keep_picks_under_the_cursor() {
+    let rect = Rect::from_min_size(pos2(19., 5.), vec2(900., 500.));
+    let mut view = View {
+        center: V::zeros(),
+        span: 4.,
+        pan: vec2(9., -4.),
+        zoom: 1.,
+        pitch: 0.21,
+        yaw: 0.3,
+    };
+    let p = V::new(0., 0., -0.5);
+    let xy = t::project(&view.camera(rect, 8.).0, p, rect);
+    view.wheel(xy - rect.center(), 180.);
+    let m = view.camera(rect, 8.).0;
+    assert!(xy.distance(t::project(&m, p, rect)) < 0.001);
+    let hit = t::pick(&Geometry::fixture(), &[0, 0], &m, rect, xy, [0.; 4]).unwrap();
+    assert!((hit.1 - p).norm() < 0.0001);
+}
+
+#[test]
+fn native_orientation_and_orbit_follow_the_pointer() {
+    let r = Rect::from_min_size(Pos2::ZERO, vec2(800., 600.));
+    let mut view = View {
+        center: V::zeros(),
+        span: 4.,
+        pan: Vec2::ZERO,
+        zoom: 1.,
+        yaw: 0.,
+        pitch: 0.,
+    };
+    let front = V::new(0., 0., -1.);
+    let m = view.camera(r, 4.).0;
+    let left_top = t::project(&m, V::new(0.5, 0.25, 0.), r);
+    assert!(left_top.x < 400. && left_top.y < 300.);
+    assert_eq!(view.orientation(), "Front view");
+    view.orbit(vec2(14., 17.));
+    let moved = t::project(&view.camera(r, 4.).0, front, r);
+    assert!(moved.x > 400. && moved.y > 300.);
+    view.yaw = std::f32::consts::PI;
+    assert_eq!(view.orientation(), "Back view");
+}
+
+#[test]
+fn fit_keeps_top_and_side_extents_visible() {
+    let mut view = View {
+        center: V::zeros(),
+        span: 1.,
+        pan: Vec2::ZERO,
+        zoom: 3.,
+        yaw: 0.,
+        pitch: 0.,
+    };
+    let rect = Rect::from_min_size(Pos2::ZERO, vec2(960., 540.));
+    let min = V::new(-210., -100., 190.);
+    let max = V::new(340., 170., 960.);
+    for (p, y) in [
+        (-std::f32::consts::FRAC_PI_2, 0.),
+        (0., -std::f32::consts::FRAC_PI_2),
+        (0.34, 0.76),
+    ] {
+        view.pitch = p;
+        view.yaw = y;
+        view.fit(min, max);
+        let m = view.camera(rect, 1000.).0;
+        for i in 0..8 {
+            let v = V::from_fn(|k, _| if i & (1 << k) == 0 { min[k] } else { max[k] });
+            assert!(rect.contains(t::project(&m, v, rect)));
+        }
+    }
+}

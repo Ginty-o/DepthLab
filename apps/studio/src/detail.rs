@@ -1,6 +1,7 @@
 //! Optional offline job. Keep the normal mesh even if the detail checks fail.
 use depthlab_stereo::tracking::Mesh;
 use depthlab_usb::Result;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::{
     env,
     fs::{self, File},
@@ -8,6 +9,24 @@ use std::{
     process::Command,
 };
 pub fn finish(root: &Path, take: &Path, trace: &Path, out: &Path, pitch: f32) -> Result<Mesh> {
+    controlled(root, take, trace, out, pitch, &AtomicBool::new(false))
+}
+pub fn controlled(
+    root: &Path,
+    take: &Path,
+    trace: &Path,
+    out: &Path,
+    pitch: f32,
+    cancel: &AtomicBool,
+) -> Result<Mesh> {
+    let check = || -> Result<()> {
+        if cancel.load(Ordering::Acquire) {
+            Err("Detail cancelled".into())
+        } else {
+            Ok(())
+        }
+    };
+    check()?;
     if !(0.18..=1.).contains(&pitch) || !take.is_file() || !trace.is_file() {
         return Err("need an existing take, trace and 0.18 to 1 mm pitch".into());
     }
@@ -23,7 +42,7 @@ pub fn finish(root: &Path, take: &Path, trace: &Path, out: &Path, pitch: f32) ->
         use std::os::windows::process::CommandExt;
         cmd.creation_flags(0x08000000);
     }
-    let status = cmd
+    let mut child = cmd
         .current_dir(&root)
         .env(
             "PYTHONPATH",
@@ -39,7 +58,18 @@ pub fn finish(root: &Path, take: &Path, trace: &Path, out: &Path, pitch: f32) ->
         .arg(env::current_exe()?)
         .stdout(log.try_clone()?)
         .stderr(log)
-        .status()?;
+        .spawn()?;
+    let mut notified = false;
+    let status = loop {
+        if let Some(status) = child.try_wait()? {
+            break status;
+        }
+        if cancel.load(Ordering::Acquire) && !notified {
+            notified = fs::write(dest.join("cancel.request"), b"cancel").is_ok();
+        }
+        std::thread::sleep(std::time::Duration::from_millis(150));
+    };
+    check()?;
     if !status.success() {
         return Err(format!("detail checks failed. See {}", log_path.display()).into());
     }
@@ -48,6 +78,7 @@ pub fn finish(root: &Path, take: &Path, trace: &Path, out: &Path, pitch: f32) ->
         &mut File::open(dest.join("depth.vol"))?,
         pitch,
     )?;
+    check()?;
     fs::write(dest.join("stage.txt"), "11 Saving full detail")?;
     let part = dest.join("scene.partial");
     mesh.save(&part)?;

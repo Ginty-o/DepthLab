@@ -1,6 +1,10 @@
 # Handoff · 2026-12-17
 
-## Current handoff - E154
+## Current handoff - E155
+
+[Studio UI1 through UI8](ui.md) covers saved mesh orbit and depth, capture feedback, button controls, trimming, measurement, sections, library, export and reconstruction progress. Build the regular depthlab-studio.exe. The E153 PCB-400.ply opened at 6,573,799 triangles with 4/4 GPU checks passing. Front or F restores the scanner view. Rear views are amber. E154 standard and full detail rebuilt byte for byte. Private Next155 contains final.log, the camera orientation reference and a separate Library with reruns and cancellation history. No scanner access. Keep tracking work paused. Next physical check when the operator is available is a supervised early center stop, then a separate pause, resume and Finish check for multiple takes. Experimental Auto remains optional and unverified on hardware.
+
+## Previous handoff - E154
 
 [D41](d41.md) and [Studio](studio.md) describe the fixed adapter exposure comparison and full-detail viewer. Use the rebuilt regular depthlab-studio.exe. Private Next154 has scored, D41.png, full-comparison.png, full-comparison.log, app.log and Studio. The 24-second markerless take 1797558677856 built standard and 0.38 mm detail automatically. Launch with --view pointing at its .detail/scene.ply and --library pointing at Studio. USB returned idle. This take measured 2.033 mm on the 2.00 mm adapter with 99.97% center support versus 2.125 mm and 87.85% on the owner's EXStar STL, but acquisition differed and outer spans were short. Do not generalize accuracy. Physical start and five exposure changes were recorded. A timer stopped this take. Early stop via center and opt-in Auto remain to be tested on hardware. Preserve the user's pause on tracking development.
 

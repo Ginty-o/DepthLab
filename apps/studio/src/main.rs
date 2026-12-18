@@ -1,5 +1,6 @@
 mod archive;
 mod capture;
+mod catalog;
 mod closure;
 mod depth;
 mod detail;
@@ -8,15 +9,20 @@ mod fair;
 mod fine;
 mod fine_panel;
 mod fusion;
+mod geometry_tools;
 mod hybrid;
 mod live;
 mod marker_track;
+mod mesh_export;
+mod mesh_gpu;
+mod mesh_target;
 mod meshes;
 mod navigation;
 mod observations;
 mod optimize;
 mod photo;
 mod photo_stack;
+mod processing;
 mod project;
 mod rays;
 mod recover;
@@ -24,8 +30,11 @@ mod review;
 mod revisit;
 mod samples;
 mod scan;
+mod sensors;
 mod trajectory;
 mod viewport;
+mod workbench;
+mod workspace;
 mod zero;
 use eframe::egui::*;
 use review::Take;
@@ -101,6 +110,27 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
         return Ok(());
     }
+    // Offline shortcuts share the Library workflow. No implicit scanner ownership.
+    let offline = if args
+        .peek()
+        .is_some_and(|a| a == "--rebuild-project" || a == "--playback")
+    {
+        let rebuild = args.next().unwrap() == "--rebuild-project";
+        let p = std::path::absolute(args.next().ok_or("Expected a local project or recording")?)?;
+        if args.next().is_some() || !p.is_file() {
+            return Err("Expected one existing project or recording".into());
+        }
+        local = p.parent().ok_or("No parent directory")?.to_owned();
+        Some(if rebuild && p.extension().is_some_and(|e| e == "dlproj") {
+            catalog::Action::Build(project::Project::load(&p)?)
+        } else if !rebuild && p.extension().is_some_and(|e| e == "dlfr") {
+            catalog::Action::Replay(p)
+        } else {
+            return Err("Use --rebuild-project PROJECT.dlproj or --playback TAKE.dlfr".into());
+        })
+    } else {
+        None
+    };
     let mesh = if args.peek().is_some_and(|arg| arg == "--view") {
         args.next();
         Some(PathBuf::from(args.next().ok_or("Use --view MESH.ply")?))
@@ -122,8 +152,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let timer = continuous_preset(args)?;
     std::fs::create_dir_all(&local)?;
     let options = eframe::NativeOptions {
+        depth_buffer: 24,
         viewport: ViewportBuilder::default()
-            .with_inner_size([1130., 765.])
+            .with_inner_size([1240., 824.])
             .with_min_inner_size([870., 620.]),
         ..Default::default()
     };
@@ -132,7 +163,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         options,
         Box::new(move |cc| {
             cc.egui_ctx.set_visuals(Visuals::dark());
+            let gpu = mesh_gpu::Device::default();
+            if cc.gl.is_some() {
+                gpu.install(&cc.egui_ctx);
+            }
             let mut app = Studio {
+                gpu,
                 detail_finish: true,
                 root,
                 files: library(&local),
@@ -152,6 +188,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 short_ir: true,
                 ..Default::default()
             };
+            if let Some(action) = offline {
+                app.handle_library(action);
+            }
             if let Some(p) = mesh {
                 app.meshes.refresh(&app.library);
                 app.meshes.open(p);
@@ -177,7 +216,11 @@ fn library(local: &std::path::Path) -> Vec<PathBuf> {
 type Job = thread::JoinHandle<Result<(PathBuf, Take), String>>;
 #[derive(Default)]
 struct Studio {
+    gpu: mesh_gpu::Device,
     meshes: meshes::Viewer,
+    catalog: catalog::Library,
+    collapsed: bool,
+    browsing: bool,
     live: Option<live::Live>,
     project: project::Project,
     limit: depthlab_usb::sdk::ScanLimit,
@@ -396,14 +439,17 @@ impl Studio {
                 "Experimental · verify the shorter run first.",
             );
         }
-        ui.horizontal(|ui| {
-            ui.label("Standard (mm)");
-            for v in [0.75, 1., 1.5] {
-                ui.selectable_value(&mut self.project.voxel, v, format!("{v}"));
-            }
+        ui.collapsing("Reconstruction settings", |ui| {
+            ui.horizontal_wrapped(|ui| {
+                ui.label("Standard (mm)");
+                for v in [0.75, 1., 1.5] {
+                    ui.selectable_value(&mut self.project.voxel, v, format!("{v}"));
+                }
+            });
+            ui.add(Slider::new(&mut self.project.far, 150.0..=1000.).text("Far limit"));
+            ui.checkbox(&mut self.project.gyro, "Gyro hints on rebuild");
         });
-        ui.add(Slider::new(&mut self.project.far, 150.0..=1000.).text("Far limit"));
-        ui.checkbox(&mut self.project.gyro, "Gyro hints on rebuild");
+        ui.separator();
         ui.label("IR tracking");
         let previous = (self.project.hybrid, self.project.auto);
         let mut mode = previous;
@@ -424,35 +470,40 @@ impl Studio {
         } else if self.project.hybrid {
             ui.small("Optional · keep five or more irregularly spaced dots visible. Marker refinement on Finish is single-take only.");
         } else {
-            if ui
-                .checkbox(&mut self.project.recovery, "Experimental sparse recovery")
-                .changed()
-            {
-                self.project.preview = None;
-                self.ready = false;
-            }
-            ui.small("No dots needed. Keep corners and surfaces at different depths in view.");
+            ui.collapsing("Tracking options", |ui| {
+                if ui
+                    .checkbox(&mut self.project.recovery, "Experimental sparse recovery")
+                    .changed()
+                {
+                    self.project.preview = None;
+                    self.ready = false;
+                }
+                ui.small("No dots needed. Keep corners and surfaces at different depths in view.");
+            });
         }
-        if !continuous {
-            if ui
-                .checkbox(&mut self.lead, "Live preview before mapping")
-                .changed()
-            {
-                self.ready = false;
+        ui.collapsing("Preview and sound", |ui| {
+            if !continuous {
+                if ui
+                    .checkbox(&mut self.lead, "Live preview before mapping")
+                    .changed()
+                {
+                    self.ready = false;
+                }
+                if self.lead {
+                    ui.small("Starts lights and saves raw data. Tap Scan to map within the timer.");
+                } else {
+                    ui.checkbox(&mut self.key_start, "Prepare before Scan tap");
+                }
             }
-            if self.lead {
-                ui.small("Starts lights and saves raw data. Tap Scan to map within the timer.");
-            } else {
-                ui.checkbox(&mut self.key_start, "Prepare before Scan tap");
-            }
-        }
-        ui.add_enabled(
-            self.project.preview.is_none(),
-            eframe::egui::Checkbox::new(
-                &mut self.project.dense_preview,
-                "Detailed live mesh · 1.5 mm",
-            ),
-        );
+            ui.add_enabled(
+                self.project.preview.is_none(),
+                eframe::egui::Checkbox::new(
+                    &mut self.project.dense_preview,
+                    "Detailed live mesh · 1.5 mm",
+                ),
+            );
+            ui.checkbox(&mut self.sounds, "Tracking sound alerts");
+        });
         let eligible = !self.project.hybrid && !self.project.auto;
         ui.add_enabled(eligible && count<=1,Checkbox::new(&mut self.detail_finish,"Full detail / 0.38 mm"))
             .on_hover_text("One markerless take with color and IMU, up to 7,200 pose rows. Requires Python and several GB of scratch space. Standard mesh is retained.");
@@ -465,7 +516,7 @@ impl Studio {
         } else {
             "Auto-build after stop. Up to 7,200 pairs. Allow several GB of scratch space."
         });
-        ui.checkbox(&mut self.sounds, "Tracking sound alerts");
+        ui.separator();
         ui.small(
             "Scan starts when ready. Tap again to stop. + / \u{2212} adjusts stereo exposure.",
         );
@@ -481,7 +532,7 @@ impl Studio {
                 ui.checkbox(&mut self.sweep, "Guide 30 s validation sweep");
             }
         }
-        ui.small("Experimental dual light. Matte target, clear path. Stay behind scanner.");
+        ui.small("IR + white. Matte target, clear path. Stay behind scanner.");
         ui.checkbox(
             &mut self.ready,
             "EXStar closed, vents clear, fan audible. I’m monitoring.",
@@ -511,6 +562,7 @@ impl Studio {
                     || (guided && (self.sweep || self.detail_guide != live::DetailGuide::Standard)),
                 self.project.clone(),
                 live::Options {
+                    playback_only: false,
                     detail: self.detail_finish && eligible && count == 0,
                     key: self.key_start && !self.lead,
                     feedback: self.sounds,
@@ -526,29 +578,9 @@ impl Studio {
             run.detail_guide = self.detail_guide;
             self.live = Some(run);
         }
-        if let Some(last) = self.project.takes.last() {
-            let single =
-                self.project.takes.len() == 1 && !self.project.hybrid && !self.project.auto;
-            if ui.button("Finish · Rebuild mesh").clicked() {
-                self.ready = false;
-                self.play = None;
-                self.live = Some(live::Live::start_in(
-                    self.root.clone(),
-                    live::Source::Replay(last.clone()),
-                    false,
-                    self.project.clone(),
-                    live::Options {
-                        dir: last
-                            .parent()
-                            .map(std::path::Path::to_owned)
-                            .unwrap_or_else(|| self.library.clone()),
-                        key: false,
-                        feedback: false,
-                        lead: false,
-                        timer: 0,
-                        detail: single && self.detail_finish,
-                    },
-                ));
+        if !self.project.takes.is_empty() {
+            if ui.button("Finish and rebuild").clicked() {
+                self.rebuild();
             }
             ui.small(if self.project.preview.is_some() {
                 "Previous view retained · resume near it. Finish rebuilds all takes."
@@ -558,34 +590,13 @@ impl Studio {
         }
     }
     fn sidebar(&mut self, ui: &mut Ui) {
-        ui.set_width(214.);
-        ui.horizontal(|ui| {
-            if ui
-                .selectable_label(!self.tools && !self.meshes.visible, "Scan")
-                .clicked()
-            {
-                self.tools = false;
-                self.meshes.visible = false;
-                self.ready = false;
-            }
-            if ui.selectable_label(self.meshes.visible, "Meshes").clicked() {
-                self.meshes.visible = true;
-                self.meshes.refresh(&self.library);
-                self.ready = false;
-                self.play = None;
-            }
-            if ui
-                .selectable_label(self.tools && !self.meshes.visible, "Diagnostics")
-                .clicked()
-            {
-                self.tools = true;
-                self.meshes.visible = false;
-                self.ready = false;
-            }
-        });
-        ui.separator();
+        ui.set_width(222.);
         if self.meshes.visible {
             self.meshes.side(ui, &self.library);
+            return;
+        }
+        if !self.tools {
+            self.scan_panel(ui);
             return;
         }
         ui.label(RichText::new("RECORDINGS").strong().color(MUTED));
@@ -613,44 +624,6 @@ impl Studio {
         if let Some(file) = chosen {
             self.ready = false;
             self.start(Some(file))
-        }
-        if !self.tools {
-            let mut choice = None;
-            ComboBox::from_id_salt("projects")
-                .selected_text("Open project…")
-                .show_ui(ui, |ui| {
-                    let mut paths: Vec<_> = std::fs::read_dir(&self.library)
-                        .into_iter()
-                        .flatten()
-                        .flatten()
-                        .map(|d| d.path())
-                        .filter(|p| p.extension().is_some_and(|x| x == "dlproj"))
-                        .collect();
-                    paths.sort();
-                    for path in paths.into_iter().rev() {
-                        if ui
-                            .selectable_label(false, path.file_stem().unwrap().to_string_lossy())
-                            .clicked()
-                        {
-                            choice = Some(path);
-                        }
-                    }
-                });
-            if let Some(file) = choice {
-                match project::Project::load(&file) {
-                    Ok(p) => {
-                        self.start(p.takes.last().cloned());
-                        self.project = p;
-                    }
-                    Err(e) => {
-                        self.message = e.to_string();
-                        self.take = None;
-                    }
-                }
-            }
-            ui.separator();
-            self.scan_panel(ui);
-            return;
         }
         if ui.small_button("Refresh library").clicked() {
             self.files = library(&self.library);
@@ -779,6 +752,7 @@ impl Studio {
                 self.sweep && matches!(mode, RapidShort | RapidInfrared),
                 self.project.clone(),
                 live::Options {
+                    playback_only: false,
                     detail: false,
                     dir: self.library.clone(),
                     key: false,
@@ -791,7 +765,7 @@ impl Studio {
         ui.small("Rapid records stereo + IMU (~1 GB) and builds a mesh.");
     }
     fn viewer(&mut self, ui: &mut Ui) {
-        if self.live.is_none() && self.meshes.visible {
+        if self.meshes.visible {
             self.meshes.ui(ui);
             return;
         }
@@ -806,20 +780,11 @@ impl Studio {
             }
             return;
         }
-        let Some(t) = &self.take else {
-            ui.add_space(40.);
-            ui.vertical_centered(|ui| {
-                if self.job.is_some() {
-                    ui.spinner();
-                }
-                ui.label(if self.message.is_empty() {
-                    "Select a recording to review, or prepare the scanner for a new project."
-                } else {
-                    &self.message
-                });
-            });
+        if self.take.is_none() {
+            self.empty(ui);
             return;
-        };
+        }
+        let t = self.take.as_ref().unwrap();
         if let Some(scene) = &mut self.scene {
             let back = ui
                 .horizontal(|ui| {
@@ -1006,6 +971,11 @@ impl Studio {
     }
 }
 impl eframe::App for Studio {
+    fn on_exit(&mut self, gl: Option<&eframe::glow::Context>) {
+        if let Some(gl) = gl {
+            self.gpu.release(gl);
+        }
+    }
     fn ui(&mut self, ui: &mut Ui, _: &mut eframe::Frame) {
         self.poll(ui.ctx());
         if self.live.is_none()
@@ -1017,6 +987,7 @@ impl eframe::App for Studio {
         {
             self.ready = false;
             self.play = None;
+            self.browsing = false;
             self.meshes.refresh(&self.library);
             self.meshes.open(p);
         }
@@ -1024,40 +995,15 @@ impl eframe::App for Studio {
         ui.visuals_mut().override_text_color = Some(Color32::from_rgb(230, 238, 246));
         ui.spacing_mut().item_spacing = vec2(9., 8.);
         ui.visuals_mut().selection.bg_fill = Color32::from_rgb(24, 97, 89);
+        ui.spacing_mut().button_padding = vec2(9., 5.);
+        ui.visuals_mut().widgets.inactive.weak_bg_fill = Color32::from_rgb(40, 53, 66);
+        ui.visuals_mut().widgets.hovered.weak_bg_fill = Color32::from_rgb(47, 70, 84);
         Frame::NONE
             .fill(Color32::from_rgb(16, 23, 32))
-            .inner_margin(18.)
+            .inner_margin(13.)
             .show(ui, |ui| {
-                ui.horizontal(|ui| {
-                    ui.label(RichText::new("DEPTHLAB").size(22.).strong().color(MINT));
-                    ui.label(RichText::new("Studio").size(22.));
-                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        ui.colored_label(MUTED, "EINSTAR 2    /    Volumetric scanning    ·    04");
-                    });
-                });
-                ui.add_space(8.);
-                ui.horizontal_top(|ui| {
-                    Frame::NONE
-                        .fill(PANEL)
-                        .inner_margin(14.)
-                        .corner_radius(8.)
-                        .show(ui, |ui| {
-                            ui.set_min_height(ui.available_height() - 4.);
-                            ui.vertical(|ui| {
-                                ui.set_width(214.);
-                                ScrollArea::vertical().id_salt("sidebar").show(ui, |ui| {
-                                    ui.add_enabled_ui(
-                                        self.job.is_none()
-                                            && self.building.is_none()
-                                            && self.live.is_none(),
-                                        |ui| self.sidebar(ui),
-                                    );
-                                });
-                            });
-                        });
-                    ui.add_space(5.);
-                    ui.vertical(|ui| self.viewer(ui));
-                });
+                ui.set_min_size(ui.available_size());
+                self.workspace(ui);
             });
     }
 }

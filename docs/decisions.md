@@ -375,3 +375,9 @@ Reject inconsistent IR revisits before pose optimization. Retain the unfiltered 
 ## E154 / Exposure and full-detail review
 
 Keep manual stereo exposure as the default. On a fixed target, increasing exposure changed image offset more than useful pattern contrast. Agreement-weighted blending reduced coverage. Keep Auto experimental. Enable full detail on eligible first takes by default because preview hides supported geometry. Retain standard as a quick result, comparison and fallback. Accept extra time, disk use and memory to hold both meshes. Report named stages because the steps have unequal costs. Tracking work paused at the owner's request. See [D41](d41.md).
+
+## E155 / Solid orbit, explicit orientation and recoverable processing
+
+Keep every retained triangle in motion. The old sampled-point shortcut exposed background through otherwise solid surfaces. GPU review uses a private 32-bit floating-point depth buffer, cleared on every draw. CPU fallback reduces moving raster resolution instead of removing occluders. Both use the same yaw and pitch convention. Mark rear views and provide Front from every review tool. A view change must never rewrite native coordinates. Use an asymmetric landmark and overlapping surfaces to catch sign and depth failures independently.
+
+Keep trims per surface in bounded in-memory history and only export new files. This costs memory and requires exporting before leaving a mesh, but preserves the measurement reference. Limit heavy work to one reconstruction with cooperative cancellation. Keeping the standard result available and scratch files inspectable takes priority over immediate cancellation. Count standard pairs and weight detail stages independently. The previous one-step-per-operation estimate understated fusion time. See [workspace guide](ui.md).

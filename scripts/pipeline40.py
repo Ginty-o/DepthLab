@@ -18,6 +18,8 @@ def run(take, poses, out, studio):
     cv2.setNumThreads(1)
 
     def progress(stage, label):
+        if (out / "cancel.request").exists():
+            raise SystemExit("Detail cancelled at stage boundary")
         (out / "stage.txt").write_text(f"{stage} {label}", encoding="ascii")
 
     progress(2, "Checking recording and disk space")

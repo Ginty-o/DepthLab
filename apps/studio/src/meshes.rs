@@ -166,7 +166,7 @@ impl Viewer {
                     ui.ctx().copy_text(path.display().to_string());
                 }
             });
-            scene.ui(ui, path);
+            scene.inspect(ui, path);
         } else if self.job.is_none() {
             ui.add_space(70.);
             ui.vertical_centered(|ui| {

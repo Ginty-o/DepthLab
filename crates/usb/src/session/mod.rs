@@ -1,5 +1,9 @@
 //! DLFR0002. Record native reads without re-encoding or synchronizing by receipt time.
 mod storage;
+/// Free bytes for a library, without opening the scanner.
+pub fn free_space(path: &std::path::Path) -> std::io::Result<u64> {
+    storage::available(path)
+}
 #[cfg(test)]
 mod tests;
 mod timeline;

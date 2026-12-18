@@ -405,11 +405,13 @@ dependencies = [
 name = "depthlab-studio"
 version = "0.1.0"
 dependencies = [
+ "bytemuck",
  "depthlab-calibration",
  "depthlab-reconstruction",
  "depthlab-stereo",
  "depthlab-usb",
  "eframe",
+ "nalgebra",
  "png",
  "zune-jpeg",
 ]

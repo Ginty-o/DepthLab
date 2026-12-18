@@ -281,3 +281,9 @@ Studio keeps the normal reconstruction in scan.rs and calls detail.rs only on ex
 The USB owner polls key edges in the armed and active phases. crates/usb/src/exposure.rs owns bounded per-session exposure state with an optional stereo meter. Only RapidFill recording after optical validation passes requests to the existing stereo exposure report. The UI cannot send HID directly. The DLFR schema, pose solver and projector settings are unchanged.
 
 Studio runs standard fusion on a worker with a progress callback. Its optional detail worker uses pipeline40 stage.txt milestones and build.log, then renames a completed partial file to scene.ply. The live panel swaps results while keeping the viewpoint and separate picks. meshes.rs loads saved pairs asynchronously through the restricted viewer parser in fair.rs. D41 analysis remains outside the production reconstruction path.
+
+## E155 / Studio review and processing
+
+See [UI1 through UI8](ui.md). workspace.rs owns navigation and gates capture access. catalog.rs indexes local artifacts. session::free_space exposes the existing filesystem query without device access. sensors.rs produces bounded samples with a nonblocking handoff. live.rs still owns acquisition and delegates progress and cancellation requests to processing.rs. detail.rs polls its subprocess and requests cancellation through a marker in that build's private output. pipeline40.py checks for it between stages.
+
+viewport.rs retains the CPU camera and fallback. workbench.rs owns per-surface view, edits and picks for saved GPU review. mesh_gpu.rs caches indexed geometry and face state in the current GL context. mesh_target.rs isolates color and depth from the egui surface. geometry_tools.rs shares the camera transform for nearest intersections, regions and sections. mesh_export.rs writes an immutable snapshot to a new file. The original poses, tracking, fusion, calibration and recording format are unchanged.

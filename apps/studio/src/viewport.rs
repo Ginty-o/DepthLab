@@ -6,8 +6,9 @@ pub struct Scene {
     pub points: Vec<Point>,
     pub normals: Vec<Vec3d>,
     pub faces: Vec<[usize; 3]>,
-    center: Vec3d,
-    span: f32,
+    pub(super) center: Vec3d,
+    review: Option<Box<super::workbench::Bench>>,
+    pub(super) span: f32,
     yaw: f32,
     pitch: f32,
     zoom: f32,
@@ -44,6 +45,7 @@ impl Scene {
             points,
             faces: vec![],
             normals: vec![],
+            review: None,
             center: q.map(|x| x[1]),
             span,
             yaw: 0.,
@@ -70,6 +72,9 @@ impl Scene {
         }
     }
     pub fn selection(&self) -> Option<[Vec3d; 2]> {
+        if let Some(b) = &self.review {
+            return b.span_picks();
+        }
         let [a, b] = self.picks[..] else { return None };
         Some([self.points[a].xyz, self.points[b].xyz])
     }
@@ -98,6 +103,14 @@ impl Scene {
         scene.clip = self.clip;
         scene.center = self.center;
         scene.span = self.span;
+        if let Some(b) = &self.review
+            && !scene.faces.is_empty()
+        {
+            if scene.review.is_none() {
+                scene.review = Some(Box::new(super::workbench::Bench::new(scene)));
+            }
+            scene.review.as_mut().unwrap().view = b.view.clone();
+        }
         if matches!(self.mode, 0 | 3) {
             scene.mode = self.mode;
         }
@@ -196,18 +209,14 @@ impl Scene {
                 let v = c * z - s * x;
                 [c * x + s * z, b * y - a * v, a * y + b * v]
             };
-            0.30 + 0.70 * (0.84 * z - 0.32 * x - 0.42 * y).abs().min(1.)
+            0.30 + 0.70 * (0.84 * z - 0.32 * x + 0.42 * y).abs().min(1.)
         };
         let mut screen = vec![];
-        if !self.faces.is_empty() && !self.moving {
+        if !self.faces.is_empty() {
             screen.resize(self.points.len(), None);
         }
-        let stride = if self.moving {
-            self.points.len().div_ceil(300_000).max(1)
-        } else {
-            1
-        };
-        for (i, &p) in self.points.iter().enumerate().step_by(stride) {
+        let camera_depth = self.camera.is_some() && self.follow;
+        for (i, &p) in self.points.iter().enumerate() {
             if p.xyz[2] > self.clip {
                 continue;
             }
@@ -249,11 +258,7 @@ impl Scene {
             if px < 0 || py < 0 || px as usize + self.size > w || py as usize + self.size > h {
                 continue;
             }
-            let color = if self.moving {
-                self.color(p).gamma_multiply(lighting(self.normals[i]))
-            } else {
-                self.color(p)
-            };
+            let color = self.color(p);
             for j in 0..self.size {
                 for k in 0..self.size {
                     let pos = (py as usize + j) * w + px as usize + k;
@@ -264,9 +269,6 @@ impl Scene {
                     }
                 }
             }
-        }
-        if self.moving {
-            return img;
         }
         let shades: Vec<_> = self.normals.iter().copied().map(lighting).collect();
         for (fi, &face) in self.faces.iter().enumerate() {
@@ -303,7 +305,17 @@ impl Scene {
                     if u < 0. || v < 0. || u + v > 1. {
                         continue;
                     }
-                    let depth = z + u * (zq - z) + v * (zr - z);
+                    // Camera projection needs reciprocal Z; the orthographic
+                    // inspection camera interpolates eye depth linearly.
+                    let depth = if camera_depth {
+                        1. / ((1. - u - v) / z + u / zq + v / zr)
+                    } else if self.perspective {
+                        let inv = |d: f32| 1. / (1. + d / (self.span * 2.)).max(0.25);
+                        let [i, j, l] = [(1. - u - v) * inv(z), u * inv(zq), v * inv(zr)];
+                        (i * z + j * zq + l * zr) / (i + j + l)
+                    } else {
+                        z + u * (zq - z) + v * (zr - z)
+                    };
                     let k = y * w + x;
                     if depth < zbuf[k] {
                         zbuf[k] = depth;
@@ -331,6 +343,22 @@ impl Scene {
             }
         }
         img
+    }
+    pub fn inspect(&mut self, ui: &mut Ui, path: &Path) {
+        match super::mesh_gpu::Device::get(ui.ctx()) {
+            Ok(device) if !self.faces.is_empty() => {
+                if self.review.is_none() {
+                    self.review = Some(Box::new(super::workbench::Bench::new(self)));
+                }
+                self.review.as_mut().unwrap().ui(ui, path, device);
+                return;
+            }
+            Err(e) => {
+                ui.colored_label(Color32::YELLOW, format!("CPU viewer / {e}"));
+            }
+            _ => {}
+        }
+        self.ui(ui, path);
     }
     pub fn ui(&mut self, ui: &mut Ui, base: &Path) {
         ui.horizontal_wrapped(|ui| {
@@ -401,8 +429,8 @@ impl Scene {
         let delta = response.drag_delta();
         if response.dragged_by(PointerButton::Primary) {
             self.follow = false;
-            self.yaw -= delta.x * 0.008;
-            self.pitch = (self.pitch + delta.y * 0.008).clamp(-1.56, 1.56);
+            self.yaw += delta.x * 0.008;
+            self.pitch = (self.pitch - delta.y * 0.008).clamp(-1.56, 1.56);
             self.dirty = true;
         }
         if response.dragged_by(PointerButton::Secondary) {
@@ -429,7 +457,9 @@ impl Scene {
         if moving {
             ui.ctx().request_repaint();
         }
-        self.dpi = if self.faces.is_empty() || moving {
+        self.dpi = if moving {
+            0.65
+        } else if self.faces.is_empty() {
             1.
         } else {
             ui.ctx().pixels_per_point()
@@ -500,7 +530,7 @@ impl Scene {
 }
 
 #[test]
-fn comparison_preserves_view_and_restores_surface_after_motion() {
+fn comparison_preserves_view_and_keeps_surface_during_motion() {
     let mut a = Scene::new(vec![
         Point {
             xyz: [-4., -4., 100.],
@@ -532,8 +562,37 @@ fn comparison_preserves_view_and_restores_surface_after_motion() {
     assert!(b.picks.is_empty());
     b.moving = true;
     b.render(128, 128);
-    assert_eq!(b.ids[64 * 128 + 64], usize::MAX);
+    assert_ne!(b.ids[64 * 128 + 64], usize::MAX);
     b.moving = false;
     b.render(128, 128);
     assert_ne!(b.ids[64 * 128 + 64], usize::MAX);
+}
+
+#[test]
+fn occlusion_survives_motion_and_face_order() {
+    let mut pts = Vec::new();
+    for z in [290., 310.] {
+        for [x, y] in [[-20., -20.], [20., -20.], [0., 20.]] {
+            pts.push(Point {
+                xyz: [x, y, z],
+                confidence: 1.,
+                intensity: 1,
+            });
+        }
+    }
+    let mut s = Scene::new(pts);
+    s.center = [0., 0., 300.];
+    s.normals = vec![[0., 0., 1.]; 6];
+    s.faces = vec![[0, 1, 2], [3, 4, 5]];
+    for moving in [false, true] {
+        s.moving = moving;
+        for angle in [0., std::f32::consts::PI] {
+            s.yaw = angle;
+            for _ in 0..2 {
+                s.faces.reverse();
+                s.render(128, 128);
+                assert_eq!(s.ids[64 * 128 + 64] / 3, usize::from(angle != 0.));
+            }
+        }
+    }
 }
