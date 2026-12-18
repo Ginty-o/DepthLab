@@ -48,6 +48,7 @@ enum ResultItem {
     Link(String),
     Report(String),
     Review(Review),
+    Deletion(Box<super::trash::Plan>),
     Retired(String),
     Imported(PathBuf),
 }
@@ -73,6 +74,7 @@ pub struct Home {
     white: bool,
     earlier: bool,
     plan: Option<Review>,
+    deletion: Option<Box<super::trash::Plan>>,
     erase: String,
     marker_export: Option<anchors::Export>,
     marker_preview: Option<(PathBuf, Result<anchors::Layout, String>)>,
@@ -92,7 +94,11 @@ pub fn primary(ui: &mut Ui, text: &str, enable: bool) -> bool {
     .clicked()
 }
 fn size(n: u64) -> String {
-    if n < 1_000_000_000 {
+    if n < 1_000 {
+        format!("{n} bytes")
+    } else if n < 1_000_000 {
+        format!("{:.1} KB", n as f64 / 1e3)
+    } else if n < 1_000_000_000 {
         format!("{:.1} MB", n as f64 / 1e6)
     } else {
         format!("{:.2} GB", n as f64 / 1e9)
@@ -123,10 +129,7 @@ impl Studio {
                     }
                 }
             }
-            Action::Delete(path) => {
-                self.home.reset(Page::Delete);
-                self.home.paths = vec![path];
-            }
+            Action::Delete(path) => self.home.review_delete(vec![path]),
             Action::Markers(path) => self.home.export_markers(&path),
             Action::LastPass(path) => match Project::load(&path) {
                 Ok(mut p) if p.takes.len() > 1 => {
@@ -195,6 +198,7 @@ impl Home {
         self.name.clear();
         self.message.clear();
         self.plan = None;
+        self.deletion = None;
         self.marker_export = None;
         self.marker_preview = None;
         self.erase.clear();
@@ -249,6 +253,7 @@ impl Home {
                     self.connection = None;
                 }
                 Ok(ResultItem::Review(r)) => self.plan = Some(r),
+                Ok(ResultItem::Deletion(plan)) => self.deletion = Some(plan),
                 Ok(ResultItem::Imported(path)) => {
                     self.reset(Page::List);
                     self.refresh();
@@ -262,6 +267,10 @@ impl Home {
                 }
                 Err(e) => {
                     self.plan = None;
+                    if self.page == Page::Delete {
+                        self.deletion = None;
+                        self.refresh();
+                    }
                     self.message = e;
                     self.erase.clear();
                 }
@@ -814,6 +823,94 @@ impl Home {
         ui.monospace(anchors::HEADER);
         export.layout.preview(ui);
     }
+    fn review_delete(&mut self, paths: Vec<PathBuf>) {
+        self.reset(Page::Delete);
+        let dir = self.dir().to_owned();
+        self.run("Checking scan files and shared recordings", move || {
+            Ok(ResultItem::Deletion(Box::new(super::trash::Plan::review(
+                &dir, &paths,
+            )?)))
+        });
+    }
+    fn confirm_delete(&mut self, ui: &mut Ui, idle: bool) {
+        let Some(plan) = &self.deletion else {
+            ui.heading("Could not finish deletion");
+            return;
+        };
+        let count = plan.sources().len();
+        let label = if count == 1 {
+            "1 scan".to_string()
+        } else {
+            format!("{count} scans")
+        };
+        ui.heading(format!("Permanently delete {label}?"));
+        ui.label(format!("Project   /   {}", shelf::label(self.dir())));
+        ui.add_space(6.);
+        for path in plan.sources() {
+            ui.horizontal_wrapped(|ui| {
+                ui.strong(layers::title(path));
+                ui.small(layers::name(path));
+            });
+        }
+        ui.separator();
+        let total = plan.bytes();
+        let raw = plan.raw_bytes();
+        ui.strong(format!(
+            "Estimated space to free    {}    ({} files)",
+            size(total),
+            plan.file_count()
+        ));
+        ui.label(format!(
+            "Meshes, processing files and scan data    {}",
+            size(total - raw)
+        ));
+        if raw > 0 {
+            ui.label(format!("Original recordings    {}", size(raw)));
+        }
+        if plan.shared > 0 {
+            ui.colored_label(
+                MINT,
+                format!(
+                    "Keeping {} shared by other scans in this project.",
+                    size(plan.shared_bytes)
+                ),
+            );
+        }
+        ui.label("Separate scans, saved copies and exports stay in place.");
+        ui.add_space(8.);
+        ui.colored_label(
+            Color32::LIGHT_RED,
+            "This bypasses the Recycle Bin. You cannot undo this.",
+        );
+        if count > 1 {
+            ui.checkbox(
+                &mut self.confirmed,
+                format!("Delete all {count} listed scans and their files"),
+            );
+        }
+        let mut remove = false;
+        ui.horizontal(|ui| {
+            if ui.button("Cancel").clicked() {
+                self.back()
+            } else {
+                remove = ui
+                    .add_enabled(
+                        idle && (count == 1 || self.confirmed),
+                        Button::new(RichText::new("Permanently delete").color(Color32::LIGHT_RED)),
+                    )
+                    .clicked();
+            }
+        });
+        if remove && let Some(plan) = self.deletion.take() {
+            self.run("Removing scan files", move || {
+                plan.execute()?;
+                Ok(ResultItem::Retired(format!(
+                    "Deleted {label}. Removed {} of files.",
+                    size(total)
+                )))
+            });
+        }
+    }
     fn subpage(&mut self, ui: &mut Ui, root: &Path, idle: bool) -> Option<Action> {
         ui.set_max_width(ui.available_width().min(775.));
         match self.page {
@@ -911,50 +1008,50 @@ impl Home {
                     }
                 }
             }
-            Page::Delete => {
-                let path = &self.paths[0];
-                ui.heading("Delete scan?");
-                ui.strong(layers::title(path));
-                ui.label("This moves the scan and its mesh versions to Deleted scans. You can restore it here in the project. Shared recordings, other passes and saved copies stay intact.");
-                ui.colored_label(MUTED,"Deleting a scan doesn’t free disk space. Use Review storage separately to manage a recording.");
-                ui.horizontal(|ui| {
-                    if ui.button("Cancel").clicked() {
-                        self.back()
-                    } else if ui
-                        .add_enabled(
-                            idle,
-                            Button::new(RichText::new("Delete scan").color(Color32::LIGHT_RED)),
-                        )
-                        .clicked()
-                    {
-                        match super::trash::delete(self.dir(), &self.paths[0]) {
-                            Ok(()) => {
-                                self.back();
-                                self.message = "Moved to Deleted scans.".into();
-                            }
-                            Err(e) => self.message = e.to_string(),
-                        }
-                    }
-                });
-            }
+            Page::Delete => self.confirm_delete(ui, idle),
             Page::Deleted => {
                 ui.heading("Deleted scans");
                 if self.paths.is_empty() {
                     ui.label("No deleted scans in this project.");
+                } else {
+                    ui.label("These scans were hidden by an earlier version of Studio and still use disk space. Restore them or review the files for permanent deletion.");
+                    if ui
+                        .add_enabled(idle, Button::new("Empty deleted scans\u{2026}"))
+                        .clicked()
+                    {
+                        self.review_delete(self.paths.clone());
+                        return None;
+                    }
+                    ui.separator();
                 }
                 let mut restore = None;
+                let mut remove = None;
                 for path in &self.paths {
                     ui.push_id(path, |ui| {
                         ui.horizontal(|ui| {
                             if ui.add_enabled(idle, Button::new("Restore")).clicked() {
                                 restore = Some(path.clone())
                             }
+                            if ui
+                                .add_enabled(
+                                    idle,
+                                    Button::new(
+                                        RichText::new("Delete permanently\u{2026}")
+                                            .color(Color32::LIGHT_RED),
+                                    ),
+                                )
+                                .clicked()
+                            {
+                                remove = Some(path.clone())
+                            }
                             ui.strong(layers::title(path));
                             ui.small(layers::name(path));
                         })
                     });
                 }
-                if let Some(path) = restore {
+                if let Some(path) = remove {
+                    self.review_delete(vec![path]);
+                } else if let Some(path) = restore {
                     match super::trash::restore(self.dir(), &path) {
                         Ok(()) => {
                             self.back();

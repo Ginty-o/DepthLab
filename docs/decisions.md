@@ -421,3 +421,9 @@ Continue from one recipe into a new cumulative version. Keep the selected scan, 
 Use a project-local deletion flag for one layer. Deleting the original files could strand a later continuation or a different reprocess layer. Keep retention checks aware of every recipe, including deleted ones. Restore removes just the owned flag. Keep intentional storage retirement separate.
 
 Allow marker maps to grow without a row or candidate-count limit. Bound the work spent searching ambiguous poses. Preserve the five-inlier minimum and distance checks. Fixed coordinates remain immutable. Export the saved positions and original IDs from the chosen source, including estimated marker-assist coordinates where available. Reimport always checks whether a layout is suitable as a fixed reference.
+
+## E162 / Reclaim storage on scan deletion
+
+Hiding a scan left the largest files on disk. Replace E161 soft deletion with explicit permanent removal after a size review. Count shared recordings once and keep them while any remaining recipe needs them. Give older hidden scans a separate restore, individual removal and confirmed batch cleanup path. Never silently migrate or purge them.
+
+Use recognized generated names and remove only empty directories. Exports can live beside the reconstructed mesh, so deleting a directory tree could remove independent work. Unknown files stay where they are. Keep single-recording retirement separate for people retaining their finished meshes.

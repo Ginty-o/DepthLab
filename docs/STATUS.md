@@ -1,8 +1,10 @@
 # Handoff · 2026-12-18
 
-## Current handoff - E161
+## Current handoff - E162
 
-Restart the release build for [Continue scan](studio.md#continue-a-scan), reversible scan deletion and [marker export](home.md#export-markers). Continuation creates a new cumulative standard layer and keeps all source recordings. Marker assistance carries stable IDs between passes. Fixed layouts and measured exports use millimeter CSV. No fixed marker-count ceiling, five identifiable centers required for a fixed pose. See the E161 experiments for replay successes and failures. The next physical check is an overlapping pass from a previous stop on the same untouched object. Monitor capture normally. No device was opened during development.
+Scan deletion now includes exclusive raw takes, mesh versions and processing caches. Shared takes survive through the last project reference. Older hidden entries still use disk space until explicitly removed through Deleted scans. No existing scan was purged. See E162 in the experiments log for the offline checks.
+
+Restart the release build for [Continue scan](studio.md#continue-a-scan), [permanent scan deletion](home.md#continue-or-remove-a-scan) and [marker export](home.md#export-markers). Continuation creates a new cumulative standard layer and keeps all source recordings. Marker assistance carries stable IDs between passes. Fixed layouts and measured exports use millimeter CSV. No fixed marker-count ceiling, five identifiable centers required for a fixed pose. See the E161 experiments for replay successes and failures. The next physical check is an overlapping pass from a previous stop on the same untouched object. Monitor capture normally. No device was opened during development.
 
 ## Previous handoff - E160
 

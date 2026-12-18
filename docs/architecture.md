@@ -327,3 +327,9 @@ Home routes a project row to the continuation setup or the marker CSV preview. T
 The shelf and alignment picker honor a validated sibling .dltrash flag. Only direct project recipes and standalone PLY layers are eligible. The storage dependency walk can still see the recipes. Deleting and restoring a layer never rewrites recordings or meshes.
 
 Large marker lookup uses sorted positions and triangle distance checks to propose poses. The small-map matcher remains available up to 16 centers. Larger views use up to twelve seed selections and 8,192 candidate trials, with support measured against the full set. Excessive ambiguity declines a lock. These are computational bounds, independent of map size. Survey parsing checks cell neighbors for the 6 mm separation rule. Marker export writes a new CSV in millimeters, using either the embedded survey, saved project setup or ordered assist map.
+
+## E162 / Project file ownership
+
+Home reviews deletion and applies confirmation on background workers. The trash module reads and restores legacy flags. Its purge module inventories exact scan sidecars and detail cache names, checks for links and resolves every local recipe's takes, including hidden versions. A recording or retirement note belongs to the set of recipes referencing it. A batch removes a shared file only when all of those references are selected. Mesh-only layers have a separate, narrow file list.
+
+The review captures the project root, source set, file lengths and modification times. Execution repeats the review, checks Windows delete access and verifies each file again before removal. It removes generated files before raw data, then removes sources, legacy flags and empty cache directories. A second dependency check before raw removal covers the time spent clearing detail files. This is a sequence of filesystem operations. A concurrent external edit, device loss or crash can interrupt it. Keep projects local and avoid concurrent writers.

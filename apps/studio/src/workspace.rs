@@ -565,7 +565,7 @@ fn continue_preserves_tracking_settings_and_keeps_original_project() {
     assert_eq!(Project::load(&joint).unwrap().takes.len(), 2);
     assert_eq!(Project::load(&path).unwrap().takes, vec![raw.clone()]);
     assert_eq!(fs::read(&raw).unwrap(), b"immutable");
-    crate::trash::delete(&dir, &path).unwrap();
+    crate::trash::mark_legacy(&dir, &path).unwrap();
     assert!(setup.checked_project(&dir).is_err());
     crate::trash::restore(&dir, &path).unwrap();
     for f in [joint, path, raw, dir.join(".dlspace")] {

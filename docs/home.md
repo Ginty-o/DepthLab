@@ -35,7 +35,14 @@ Estimated positions are in the original scan frame. The generated IDs are local 
 
 **Continue scan** is available on recorded project rows and in the viewer when the original recordings are available. See [continuing a scan](studio.md#continue-a-scan). For an imported surface, an edited copy or a mesh with retired recording, start a new scan and use Align surfaces.
 
-**Actions → Delete scan** opens a confirmation for the selected layer. **Deleted scans → Restore** puts it back. This also covers imported, aligned and edited surfaces. The project list, thumbnails and alignment picker omit deleted layers. Files stay on disk so a combined scan, an earlier pass or a rebuild can still use shared recordings. To reclaim raw space, use the separate storage review on an eligible visible layer. Deleting a layer does not remove it from existing combined reconstructions.
+**Actions → Delete scan** opens a storage review. Check the project, scan name, file count, estimated space and any shared recordings. **Permanently delete** removes the scan immediately and bypasses the Recycle Bin. Cancel leaves the files untouched.
+
+- Studio removes the selected scan, its mesh versions, thumbnails, tracking data, processing caches and every original recording used only by that scan. A continuation or rebuild keeps any recording it still needs. The last scan using a recording releases it.
+- Independent edits, aligned copies, exported files and project markers stay in place. For imported surfaces only the project copy and its associated files are removed. Studio can check references only inside the project.
+- **Deleted scans** contains entries hidden by older versions. These still count as owners of their recordings. Choose **Restore**, **Delete permanently** on one row or **Empty deleted scans** for this project. Check the names and confirm the group to remove it. The estimate counts each shared file once.
+- If a file is locked, close programs using the scan and review it again. Keep other Studio instances closed during deletion. If deletion is interrupted, inspect the remaining files before retrying. The estimate uses file lengths. Actual free space can vary with compression, hard links or open handles.
+
+To keep the finished scan and remove only an eligible original recording, use [Review storage](#reclaim-storage-deliberately).
 
 ## Align surfaces without old recordings
 

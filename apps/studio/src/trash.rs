@@ -1,9 +1,10 @@
-//! A deletion is local to a single project layer. Capture references must
-//! remain visible to retention checks even when the layer is in Deleted scans.
+//! Restore pre-E162 hidden scans and include them in recording ownership checks.
+#[path = "purge.rs"]
+mod purge;
 use depthlab_usb::Result;
+pub use purge::Plan;
 use std::{
     fs,
-    io::Write,
     path::{Path, PathBuf},
 };
 
@@ -30,7 +31,9 @@ pub fn deleted(source: &Path) -> bool {
         .is_ok_and(|m| m.is_file() && m.len() == NOTE.len() as u64)
         && fs::read(note).is_ok_and(|v| v == NOTE)
 }
-pub fn delete(dir: &Path, source: &Path) -> Result<()> {
+#[cfg(test)]
+pub fn mark_legacy(dir: &Path, source: &Path) -> Result<()> {
+    use std::io::Write;
     let mut f = fs::File::create_new(check(dir, source)?)?;
     f.write_all(NOTE)?;
     f.sync_all()?;
@@ -65,7 +68,7 @@ pub fn list(dir: &Path) -> Vec<PathBuf> {
 }
 
 #[test]
-fn deleting_a_layer_preserves_shared_takes_and_both_mesh_versions() {
+fn legacy_hidden_layers_can_still_be_restored() {
     use crate::{layers, project::Project, shelf::Shelf};
     let dir =
         std::env::temp_dir().join(format!("trash-{}-{}", std::process::id(), layers::stamp()));
@@ -92,11 +95,11 @@ fn deleting_a_layer_preserves_shared_takes_and_both_mesh_versions() {
         shelf.entries.len()
     };
     assert_eq!(count(), 3);
-    assert!(delete(&dir, &raw).is_err());
-    assert!(delete(&dir, &scene).is_err());
-    assert!(delete(&dir, &standard).is_err());
-    delete(&dir, &recipe).unwrap();
-    assert!(delete(&dir, &recipe).is_err());
+    assert!(mark_legacy(&dir, &raw).is_err());
+    assert!(mark_legacy(&dir, &scene).is_err());
+    assert!(mark_legacy(&dir, &standard).is_err());
+    mark_legacy(&dir, &recipe).unwrap();
+    assert!(mark_legacy(&dir, &recipe).is_err());
     assert!(Project::continuation(&dir, &recipe).is_err());
     assert_eq!(count(), 2);
     assert_eq!(layers::choices(&dir), vec![copy.clone()]);
@@ -105,7 +108,7 @@ fn deleting_a_layer_preserves_shared_takes_and_both_mesh_versions() {
         Project::continuation(&dir, &other).unwrap().takes,
         vec![raw.clone()]
     );
-    delete(&dir, &copy).unwrap();
+    mark_legacy(&dir, &copy).unwrap();
     assert_eq!(count(), 1);
     restore(&dir, &recipe).unwrap();
     restore(&dir, &copy).unwrap();
