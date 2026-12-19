@@ -24,6 +24,7 @@ pub enum Action {
     Markers(PathBuf),
     LastPass(PathBuf),
     Build(PathBuf),
+    Recover(PathBuf),
     Replay(PathBuf),
     Mesh(PathBuf),
 }
@@ -134,16 +135,20 @@ impl Studio {
             Action::LastPass(path) => match Project::load(&path) {
                 Ok(mut p) if p.takes.len() > 1 => {
                     p.takes = p.takes.split_off(p.takes.len() - 1);
+                    p.prefixes.retain(|take, _| p.takes.contains(take));
                     self.offline(Offline::Build(p))
                 }
                 _ => self.home.message = "Cannot find a saved additional pass.".into(),
             },
+            Action::Recover(path) => self.offline(Offline::Recover(path)),
             Action::Build(path) => match Project::load(&path) {
                 Ok(project) => self.offline(Offline::Build(project)),
                 Err(e) => self.home.message = e.to_string(),
             },
             Action::Replay(file) => match Project::load(&file) {
-                Ok(p) if p.takes.len() == 1 => self.offline(Offline::Recorded(p)),
+                Ok(p) if p.prefixes.is_empty() && p.takes.len() == 1 => {
+                    self.offline(Offline::Recorded(p))
+                }
                 _ => self.home.message = "Open a single scan to replay it.".into(),
             },
             Action::Folder(dir) => self.home.enter(&dir),
@@ -551,6 +556,8 @@ impl Home {
                                     if matches!(
                                         status,
                                         "Cancelled"
+                                            | "Interrupted"
+                                            | "Recovery available"
                                             | "Missing raw"
                                             | "Check log"
                                             | "Check recipe"
@@ -588,6 +595,10 @@ impl Home {
                                 if ui.add_enabled(idle, Button::new("Open project")).clicked() {
                                     *action = Some(Action::Folder(e.path.clone()));
                                 }
+                            } else if e.status == "Interrupted" {
+                                if primary(ui, "Recover scan", idle) {
+                                    *action = Some(Action::Recover(e.path.clone()));
+                                }
                             } else {
                                 if let Some(mesh) = &e.mesh {
                                     if ui.add_enabled(idle, Button::new("View mesh")).clicked() {
@@ -613,6 +624,7 @@ impl Home {
                                     ui.menu_button("Actions", |ui| {
                                         if e.recipe
                                             && e.raw.len() == 1
+                                            && e.raw[0].extension().is_some_and(|v| v == "dlfr")
                                             && ui.button("Play recording").clicked()
                                         {
                                             *action = Some(Action::Replay(e.path.clone()));
@@ -641,6 +653,7 @@ impl Home {
                                         }
                                         if e.recipe
                                             && e.raw.len() == 1
+                                            && e.raw[0].extension().is_some_and(|v| v == "dlfr")
                                             && e.mesh.is_some()
                                             && ui.button("Review storage").clicked()
                                         {

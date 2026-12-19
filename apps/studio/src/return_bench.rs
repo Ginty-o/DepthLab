@@ -77,6 +77,7 @@ fn markerless_return_fixture() -> Result<()> {
     )?;
     let report = crate::rebuild::decode(
         File::open(&input)?,
+        None,
         &m,
         window.clone(),
         |pair, prep| {

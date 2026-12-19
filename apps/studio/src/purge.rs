@@ -14,6 +14,7 @@ const OUTPUTS: &[&str] = &[
     "ply",
     "ply.partial",
     "history.txt",
+    "health.txt",
     "poses.csv",
     "poses.tracking.csv",
     "poses.landmarks.csv",
@@ -36,6 +37,7 @@ const CAPTURE: &[&str] = &[
     "workers.txt",
     "timing.txt",
     "exposure.csv",
+    "failure.txt",
 ];
 const DETAIL: &[&str] = &[
     "build.log",
@@ -47,6 +49,11 @@ const DETAIL: &[&str] = &[
     "depth.vol",
     "gates.npz",
     "matched.bin",
+    "matched.ready",
+    "stereo.vol",
+    "stereo.rays",
+    "stereo.bin",
+    "stereo.txt",
     "partial.txt",
     "pitch.txt",
     "scene.partial",
@@ -265,10 +272,9 @@ impl Plan {
         let mut retained = BTreeSet::new();
         for file in fs::read_dir(&self.dir)? {
             let recipe = file?.path();
-            if !recipe
-                .extension()
-                .is_some_and(|e| e.eq_ignore_ascii_case("dlproj"))
-            {
+            if !recipe.extension().is_some_and(|e| {
+                e.eq_ignore_ascii_case("dlproj") || e.eq_ignore_ascii_case("pending")
+            }) {
                 continue;
             }
             if !metadata(&recipe)?.is_some_and(|m| m.is_file()) {

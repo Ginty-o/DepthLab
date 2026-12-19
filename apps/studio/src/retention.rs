@@ -60,7 +60,7 @@ pub fn review(path: &Path) -> Result<Review> {
     for entry in fs::read_dir(dir)? {
         let p = entry?.path();
         if p.extension()
-            .is_some_and(|e| e.eq_ignore_ascii_case("dlproj"))
+            .is_some_and(|e| e.eq_ignore_ascii_case("dlproj") || e.eq_ignore_ascii_case("pending"))
         {
             recipes.push(p)
         }

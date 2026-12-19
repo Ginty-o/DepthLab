@@ -1,5 +1,11 @@
 # Studio Home and multi-scan projects
 
+## Interrupted scans
+
+A project with an unclaimed continuous USB recording shows **Recovery available**. Its interrupted row offers **Recover scan**. This checks the saved data in the background and builds a standard surface. A recovered recipe references the checked section of its original recording. Rebuild and Continue use that section again. Raw playback and retirement are unavailable for partial recordings. Permanent deletion still requires the usual review and preserves recordings needed by other scans or pending continuations.
+
+**Stereo detail** identifies the independent infrared finish. The standard mesh is available alongside it. A surface can be saved even if neither detail route passes. Check the explanation in the result and the local detail log.
+
 ## Start a project
 
 Launch `depthlab-studio.exe`. **Projects** shows named projects, their latest status and the amount of raw storage. Use **Change folder** to select another existing library. **Earlier scans** opens older standalone scans separately. Neither choice moves files. Search filters the current list.

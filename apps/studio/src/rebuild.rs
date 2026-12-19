@@ -113,6 +113,7 @@ impl Drop for Worker {
 pub type Prepared = (Rectified, Vec<depthlab_stereo::Point>);
 pub fn decode(
     file: std::fs::File,
+    limit: Option<depthlab_usb::session::Prefix>,
     model: &depthlab_stereo::Model,
     window: std::ops::Range<usize>,
     mut visit: impl FnMut(crate::live::Pair, Option<Prepared>) -> Result<()>,
@@ -127,8 +128,9 @@ pub fn decode(
                 let mut gpu = Preview::with_slopes(true)?;
                 let mut rect = depthlab_stereo::gpu::Rectifier::default();
                 let mut row = 0;
-                session::parallel(
+                session::parallel_take(
                     file,
+                    limit,
                     |_, event| {
                         match event {
                             Event::Usb(f) => {

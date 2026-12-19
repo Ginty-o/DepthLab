@@ -121,7 +121,8 @@ fn refine(t: &Tracker, points: &[V], seed: Pose, spin: Option<[f32; 3]>) -> Opti
     {
         return None;
     }
-    if t.failures == 1 {
+    // A new take has no one-frame motion bound relative to the old camera.
+    if !t.restarting && t.failures == 1 {
         let delta = t.last.inverse() * pose;
         if delta.translation.vector.norm() > 14.
             || spin.is_some_and(|v| (delta.rotation.scaled_axis() - V::from(v)).norm() > 0.035)
@@ -220,6 +221,23 @@ mod tests {
             error.translation.vector.norm() < 0.5 && error.rotation.angle() < 0.003,
             "{error:?}"
         );
+    }
+    #[test]
+    fn recovered_take_resets_motion_but_retains_overlapping_map() {
+        let surface = scene();
+        let mut t = atlas(&surface);
+        t.atlas.heading = Some(nalgebra::UnitQuaternion::from_scaled_axis(V::new(
+            0., 0., 0.2,
+        )));
+        t.last = Pose::translation(150., 0., 0.);
+        t.reference = Some(Reference::new(&[], t.last));
+        t.new_take();
+        assert!(t.atlas.heading.is_none());
+        assert!(recover(&t, &[], None).is_none());
+        let blank = Rectified(vec![0.; W * H], vec![0.; W * H]);
+        let fix = t.natural(&surface, &blank, 96., None).unwrap();
+        assert_eq!(t.return_stats(), (0, 1));
+        assert!(fix.pose.translation.vector.norm() < 0.5);
     }
     #[test]
     fn rotation_conflict_blocks_return_until_the_gyro_chain_expires() {

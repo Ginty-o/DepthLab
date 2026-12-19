@@ -133,6 +133,11 @@ pub(super) fn write(s: &super::Stats, path: &Path) -> Result<()> {
         feed.publish.as_micros()
     )?;
 
+    writeln!(
+        summary,
+        "input_pairs={} input_gaps={} preview_queue_drops={} tracked={} lost={}",
+        s.received, s.input_gaps, s.preview_drops, s.tracked, s.lost
+    )?;
     println!("fusion {:?} mesh publish {:?}", feed.compute, feed.publish);
     Ok(())
 }

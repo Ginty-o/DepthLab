@@ -475,7 +475,8 @@ impl Tracker {
             if self.heading_conflict(pose) {
                 return None;
             }
-            if self.failures == 1
+            if !self.restarting
+                && self.failures == 1
                 && let Some(v) = spin
             {
                 let step = self.last.inverse() * pose;
@@ -513,6 +514,7 @@ impl Tracker {
         self.step = None;
         self.recent.clear();
         self.last = pose;
+        self.restarting = false;
         self.accepted += 1;
         self.failures = 0;
         self.lost -= 1;

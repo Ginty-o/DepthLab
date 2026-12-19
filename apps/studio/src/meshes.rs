@@ -109,6 +109,9 @@ impl Viewer {
         if !self.error.is_empty() {
             ui.colored_label(Color32::YELLOW, &self.error);
         }
+        if let Some(note) = &self.info.stereo {
+            ui.colored_label(super::MUTED, note);
+        }
         if let Some(note) = &self.info.partial {
             ui.colored_label(Color32::YELLOW, note);
         }
@@ -158,4 +161,24 @@ fn comparison_uses_only_matching_stems() {
     assert_eq!(companion(standard), Some(full.clone()));
     assert_eq!(companion(&full).as_deref(), Some(standard));
     assert_ne!(companion(Path::new("different.ply")), Some(full));
+}
+
+#[test]
+#[ignore = "explicit private mesh paths required"]
+fn check_saved_surfaces() -> depthlab_usb::Result<()> {
+    for path in std::env::split_paths(&std::env::var_os("DEPTHLAB_SURFACES").unwrap()) {
+        let mut viewer = Viewer::default();
+        viewer.open(path);
+        let (file, scene) = viewer.job.take().unwrap().join().unwrap()?;
+        println!("{} triangles", scene.faces.len());
+        assert!(!scene.faces.is_empty());
+        viewer.install(file, scene);
+        let recipe = viewer.recipe().unwrap();
+        let project = super::project::Project::continuation(recipe.parent().unwrap(), &recipe)?;
+        assert!(!project.takes.is_empty());
+        if viewer.info.stereo.is_some() {
+            assert_eq!(viewer.info.label(), "Stereo detail");
+        }
+    }
+    Ok(())
 }

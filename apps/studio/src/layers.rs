@@ -160,6 +160,10 @@ pub fn write(mesh: &Mesh, dest: &Path) -> Result<()> {
                 .into(),
         );
     }
+    publish(mesh, dest)
+}
+/// Preserve the primary output even when the viewer has a lower memory budget.
+pub fn publish(mesh: &Mesh, dest: &Path) -> Result<()> {
     // Only publish fully written copies. No existing output may be replaced.
     let temp = dest.with_extension("ply.partial");
     mesh.save(&temp)?;

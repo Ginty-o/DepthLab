@@ -1,5 +1,13 @@
 # DepthLab Studio · Acquisition and review
 
+## E166 / Recovering a scan and finishing detail
+
+If capture stops unexpectedly, check that illumination is off. Power off the scanner if illumination persists. Studio keeps the recording and attempts to build from complete stereo pairs. After a crash, open the project marked **Recovery available** and choose **Recover scan**. Wait for the standard mesh. For a new pass, choose **Continue scan**, verify the connection and start on an overlapping part of the same scene. The new pass previews independently. After Stop, Studio replays both passes, aligns the new views against the earlier map and saves a combined version. If alignment fails, use **Actions → Build last pass separately**. Always keep the source files with their project.
+
+The live counters separate incoming stereo gaps, skipped preview work and tracking losses. A missing display update does not imply missing stored data. Recovery can end at an earlier clean block and does not certify a normal hardware shutdown.
+
+**Stereo detail** uses calibrated infrared depth at the accepted camera poses when color-assisted correction is unavailable. Compare it with **Standard** in the same view. The spacing label describes reconstruction sampling. It makes no accuracy guarantee. Interrupted and combined passes build a standard mesh. See [recovery, detail checks and test results](e166.md).
+
 ## E165 / Interruptions during scanning
 
 A frame discontinuity means the camera counter or timestamp jumped. During a continuous USB scan, Studio can continue past an occasional missing stereo pair. It resumes with the next matched left and right images. No action is needed. The timing report counts these gaps separately from display queue drops and tracking failures.

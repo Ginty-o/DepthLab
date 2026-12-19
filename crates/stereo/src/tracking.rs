@@ -407,6 +407,7 @@ impl Reference {
 #[derive(Default, Clone)]
 pub struct Tracker {
     atlas: natural::Atlas,
+    restarting: bool,
     recent: Vec<V>,
     pub recovery: Recovery,
     light: lighting::Lighting,
@@ -447,6 +448,7 @@ impl Tracker {
     pub fn new_take(&mut self) {
         self.light = Default::default();
         self.atlas.reset_heading();
+        self.restarting = self.accepted > 0;
         self.step = None;
         self.tentative = None;
         self.recent.clear();
@@ -543,12 +545,13 @@ impl Tracker {
             self.recent.extend_from_slice(points);
         }
         if let Some(f) = &fix {
-            self.step = if self.accepted > 0 && self.failures == 0 {
+            self.step = if !self.restarting && self.accepted > 0 && self.failures == 0 {
                 Some(self.last.inverse() * f.pose)
             } else {
                 None
             };
             self.last = f.pose;
+            self.restarting = false;
             self.accepted += 1;
             self.failures = 0
         } else {

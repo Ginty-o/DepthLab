@@ -349,3 +349,9 @@ The map uses registered stereo points before preview thinning or TSDF integratio
 ## E165 / Continuous stereo gaps
 
 The USB capture owner selects Stream::continuous_fill for the zero-duration RapidFill mode. The stream and session timeline share the isolated_pair predicate. Each live eye checks its own counter, cadence and most recent skip. The stream still requires a common ID and timestamp for every pair. Both session readers check the same rule for every skip before the trailer identifies the duration. Report::verify permits multiple skips only for a continuous session with an explicit stop marker. Report::skipped_pair records the last received ordinal after a gap. Report::missing retains per-channel totals. The on-disk format and the mapping, pause and exposure indices stay in received-pair units.
+
+## E166 / Acquisition boundary and mesh fallback
+
+The USB session stream shares one block and timeline validator across ordinary replay, discovery and bounded replay. The latter two are explicit offline operations. Only a complete session can pass Report::verify. Studio interrupted.rs owns capture intent and project recovery. project.rs stores DLRECOVERY1 bounds alongside the normal tracking recipe. shelf.rs discovers candidates without replaying large recordings. scan.rs and rebuild.rs consume the same bounded source during pose and surface generation. New takes reset motion while retaining the spatial map.
+
+Studio detail.rs owns the optional color worker, standard result isolation and adaptive mesh extraction. stereo_finish.rs is an independent Rust route from checked DLMATCH1 observations or native recording replay to DLVOL040. The volume solver and surface support requirements remain shared. See [E166](e166.md).

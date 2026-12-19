@@ -129,7 +129,9 @@ fn replay_with_stages(
     let mut all = vec![];
     // Single-take assist can run the historical, tick-indexed refinement pass.
     // Across captures ticks can repeat. Fuse the navigator's accepted poses directly.
-    let multi_assist = project.hybrid && project.takes.len() > 1;
+    let multi_assist = project.hybrid && (project.takes.len() > 1 || !project.prefixes.is_empty());
+    let mut received = 0u64;
+    let mut missing = 0u64;
     if project.takes.len() > 1 {
         map.continuous_replay();
     }
@@ -141,6 +143,18 @@ fn replay_with_stages(
     let mut constraints = std::collections::HashMap::new();
     for (part, path) in project.takes.iter().enumerate() {
         progress(part + 1, 0, 0)?;
+        let limit = project.prefixes.get(path).copied();
+        let open = || super::interrupted::open_take(path, limit);
+        let verify = |audit: &session::Report| -> Result<()> {
+            if limit.is_some() {
+                if !audit.interrupted || audit.mapping_end() <= audit.mapping_start() {
+                    return Err("Invalid interrupted mapping interval".into());
+                }
+                Ok(())
+            } else {
+                audit.verify()
+            }
+        };
         tracker.new_take();
         tracker.recovery = project.recovery;
         if multi_assist && part > 0 {
@@ -152,13 +166,14 @@ fn replay_with_stages(
         let mut window = 0..usize::MAX;
         let exposure = depthlab_usb::exposure::Controls::default();
         {
-            let mut src = File::open(path)?;
+            let mut src = open()?;
             let mut header = [0; 8];
             src.read_exact(&mut header)?;
             src.rewind()?;
             if &header == b"DLFR0002" {
-                let audit = session::parallel(
+                let audit = session::parallel_take(
                     src,
+                    limit,
                     |_, ev| {
                         if let Event::Motion(m) = ev {
                             gyro.push((m.ticks, [m.axes[3], m.axes[4], m.axes[5]]));
@@ -167,12 +182,14 @@ fn replay_with_stages(
                     },
                     |_| Ok(()),
                 )?;
-                audit.verify()?;
+                verify(&audit)?;
+                received += audit.frames[1];
+                missing += audit.missing[0];
                 if audit.link.is_some_and(session::Link::rapid) {
                     if audit.seconds == 0 {
                         map.continuous_replay();
                     }
-                    hybrid = project.hybrid && project.takes.len() == 1;
+                    hybrid = project.hybrid && !multi_assist;
                     let first = if include_preview {
                         35
                     } else {
@@ -195,7 +212,7 @@ fn replay_with_stages(
         let mut first_tick = None;
         let mut next_stage = stages.iter().copied().peekable();
         let mut pairs = super::live::Pairer::default();
-        let mut file = File::open(path)?;
+        let mut file = open()?;
         let mut magic = [0; 8];
         file.read_exact(&mut magic)?;
         file.rewind()?;
@@ -205,6 +222,7 @@ fn replay_with_stages(
         let mut parallel = if project.takes.len() == 1
             && stages.is_empty()
             && !hybrid
+            && !multi_assist
             && project.layout.is_none()
             && window.start >= 35
         {
@@ -398,10 +416,11 @@ fn replay_with_stages(
                     Ok(())
                 };
                 let r = if piped {
-                    super::rebuild::decode(file, &model, window.clone(), process, index)?
+                    super::rebuild::decode(file, limit, &model, window.clone(), process, index)?
                 } else {
-                    session::parallel(
+                    session::parallel_take(
                         file,
+                        limit,
                         |_, e| match e {
                             Event::Usb(f) => accept(f),
                             Event::Jpeg { .. } => Err("native USB required".into()),
@@ -411,7 +430,7 @@ fn replay_with_stages(
                     )?
                 };
                 crate::console::report!("{r:?}");
-                r.verify()?;
+                verify(&r)?;
             }
             _ => return Err("expected DLFR".into()),
         }
@@ -544,7 +563,7 @@ fn replay_with_stages(
             "No surface supported by fixed markers. Keep at least five markers visible.".into(),
         );
     }
-    let msg = format!(
+    let mut msg = format!(
         "{} tracked / {} lost / {} excluded · {} triangles · {}",
         tracker.accepted,
         tracker.lost,
@@ -553,15 +572,50 @@ fn replay_with_stages(
         out.display()
     );
 
-    mesh.save(out)?;
+    if !project.prefixes.is_empty() && mesh.faces.is_empty() {
+        return Err("No supported surface in the recovered interval. Original kept.".into());
+    }
+    super::layers::publish(&mesh, out)?;
     let largest = mesh.largest();
-    largest.save(&out.with_extension("largest.ply"))?;
-    super::depth::save_image(&mut render(largest), &out.with_extension("largest.png"))?;
+    if let Err(e) = largest
+        .save(&out.with_extension("largest.ply"))
+        .and_then(|_| {
+            super::depth::save_image(&mut render(largest), &out.with_extension("largest.png"))
+        })
+    {
+        msg.push_str(&format!(" / Largest component preview unavailable. {e}"));
+    }
     let mut scene = render(mesh);
     if project.layout.is_none() {
         scene.scanner_view(model.view(depthlab_stereo::tracking::Pose::identity()));
     }
-    super::depth::save_image(&mut scene, &out.with_extension("png"))?;
+    if let Err(e) = super::depth::save_image(&mut scene, &out.with_extension("png")) {
+        msg.push_str(&format!(" / Thumbnail unavailable. {e}"));
+    }
+    if received > 0 {
+        let mapped = all
+            .iter()
+            .flat_map(|t| &t.0)
+            .filter(|r| r.3.starts_with("ok,"))
+            .count();
+        let rejected = all
+            .iter()
+            .flat_map(|t| &t.0)
+            .filter(|r| r.3.starts_with("lost,") || r.3.starts_with("weak,"))
+            .count();
+        let health = format!(
+            "{}   /   {received} pairs   /   {missing} missing   /   {mapped} of {} tracked",
+            if project.prefixes.is_empty() {
+                "Verified"
+            } else {
+                "Interrupted"
+            },
+            mapped + rejected
+        );
+        if let Ok(mut f) = File::create_new(out.with_extension("health.txt")) {
+            let _ = writeln!(f, "{health}");
+        }
+    }
     Ok((msg, scene))
 }
 pub(super) fn render(mesh: depthlab_stereo::tracking::Mesh) -> super::viewport::Scene {

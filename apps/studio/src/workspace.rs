@@ -5,6 +5,7 @@ use std::{path::PathBuf, time::Duration};
 
 pub enum Offline {
     Build(Project),
+    Recover(PathBuf),
     Replay(PathBuf),
     Recorded(Project),
 }
@@ -82,6 +83,7 @@ impl Setup {
         };
         let p = Project::continuation(dir, path)?;
         if p.takes != expected.takes
+            || p.prefixes != expected.prefixes
             || p.layout != expected.layout
             || p.hybrid != expected.hybrid
             || p.auto != expected.auto
@@ -110,7 +112,9 @@ impl Setup {
 }
 impl Studio {
     pub fn offline(&mut self, action: Offline) {
+        let recovering = matches!(action, Offline::Recover(_));
         let (file, p, playback_only) = match action {
+            Offline::Recover(path) => (path, Project::default(), false),
             Offline::Build(p) => (p.takes.last().unwrap().clone(), p, false),
             Offline::Recorded(p) => (p.takes[0].clone(), p, true),
             Offline::Replay(path) => (path, Project::default(), true),
@@ -122,12 +126,18 @@ impl Studio {
         if playback_only {
             self.setup.name.push_str(" / Replay");
         }
-        if !playback_only {
+        if recovering {
+            self.setup.name = format!("Recovered / {}", self.setup.name);
+        } else if !playback_only {
             self.setup.name.push_str(" / Rebuild");
         }
         let dir = file.parent().unwrap().to_owned();
-        let detail =
-            !playback_only && p.takes.len() == 1 && !p.hybrid && !p.auto && p.layout.is_none();
+        let detail = !playback_only
+            && p.prefixes.is_empty()
+            && p.takes.len() == 1
+            && !p.hybrid
+            && !p.auto
+            && p.layout.is_none();
         self.live = Some(live::Live::start_in(
             self.root.clone(),
             live::Source::Replay(file),

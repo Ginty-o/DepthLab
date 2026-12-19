@@ -4,7 +4,10 @@ use super::{Event, Index, Link, MAGIC, MAX, Report, timeline};
 #[cfg(test)]
 #[path = "gap_tests.rs"]
 mod gap_tests;
+#[path = "prefix.rs"]
+pub mod prefix;
 use crate::Result;
+use prefix::Prefix;
 use std::{
     io::{BufReader, Read},
     sync::mpsc::sync_channel,
@@ -49,6 +52,8 @@ fn header(input: &mut impl Read) -> Result<()> {
     Ok(())
 }
 fn consume(
+    limit: Option<Prefix>,
+    mut checkpoint: Option<&mut Prefix>,
     mut next: impl FnMut(&mut Packet) -> Result<()>,
     mut visit: impl FnMut(u64, Event<'_>) -> Result<()>,
     mut index: impl FnMut(Index) -> Result<()>,
@@ -57,7 +62,19 @@ fn consume(
     let mut last = 0;
     let mut source = None;
     let mut packet = Packet::default();
+    let mut current = Prefix::default();
     for n in 0u64.. {
+        if let Some(expected) = limit
+            && n == expected.blocks
+        {
+            if current != expected || source != Some(Link::RapidFill) {
+                return Err("Recovered data changed since inspection".into());
+            }
+            let mut report = state.finish(Link::RapidFill, 0, index)?;
+            report.interrupted = true;
+            current.check()?;
+            return Ok(report);
+        }
         next(&mut packet)?;
         if !packet.valid {
             return Err("block checksum".into());
@@ -71,6 +88,9 @@ fn consume(
             5 => Link::RapidFill,
             _ => return Err("invalid transport".into()),
         };
+        if (checkpoint.is_some() || limit.is_some()) && link != Link::RapidFill {
+            return Err("Only USB RapidFill is supported for recovery".into());
+        }
         let us = u64::from_le_bytes(buf[10..18].try_into()?);
         if buf[2..10] != n.to_le_bytes() || us < last || *source.get_or_insert(link) != link {
             return Err("invalid block metadata".into());
@@ -78,10 +98,19 @@ fn consume(
         last = us;
         let data = &buf[22..];
         if packet.end() {
+            if limit.is_some() {
+                return Err("Early footer during recovery".into());
+            }
             return state.finish(link, u64::from_le_bytes(data.try_into()?), index);
         }
         state.feed(link, buf[1], data, us, &mut visit)?;
         state.drain_index(&mut index, false)?;
+        if checkpoint.is_some() || limit.is_some() {
+            current.append(&packet, state.report())?;
+            if let Some(save) = checkpoint.as_deref_mut() {
+                *save = current;
+            }
+        }
     }
     unreachable!()
 }
@@ -92,6 +121,8 @@ pub fn indexed(
 ) -> Result<Report> {
     header(&mut input)?;
     consume(
+        None,
+        None,
         |p| {
             p.read(&mut input)?;
             p.verify();
@@ -106,6 +137,19 @@ pub fn parallel(
     visit: impl FnMut(u64, Event<'_>) -> Result<()>,
     index: impl FnMut(Index) -> Result<()>,
 ) -> Result<Report> {
+    parallel_take(input, None, visit, index)
+}
+/// Parallel replay of a whole session or an explicitly inspected prefix.
+/// Check the result before publishing any outputs. Whole sessions still need verify().
+pub fn parallel_take(
+    input: impl Read + Send,
+    limit: Option<Prefix>,
+    visit: impl FnMut(u64, Event<'_>) -> Result<()>,
+    index: impl FnMut(Index) -> Result<()>,
+) -> Result<Report> {
+    if let Some(prefix) = limit {
+        prefix.check()?;
+    }
     let mut input = BufReader::with_capacity(2 << 20, input);
     header(&mut input)?;
     let workers = thread::available_parallelism().map_or(4, |n| (n.get() / 3).clamp(2, 8));
@@ -128,7 +172,11 @@ pub fn parallel(
             });
         }
         let reader = scope.spawn(move || -> std::result::Result<(), String> {
-            for tx in queues.iter().cycle() {
+            for tx in queues
+                .iter()
+                .cycle()
+                .take(limit.map_or(usize::MAX, |p| p.blocks as usize))
+            {
                 let mut p = reuse.try_recv().unwrap_or_default();
                 p.read(&mut input).map_err(|e| e.to_string())?;
                 let end = p.end();
@@ -140,6 +188,8 @@ pub fn parallel(
         });
         let mut order = ready.iter().cycle();
         let result = consume(
+            limit,
+            None,
             |p| {
                 let _ = release.try_send(std::mem::take(p));
                 *p = order

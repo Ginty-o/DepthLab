@@ -1,6 +1,6 @@
 //! Local, non-destructive project recipes. Source captures stay immutable.
 use depthlab_stereo::tracking::Recovery;
-use depthlab_usb::Result;
+use depthlab_usb::{Result, session::Prefix};
 use std::{
     io::Write,
     path::{Path, PathBuf},
@@ -20,6 +20,7 @@ pub struct Project {
     pub recovery: Recovery,
     pub preview: Option<std::sync::Arc<PreviewState>>,
     pub takes: Vec<PathBuf>,
+    pub prefixes: std::collections::HashMap<PathBuf, Prefix>,
     pub voxel: f32,
     pub far: f32,
     pub gyro: bool,
@@ -33,6 +34,7 @@ impl Default for Project {
             dense_preview: false,
             recovery: Recovery::Standard,
             takes: vec![],
+            prefixes: Default::default(),
             preview: None,
             voxel: 1.,
             far: 550.,
@@ -114,6 +116,9 @@ impl Project {
                 self.voxel, self.far, self.gyro, self.hybrid
             )
         };
+        if !self.prefixes.is_empty() {
+            text.insert_str(0, "DLRECOVERY1\n");
+        }
         for p in &self.takes {
             if p.parent() != path.parent() {
                 return Err("project and takes must share a directory".into());
@@ -122,17 +127,41 @@ impl Project {
                 .file_name()
                 .and_then(|n| n.to_str())
                 .ok_or("invalid recording name")?;
+            if let Some(s) = self.prefixes.get(p) {
+                s.check()?;
+                if !super::interrupted::partial_name(p) {
+                    return Err("Invalid recovery source".into());
+                }
+                text.push_str(&format!(
+                    "prefix {} {} {} {} {} {} ",
+                    s.blocks, s.bytes, s.fingerprint, s.pairs, s.missing, s.end
+                ));
+            } else if p.extension().is_none_or(|e| e != "dlfr") {
+                return Err("Missing recovery bounds".into());
+            }
             text.push_str(name);
             text.push('\n');
         }
-        let mut f = std::fs::File::create_new(path)?;
-        f.write_all(text.as_bytes())?;
-        f.sync_all()?;
-        Ok(())
+        // Never publish a broken recipe that hides an otherwise recoverable take.
+        let tmp = path.with_added_extension("writing");
+        let mut f = std::fs::File::create_new(&tmp)?;
+        let result = (|| -> Result<()> {
+            f.write_all(text.as_bytes())?;
+            f.sync_all()?;
+            drop(f);
+            std::fs::hard_link(&tmp, path)?;
+            Ok(())
+        })();
+        let _ = std::fs::remove_file(tmp);
+        result
     }
     pub fn load(path: &Path) -> Result<Self> {
         let text = std::fs::read_to_string(path)?;
+        let recovered = text.starts_with("DLRECOVERY1\n") || text.starts_with("DLRECOVERY1\r\n");
         let mut lines = text.lines();
+        if recovered {
+            lines.next();
+        }
         let parts: Vec<_> = lines
             .next()
             .ok_or("empty project")?
@@ -158,6 +187,7 @@ impl Project {
                 _ => Recovery::Standard,
             },
             takes: vec![],
+            prefixes: Default::default(),
             preview: None,
             voxel: size.parse()?,
             far: far.parse()?,
@@ -181,10 +211,45 @@ impl Project {
             p.layout = Some(layout);
         }
         for name in lines {
+            if recovered && name.ends_with(".partial") {
+                let mut fields = name.split_whitespace();
+                if fields.next() != Some("prefix") {
+                    return Err("Expected recovery bounds".into());
+                }
+                let mut number =
+                    || -> Result<u64> { Ok(fields.next().ok_or("Missing prefix field")?.parse()?) };
+                let s = Prefix {
+                    blocks: number()?,
+                    bytes: number()?,
+                    fingerprint: number()?,
+                    pairs: number()?,
+                    missing: number()?,
+                    end: number()?,
+                };
+                s.check()?;
+                let name = fields.next().ok_or("Missing recording name")?;
+                if Path::new(name).file_name().and_then(|n| n.to_str()) != Some(name)
+                    || fields.next().is_some()
+                {
+                    return Err("Expected local recovery source".into());
+                }
+                let take = path.with_file_name(name);
+                if !super::interrupted::partial_name(&take)
+                    || p.takes.len() >= 16
+                    || p.prefixes.insert(take.clone(), s).is_some()
+                {
+                    return Err("Invalid interrupted take".into());
+                }
+                p.takes.push(take);
+                continue;
+            }
             if Path::new(name).file_name().and_then(|x| x.to_str()) != Some(name) {
                 return Err("expected local take name".into());
             }
             p.add(&path.with_file_name(name))?;
+        }
+        if recovered && p.prefixes.is_empty() {
+            return Err("Recovery bounds missing".into());
         }
         if p.takes.is_empty() {
             return Err("project has no takes".into());

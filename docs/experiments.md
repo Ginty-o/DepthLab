@@ -952,3 +952,18 @@ cargo test --release --locked -p depthlab-studio interrupted_pair_mesh -- --igno
 ~~~
 
 Workspace formatting, Clippy, 277 default tests, locked workspace release build and synthetic import audit passed. Of 24 opt-in tests, the three E165 tests above ran explicitly. The normal Studio executable was rebuilt after the user closed it. No scanner or vendor application was operated.
+
+## E166 / Interrupted recordings, reconnect boundaries and stereo fallback
+
+See [observations, scope and limits](e166.md). Run the default workspace checks and synthetic import audit. Use private paths locally for the opt-in tests. The recovery job writes a new recipe and mesh in its input project. Use a disposable project containing unclaimed recordings and keep the originals. The following variable names accept semicolon-separated Windows paths except DEPTHLAB_GAP_PREFIX, which takes the one E165 file.
+
+~~~powershell
+cargo test --release --locked -p depthlab-usb gap_fixture -- --ignored --nocapture --test-threads=1
+cargo test --release --locked -p depthlab-usb inspect_interruption -- --ignored --nocapture
+cargo test --release --locked -p depthlab-studio recover_interrupted_project -- --ignored --nocapture
+cargo test --release --locked -p depthlab-studio continue_across_two_interruptions -- --ignored --nocapture
+cargo test --release --locked -p depthlab-studio check_saved_surfaces -- --ignored --nocapture
+.\target\release\depthlab-studio.exe --finish-detail $take $poses $freshDirectory auto
+~~~
+
+The first and fourth commands use DEPTHLAB_GAP_PREFIX. Set DEPTHLAB_INTERRUPTED, DEPTHLAB_RECOVERY_INPUT and DEPTHLAB_SURFACES for the second, third and fifth respectively. The surface check expects a local project and available input recordings. The synthetic wire test covers truncation inside the right eye, missing footer, pause and dark tail, changed bounds, checksum corruption and a valid but discontinuous stream. The first shorter combined replay fixture contained just 22 accepted poses in its first segment, below the initial 25-pose check. The longer test now requires at least 50 in each and compares repeated camera translations. The workspace passed 281 ordinary tests. Six opt-in checks ran. The native-only finish used an isolated process with Python absent from PATH. No hardware commands were sent.

@@ -64,52 +64,80 @@ fn process(
         use std::os::windows::process::CommandExt;
         cmd.creation_flags(0x08000000);
     }
-    let mut child = cmd
-        .current_dir(&root)
-        .env(
-            "PYTHONPATH",
-            env::join_paths(["local/d30lib", "local/d16lib", "scripts"].map(|dir| root.join(dir)))?,
-        )
-        .env("OPENBLAS_NUM_THREADS", "1")
-        .env("OMP_NUM_THREADS", "1")
-        .arg("-u")
-        .arg(root.join("scripts/pipeline40.py"))
-        .arg(abs(take)?)
-        .arg(abs(trace)?)
-        .arg(&dest)
-        .arg(env::current_exe()?)
-        // A GUI launched from Explorer detaches its private console. Its
-        // inherited input handle may be invalid, even with CREATE_NO_WINDOW.
-        .stdin(std::process::Stdio::null())
-        .stdout(log.try_clone()?)
-        .stderr(log)
-        .spawn()
-        .map_err(|e| {
-            let reason = format!("Could not start the Python detail worker. {e}");
-            let _ = fs::write(&log_path, &reason);
-            reason
-        })?;
-    let mut notified = false;
-    let status = loop {
-        if let Some(status) = child.try_wait()? {
-            break status;
+    let primary = (|| -> Result<()> {
+        let mut child = cmd
+            .current_dir(&root)
+            .env(
+                "PYTHONPATH",
+                env::join_paths(
+                    ["local/d30lib", "local/d16lib", "scripts"].map(|dir| root.join(dir)),
+                )?,
+            )
+            .env("OPENBLAS_NUM_THREADS", "1")
+            .env("OMP_NUM_THREADS", "1")
+            .arg("-u")
+            .arg(root.join("scripts/pipeline40.py"))
+            .arg(abs(take)?)
+            .arg(abs(trace)?)
+            .arg(&dest)
+            .arg(env::current_exe()?)
+            // A GUI launched from Explorer detaches its private console. Its
+            // inherited input handle may be invalid, even with CREATE_NO_WINDOW.
+            .stdin(std::process::Stdio::null())
+            .stdout(log.try_clone()?)
+            .stderr(log)
+            .spawn()
+            .map_err(|e| {
+                let reason = format!("Could not start the Python detail worker. {e}");
+                let _ = fs::write(&log_path, format!("{reason}\n"));
+                reason
+            })?;
+        let mut notified = false;
+        let status = loop {
+            if let Some(status) = child.try_wait()? {
+                break status;
+            }
+            if cancel.load(Ordering::Acquire) && !notified {
+                notified = fs::write(dest.join("cancel.request"), b"cancel").is_ok();
+            }
+            std::thread::sleep(std::time::Duration::from_millis(150));
+        };
+        if !status.success() {
+            return Err(fs::read_to_string(dest.join("error.txt"))
+                .unwrap_or_else(|_| "Detail worker stopped. Check the build log.".into())
+                .into());
         }
-        if cancel.load(Ordering::Acquire) && !notified {
-            notified = fs::write(dest.join("cancel.request"), b"cancel").is_ok();
-        }
-        std::thread::sleep(std::time::Duration::from_millis(150));
-    };
+        Ok(())
+    })();
     drop(scratch);
-    // The private, paired depth maps are only consumed by this child.
-    // Release them on cancellation and failed checks as well as success.
-    let _ = fs::remove_file(dest.join("matched.bin"));
-    check()?;
-    if !status.success() {
-        let reason = fs::read_to_string(dest.join("error.txt")).unwrap_or_else(|_| {
-            "Detail worker stopped. Check the Python environment and build log.".into()
-        });
-        return Err(format!("{reason} See {}", log_path.display()).into());
+    let result = (|| -> Result<_> {
+        check()?;
+        match primary {
+            Ok(()) => Ok(dest.join("depth.vol")),
+            Err(e) if adapt => {
+                use std::io::Write;
+                let mut log = fs::OpenOptions::new().append(true).open(&log_path)?;
+                writeln!(log, "Optional color correction unavailable. {e}")?;
+                let note = super::stereo_finish::build(&root, take, trace, &dest, check).map_err(
+                    |why| {
+                        let _ = writeln!(log, "Stereo detail unavailable. {why}");
+                        format!(
+                            "Stereo detail unavailable. {why}. See {}",
+                            log_path.display()
+                        )
+                    },
+                )?;
+                writeln!(log, "{note}")?;
+                fs::write(dest.join("stereo.txt"), note)?;
+                Ok(dest.join("stereo.vol"))
+            }
+            Err(e) => Err(format!("{e} See {}", log_path.display()).into()),
+        }
+    })();
+    for name in ["matched.bin", "matched.ready", "stereo.bin", "stereo.rays"] {
+        let _ = fs::remove_file(dest.join(name));
     }
+    let volume = result?;
     let mut spacing = pitch;
     let mesh = loop {
         check()?;
@@ -118,7 +146,7 @@ fn process(
             format!("10 Reconstructing the surface at {spacing:.2} mm"),
         )?;
         let result = depthlab_stereo::volume::detail::reconstruct_checked(
-            &mut File::open(dest.join("depth.vol"))?,
+            &mut File::open(&volume)?,
             spacing,
             check,
         );
@@ -143,7 +171,11 @@ fn process(
     fs::write(dest.join("stage.txt"), "11 Saving the detail mesh")?;
     let part = dest.join("scene.partial");
     mesh.save(&part)?;
+    File::options().write(true).open(&part)?.sync_all()?;
     fs::rename(part, dest.join("scene.ply"))?;
+    if volume == dest.join("stereo.vol") {
+        let _ = fs::remove_file(volume);
+    }
     let _ = fs::write(dest.join("stage.txt"), "12 Preparing the viewer");
     Ok(mesh)
 }
@@ -165,11 +197,13 @@ fn next_pitch(pitch: f32, reason: &str) -> Option<f32> {
 #[derive(Default, Clone)]
 pub struct Info {
     pub partial: Option<String>,
+    pub stereo: Option<String>,
     pub pitch: Option<f32>,
 }
 impl Info {
     pub fn load(dir: &Path) -> Self {
         Self {
+            stereo: fs::read_to_string(dir.join("stereo.txt")).ok(),
             partial: fs::read_to_string(dir.join("partial.txt"))
                 .ok()
                 .filter(|s| !s.is_empty()),
@@ -180,7 +214,9 @@ impl Info {
         }
     }
     pub fn label(&self) -> &'static str {
-        if self.partial.is_some() {
+        if self.stereo.is_some() {
+            "Stereo detail"
+        } else if self.partial.is_some() {
             "Partial detail"
         } else {
             "Full detail"

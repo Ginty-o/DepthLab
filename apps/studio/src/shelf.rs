@@ -137,6 +137,18 @@ fn recipe(p: PathBuf) -> Item {
             s.takes.len(),
             if s.takes.len() == 1 { "" } else { "s" }
         );
+        if !s.prefixes.is_empty() {
+            if e.status == "Standard" {
+                e.status = "Recovered";
+            }
+            e.note.push_str("   /   Recovered data");
+        }
+        let health = p.with_extension("health.txt");
+        if health.metadata().is_ok_and(|m| m.len() < 512)
+            && let Ok(text) = fs::read_to_string(health)
+        {
+            e.note = format!("{}   /   {}", text.trim(), e.note);
+        }
         if s.takes.len() > 1 && log.contains("could not lock to the map") {
             e.note = "Pass did not align. Use Actions to build the last pass separately.".into();
         }
@@ -152,7 +164,7 @@ fn recipe(p: PathBuf) -> Item {
                 "Missing raw"
             };
         }
-        if e.status == "Check log"
+        if matches!(e.status, "Check log" | "Standard")
             && std.is_file()
             && !detail.is_file()
             && let Some((_, why)) = log.split_once("Standard mesh retained. ")
@@ -213,7 +225,9 @@ fn folder(path: PathBuf) -> Item {
         .collect();
     e.bytes = e.raw.iter().map(|p| size(p)).sum();
     if let Some(latest) = entries.first() {
-        e.status = if entries
+        e.status = if entries.iter().any(|v| v.status == "Interrupted") {
+            "Recovery available"
+        } else if entries
             .iter()
             .any(|v| matches!(v.status, "Missing raw" | "Check log" | "Check recipe"))
         {
@@ -235,6 +249,7 @@ fn folder(path: PathBuf) -> Item {
 }
 fn scan(dir: &Path, root: bool) -> Vec<Item> {
     let mut entries = vec![];
+    let mut interrupted = vec![];
     for entry in fs::read_dir(dir).into_iter().flatten().flatten() {
         let Ok(kind) = entry.file_type() else {
             continue;
@@ -258,6 +273,11 @@ fn scan(dir: &Path, root: bool) -> Vec<Item> {
         }
         if p.extension().is_some_and(|s| s == "dlproj") {
             entries.push(recipe(p))
+        } else if !root
+            && p.extension().is_some_and(|e| e == "partial" || e == "dlfr")
+            && super::interrupted::candidate(&p)
+        {
+            interrupted.push(p);
         } else if !root
             && p.extension().is_some_and(|s| s == "ply")
             && !p.with_extension("dlproj").exists()
@@ -289,6 +309,18 @@ fn scan(dir: &Path, root: bool) -> Vec<Item> {
             item.thumb = Some(item.path.with_extension("png"));
             entries.push(item)
         }
+    }
+    for p in interrupted {
+        if entries.iter().any(|e| e.raw.contains(&p)) {
+            continue;
+        }
+        let mut item = Item::new(p.clone());
+        item.display = layers::title(&p);
+        item.status = "Interrupted";
+        item.note = "Check saved frames and rebuild offline. The original stays here.".into();
+        item.bytes = size(&p);
+        item.raw = vec![p];
+        entries.push(item);
     }
     entries.sort_by_key(|x| std::cmp::Reverse(x.time));
     entries
@@ -416,4 +448,146 @@ fn mixed_project_lists_layers_and_retired_state() {
     }
     fs::remove_dir(d).unwrap();
     fs::remove_dir(root).unwrap()
+}
+
+#[test]
+#[ignore = "requires private interrupted captures, GPU and explicit output in the source project"]
+fn recover_interrupted_project() -> depthlab_usb::Result<()> {
+    use crate::live::{Live, Options, Source};
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    for path in std::env::split_paths(&std::env::var_os("DEPTHLAB_RECOVERY_INPUT").unwrap()) {
+        let dir = path.parent().unwrap();
+        let before = path.metadata()?;
+        assert!(dir.join(".dlspace").is_file());
+        assert!(
+            scan(dir, false)
+                .iter()
+                .any(|e| e.path == path && e.status == "Interrupted")
+        );
+        let mut job = Live::start_in(
+            root.clone(),
+            Source::Replay(path.clone()),
+            Project::default(),
+            Options {
+                dir: dir.to_owned(),
+                name: format!("Recovered / {}", layers::title(&path)),
+                key: false,
+                feedback: false,
+                detail: false,
+                playback_only: false,
+            },
+        );
+        while job.running() {
+            std::thread::sleep(Duration::from_millis(250));
+            job.poll();
+        }
+        let recipe = job.recipe().ok_or("No recipe")?;
+        let log = fs::read_to_string(recipe.with_extension("history.txt"))?;
+        println!("{log}");
+        let p = Project::continuation(dir, &recipe)?;
+        assert!(p.prefixes.contains_key(&path));
+        let after = path.metadata()?;
+        assert_eq!(
+            (before.len(), before.modified()?),
+            (after.len(), after.modified()?)
+        );
+        let shelf = scan(dir, false);
+        assert!(!shelf.iter().any(|e| e.path == path));
+        let item = shelf.iter().find(|e| e.path == recipe).unwrap();
+        println!("{} / {}", item.status, item.note);
+        assert_eq!(item.status, "Recovered");
+        assert!(item.mesh.is_some());
+    }
+    Ok(())
+}
+
+#[test]
+fn interruption_is_discoverable_local_and_continuable() -> depthlab_usb::Result<()> {
+    use crate::interrupted;
+    let root = std::env::temp_dir().join(format!(
+        "dl-recovery-{}-{}",
+        std::process::id(),
+        layers::stamp()
+    ));
+    fs::create_dir(&root)?;
+    let dir = layers::new_folder(&root, "Scan")?;
+    let raw = dir.join("preview-42.partial");
+    let prior = dir.join("preview-29.dlfr");
+    let mut setup = Project {
+        recovery: depthlab_stereo::tracking::Recovery::Map,
+        far: 410.,
+        ..Default::default()
+    };
+    setup.add(&prior)?;
+    fs::write(&prior, b"DLFR0002\x05\x03")?;
+    interrupted::intent(&setup, &raw.with_extension("dlfr"))?;
+    fs::write(&raw, b"DLFR0002\x05\x03")?;
+    assert!(!interrupted::candidate(&raw));
+    fs::File::options()
+        .write(true)
+        .open(&raw)?
+        .set_len(140_000_000)?;
+    let mesh_fragment = dir.join("preview-9.ply.partial");
+    fs::write(&mesh_fragment, b"DLFR0002\x05\x03")?;
+    assert_eq!(scan(&root, true)[0].status, "Recovery available");
+    let items = scan(&dir, false);
+    assert_eq!(items.len(), 1);
+    assert_eq!(items[0].path, raw);
+    assert!(!items[0].recipe && items[0].mesh.is_none());
+    assert!(interrupted::restore(&raw).is_err());
+    assert!(interrupted::open_take(&raw, None).is_err());
+    let intent = raw.with_extension("pending");
+    let mut p = Project::load(&intent)?;
+    assert_eq!(p.far, 410.);
+    assert_eq!(p.takes.pop(), Some(raw.with_extension("dlfr")));
+    p.takes.push(raw.clone());
+    p.prefixes.insert(
+        raw.clone(),
+        depthlab_usb::session::Prefix {
+            blocks: 100,
+            bytes: 7500,
+            fingerprint: 924,
+            pairs: 49,
+            missing: 0,
+            end: 49,
+        },
+    );
+    let recipe = dir.join("preview-77.dlproj");
+    p.save(&recipe)?;
+    interrupted::published(&raw);
+    assert!(!intent.exists());
+    let mut q = Project::continuation(&dir, &recipe)?;
+    assert_eq!(q.prefixes, p.prefixes);
+    assert_eq!(q.takes, p.takes);
+    assert_eq!(q.recovery, p.recovery);
+    assert_eq!(scan(&dir, false).len(), 1);
+    let joint = dir.join("preview-88.dlproj");
+    q.add(&joint.with_extension("dlfr"))?;
+    q.save(&joint)?;
+    let combined = Project::load(&joint)?;
+    assert_eq!(combined.prefixes, p.prefixes);
+    assert_eq!(combined.takes.len(), 3);
+    let text = fs::read_to_string(&recipe)?;
+    for bad in [
+        text.replace("preview-42.partial", "../preview-42.partial"),
+        text.replace("DLRECOVERY1\n", ""),
+        text.replace("49 0 49", "49 0 50"),
+        "DLPROJECT7 1 500 true map\npreview-42.partial\n".to_owned(),
+    ] {
+        fs::write(&recipe, bad)?;
+        assert!(Project::load(&recipe).is_err());
+    }
+    for path in [
+        recipe,
+        raw,
+        prior,
+        mesh_fragment,
+        joint,
+        dir.join(".dlspace"),
+    ] {
+        fs::remove_file(path)?;
+    }
+    fs::remove_dir(dir)?;
+    fs::remove_dir(root)?;
+    Ok(())
 }

@@ -65,6 +65,8 @@ fn gap_fixture_synthetic_round_trip() -> Result<()> {
     out.write_all(MAGIC)?;
     let mut n = 0;
     let mut live = Stream::continuous_fill();
+    let position = std::cell::Cell::new((8u64, 0u64));
+    let mut split_at = (0, 0);
     let mut emit = |kind, bytes: &[u8]| -> Result<()> {
         for part in bytes.chunks(MAX) {
             put(
@@ -81,6 +83,7 @@ fn gap_fixture_synthetic_round_trip() -> Result<()> {
                 live.push(part)?;
             }
             n += 1;
+            position.set((position.get().0 + 30 + part.len() as u64, n));
         }
         Ok(())
     };
@@ -101,6 +104,9 @@ fn gap_fixture_synthetic_round_trip() -> Result<()> {
         }
         if i % 10 == 0 {
             emit(3, &[0; 10])?;
+        }
+        if i == 74 {
+            split_at = position.get();
         }
         if i == 87 {
             emit(
@@ -148,6 +154,61 @@ fn gap_fixture_synthetic_round_trip() -> Result<()> {
     live.finish_paused(128)?;
     let indexed = super::indexed(File::open(&path)?, |_, _| Ok(()), |_| Ok(()));
     let parallel = super::parallel(File::open(&path)?, |_, _| Ok(()), |_| Ok(()));
+    let (bytes, next) = split_at;
+    let truncated =
+        || -> Result<_> { Ok(File::open(&path)?.take(bytes + 1941504 + 8 * 30 + 412_000)) };
+    let (good, reason) = prefix::inspect(truncated()?)?;
+    assert!(reason.contains("footer"));
+    assert_eq!((good.pairs, good.missing, good.end), (73, 1, 73));
+    let run = |limit| parallel_take(truncated()?, Some(limit), |_, _| Ok(()), |_| Ok(()));
+    let r = run(good)?;
+    assert!(r.unpaired_left && r.interrupted && r.verify().is_err());
+    assert_eq!(r.mapping_end(), 73);
+    assert!(
+        run(Prefix {
+            fingerprint: good.fingerprint ^ 1,
+            ..good
+        })
+        .is_err()
+    );
+    assert!(super::parallel(truncated()?, |_, _| Ok(()), |_| Ok(())).is_err());
+    let (paused, _) = prefix::inspect(File::open(&path)?.take(position.get().0 - 38))?;
+    assert_eq!((paused.pairs, paused.end, paused.missing), (172, 128, 2));
+    // Supply a checksum-valid jump by multiple periods after the 73 good pairs.
+    let mut bad = vec![0; 1941504];
+    bad[..4].copy_from_slice(&[61, 64, 0, 0]);
+    bad[4..8].copy_from_slice(&(u32::MAX - 70).wrapping_add(80).to_be_bytes());
+    bad[8..12].copy_from_slice(&1941441u32.to_be_bytes());
+    bad[12..16].copy_from_slice(&(u32::MAX - 18001).wrapping_add(80 * 250 + 14).to_be_bytes());
+    bad[56..64].copy_from_slice(&[254, 1].repeat(4));
+    let mut burst = vec![];
+    for (k, chunk) in bad.chunks(MAX).enumerate() {
+        put(
+            &mut burst,
+            Link::RapidFill,
+            next + k as u64,
+            Block {
+                kind: 1,
+                us: next + k as u64,
+                data: chunk.to_vec(),
+            },
+        )?;
+    }
+    let interrupted = |tail: Vec<u8>| -> Result<_> {
+        prefix::inspect(
+            File::open(&path)?
+                .take(bytes)
+                .chain(std::io::Cursor::new(tail)),
+        )
+    };
+    let (saved, reason) = interrupted(burst.clone())?;
+    assert!(reason.contains("burst"), "{reason}");
+    assert_eq!(saved.pairs, 73);
+    burst[99] ^= 1;
+    let (saved, reason) = interrupted(burst)?;
+    assert!(reason.contains("checksum"));
+    assert_eq!(saved.blocks, next);
+    assert_eq!(saved.pairs, 73);
     std::fs::remove_file(path)?;
     for r in [indexed?, parallel?] {
         r.verify()?;
@@ -155,6 +216,43 @@ fn gap_fixture_synthetic_round_trip() -> Result<()> {
         assert_eq!(r.frames, [172, 172, 7]);
         assert_eq!(r.mapping_end(), 128);
         assert_eq!(r.exposure_changes, [(86, 2000)]);
+        println!("{r:?}");
+    }
+    Ok(())
+}
+
+#[test]
+#[ignore = "requires a private interrupted recording"]
+fn inspect_interruption() -> Result<()> {
+    for path in std::env::split_paths(&std::env::var_os("DEPTHLAB_INTERRUPTED").unwrap()) {
+        let (prefix, reason) = prefix::inspect(File::open(&path)?)?;
+        println!("{prefix:?} {reason}");
+        let mut last = [None; 2];
+        let r = parallel_take(
+            File::open(path)?,
+            Some(prefix),
+            |_, _| Ok(()),
+            |i| {
+                if i.channel < 2 {
+                    if let Some((id, t, us)) = last[i.channel]
+                        && i.id.wrapping_sub(id) > 1
+                    {
+                        println!(
+                            "eye {} {} -> {} tick delta {} host delta {}us",
+                            i.channel,
+                            id,
+                            i.id,
+                            i.ticks.wrapping_sub(t),
+                            i.host_us - us
+                        );
+                    }
+                    last[i.channel] = Some((i.id, i.ticks, i.host_us));
+                }
+                Ok(())
+            },
+        )?;
+        assert!(r.interrupted && r.verify().is_err());
+        assert_eq!(r.mapping_end(), prefix.end);
         println!("{r:?}");
     }
     Ok(())

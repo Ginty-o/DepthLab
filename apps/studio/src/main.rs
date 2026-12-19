@@ -18,6 +18,7 @@ mod gap_bench;
 mod geometry_tools;
 mod home;
 mod hybrid;
+mod interrupted;
 mod layers;
 mod live;
 mod marker_track;
@@ -48,6 +49,7 @@ mod scan;
 mod sensors;
 mod shelf;
 mod station;
+mod stereo_finish;
 #[cfg(test)]
 mod tracking_bench;
 mod trajectory;
@@ -108,7 +110,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             workspace::Offline::Build(project::Project::load(&p)?)
         } else if !rebuild && p.extension().is_some_and(|e| e == "dlproj") {
             let project = project::Project::load(&p)?;
-            if project.takes.len() != 1 {
+            if !project.prefixes.is_empty() || project.takes.len() != 1 {
                 return Err("Choose a single recording for playback.".into());
             }
             workspace::Offline::Recorded(project)

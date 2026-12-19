@@ -49,6 +49,9 @@ pub fn detail_inputs(
         let written = worker.join().map_err(|_| "Stereo input worker stopped")?;
         written?;
         result?;
+        if let Some(path) = matched {
+            File::create_new(path.with_extension("ready"))?.sync_all()?;
+        }
         Ok(())
     })
 }
@@ -153,9 +156,11 @@ fn collect(
     let mut meta = BufWriter::new(File::create_new(out.join("frames.csv"))?);
     writeln!(meta, "id,tick,color,dt")?;
     let mut count = 0;
+    let mut offsets = BTreeMap::<i32, usize>::new();
     for (pair, t, id) in links {
         if let Some(u) = times.get(&id) {
             let dt = u.wrapping_sub(t) as i32;
+            *offsets.entry(dt).or_default() += 1;
             if dt.unsigned_abs() <= 25 {
                 writeln!(meta, "{pair},{t},{id},{dt}")?;
                 count += 1;
@@ -164,6 +169,14 @@ fn collect(
     }
     meta.flush()?;
     println!("{count} synchronized exposures out of {}", times.len());
+    let outside = offsets
+        .iter()
+        .filter(|(dt, _)| dt.unsigned_abs() > 25)
+        .map(|(_, n)| n)
+        .sum::<usize>();
+    println!(
+        "Color minus stereo offsets (100 us ticks, limit +/-25) {offsets:?}, {outside} outside timing window"
+    );
     Ok(())
 }
 

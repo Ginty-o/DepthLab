@@ -447,3 +447,9 @@ Persist a new mode so replay and continuation remain reproducible. Keep the prev
 A lifetime limit of one missing stereo pair failed a long scan on the second isolated event even though 692 ordinary transitions separated them. Use a local loss rate for continuous RapidFill. Require 40 clean transitions before admitting another single missed exposure. One second at 40 Hz is a conservative engineering choice. Revisit it with more recordings. Preserve strict rejection of bursts, malformed packets, bad timestamps, individual-eye mismatches, repeated pixels and incomplete recordings. Keep existing timed trial rules and preserve independent checks for motion, exposure changes, illumination and shutdown.
 
 Do not invent data to close an interrupted recording. A diagnostic PLY can use earlier complete stereo observations with unambiguous logged poses. Isolate this procedure from publication and normal project playback.
+
+## E166 / Save usable measurements without inventing a successful stop
+
+An actual interrupted scan can contain thousands of good pairs. Keep the original, pin a run of sequential blocks and require fresh validation on every read. Use separate recovery recipes. The application never silently resumes illumination after losing USB. Restart as a new overlapping take, with no assumed maximum one-frame movement across the interruption. Display source, preview and tracking counters independently.
+
+A failed color pose graph should not invalidate measured stereo depth. Keep the original synchronization and independent correction checks. If they fail, require bidirectional depth agreement on the existing accepted poses and make the lack of color correction visible. If neither detail method is justified, retain the standard surface. Avoid presenting a large triangle count as evidence of dimensional accuracy.

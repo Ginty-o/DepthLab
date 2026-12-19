@@ -130,6 +130,11 @@ struct Stats {
     burst: bool,
     recorded: bool,
     arrivals: Vec<(u32, Duration, bool)>,
+    received: usize,
+    input_gaps: usize,
+    preview_drops: usize,
+    interrupted: String,
+    checking: bool,
     ui_time: Duration,
     ui_calls: usize,
     monitor: super::revisit::Monitor,
@@ -944,6 +949,11 @@ fn run(
             let drops = p.drops;
             p.enqueue(&tx, pair)?;
             arrivals.push((id, dt, p.drops != drops));
+            if let Ok(mut s) = stats.try_lock() {
+                s.received = p.count;
+                s.input_gaps = p.gaps;
+                s.preview_drops = p.drops;
+            }
         }
         Ok(())
     };
@@ -1047,7 +1057,13 @@ fn run(
         Ok(())
     })();
     drop(tx);
-    stats.lock().unwrap().arrivals = arrivals;
+    {
+        let mut state = stats.lock().unwrap();
+        state.arrivals = arrivals;
+        state.received = p.count;
+        state.input_gaps = p.gaps;
+        state.preview_drops = p.drops;
+    }
     let processed = worker.join();
     drop(monitor);
     stats.lock().unwrap().monitor = Default::default();
@@ -1485,7 +1501,7 @@ fn phase(
         if failed {
             return "Check log";
         }
-        if control.stopped() {
+        if control.stopped() && stats.interrupted.is_empty() {
             return "Cancelled";
         }
         if control.paused() && stats.project.is_some() && !stats.building {
@@ -1623,7 +1639,10 @@ impl Live {
             Source::Usb(m) => m.session_seconds().saturating_sub(2),
             _ => 0,
         };
+        let recovering =
+            matches!(source, Source::Replay(_)) && !playback_only && project.takes.is_empty();
         let title = match &source {
+            Source::Replay(_) if recovering => "Recover scan".to_owned(),
             Source::Replay(p) if project.takes.contains(p) => "Offline rebuild".into(),
             Source::Replay(_) => "Depth replay".to_owned(),
             Source::Usb(DepthMode::RapidFill(_)) => "USB · IR + white".into(),
@@ -1677,7 +1696,7 @@ impl Live {
         }
         let log = dest.with_extension("csv");
         let dest_mesh = dest.with_extension("ply");
-        let path = match &source {
+        let mut path = match &source {
             Source::Replay(p) => p.clone(),
             _ => dest.with_extension("dlfr"),
         };
@@ -1686,26 +1705,65 @@ impl Live {
         let r = requests.clone();
         let job = thread::spawn(move || {
             let finish_only = replay && !playback_only && project.takes.contains(&path);
-            let mut result = if finish_only {
+            let manual = matches!(source, Source::Usb(DepthMode::RapidFill(_))) && limit == 0;
+            let mut recover = recovering;
+            let mut result = if recovering {
+                String::new()
+            } else if finish_only {
                 "Offline rebuild".to_owned()
             } else {
-                run(
+                if manual {
+                    super::interrupted::intent(&project, &path)
+                        .map_err(|e| format!("Unable to save scan setup. {e}"))?;
+                }
+                let trial = run(
                     root.clone(),
                     source,
                     c.clone(),
                     s.clone(),
                     rapid.then_some(path.as_path()),
-                )
-                .map_err(|e| {
-                    if rapid {
-                        capture_failure::preserve(&path, &c, &s, &e.to_string())
-                    } else {
-                        e.to_string()
+                );
+                if manual && !path.exists() && !path.with_extension("partial").exists() {
+                    super::interrupted::published(&path);
+                }
+                match trial {
+                    Ok(result) => result,
+                    Err(e) if !rapid => return Err(e.to_string()),
+                    Err(e) => {
+                        let note = capture_failure::preserve(&path, &c, &s, &e.to_string());
+                        if !manual {
+                            return Err(note);
+                        }
+                        if !path.is_file() {
+                            path = path.with_extension("partial");
+                        }
+                        if !super::interrupted::candidate(&path) {
+                            return Err(note);
+                        }
+                        s.lock().unwrap_or_else(|e| e.into_inner()).interrupted = note.clone();
+                        recover = true;
+                        note
                     }
-                })?
+                }
             };
+            if recover {
+                {
+                    let mut state = s.lock().unwrap();
+                    state.checking = true;
+                    state.building = true;
+                    state.detail_requested = false;
+                    state.started = Some(Instant::now());
+                }
+                let checked = super::interrupted::restore(&path);
+                s.lock().unwrap().checking = false;
+                let (saved, why) =
+                    checked.map_err(|e| format!("{result} / Recovery unavailable. {e}"))?;
+                project = saved;
+                result.push_str(&format!("Recovered recording / {why}"));
+            }
             let warm = std::mem::take(&mut s.lock().unwrap().warm);
             if rapid
+                && !recover
                 && c.exposure.status().is_some()
                 && let Err(e) = capture_failure::save_text(
                     &path.with_extension("exposure.csv"),
@@ -1714,15 +1772,20 @@ impl Live {
             {
                 result.push_str(&format!(" / Exposure log unavailable {e}"));
             }
-            if rapid && let Err(e) = write_trace(&s.lock().unwrap(), &log) {
+            if rapid
+                && !recover
+                && let Err(e) = write_trace(&s.lock().unwrap(), &log)
+            {
                 result.push_str(&format!(" · CSV failed: {e}"));
             }
             if replay && playback_only {
                 return Ok(result);
             }
-            if (rapid || replay) && !c.stopped() && path.exists() {
+            if (rapid || replay) && (recover || !c.stopped()) && path.exists() {
                 let save_only = c.disk_stop.load(std::sync::atomic::Ordering::Acquire);
                 let full = detail
+                    && !recover
+                    && project.prefixes.is_empty()
                     && project.layout.is_none()
                     && (rapid || finish_only)
                     && !project.hybrid
@@ -1741,6 +1804,9 @@ impl Live {
                 }
                 let recipe = dest_mesh.with_extension("dlproj");
                 project.save(&recipe).map_err(|e| e.to_string())?;
+                if manual || recovering {
+                    super::interrupted::published(&path);
+                }
                 super::layers::save_title(&recipe, &name);
                 s.lock().unwrap().project = Some(project.clone());
                 if save_only {
@@ -1760,14 +1826,25 @@ impl Live {
                                 state.started_detail = Some(Instant::now());
                             }
                             let out = dest_mesh.with_extension("detail");
-                            match super::detail::controlled(
-                                &root,
-                                &path,
-                                &dest_mesh.with_extension("poses.csv"),
-                                &out,
-                                &r.cancel,
-                                warm,
-                            ) {
+                            let detail_result =
+                                std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                                    super::detail::controlled(
+                                        &root,
+                                        &path,
+                                        &dest_mesh.with_extension("poses.csv"),
+                                        &out,
+                                        &r.cancel,
+                                        warm,
+                                    )
+                                }))
+                                .unwrap_or_else(|p| {
+                                    Err(format!(
+                                        "Detail worker stopped. {}",
+                                        super::rebuild::panic_reason(&*p)
+                                    )
+                                    .into())
+                                });
+                            match detail_result {
                                 Ok(mesh) => {
                                     let mut scene = super::scan::render(mesh);
                                     if let Ok(model) = super::depth::model(&root) {
@@ -1785,7 +1862,9 @@ impl Live {
                                     ));
                                 }
                                 Err(e) => {
-                                    s.lock().unwrap().mesh_failed = true;
+                                    // The standard surface already committed. Report an unavailable
+                                    // enhancement independently of a cancelled or failed core job.
+                                    s.lock().unwrap().mesh_failed = r.cancelled();
                                     result.push_str(&format!(" / Standard mesh retained. {e}"))
                                 }
                             }
@@ -1843,7 +1922,19 @@ impl Live {
             let s = self.stats.lock().unwrap();
             (s.building, s.detail_requested, s.detail_building)
         };
-        if active && building {
+        {
+            let state = self.stats.lock().unwrap();
+            if !state.interrupted.is_empty() {
+                ui.colored_label(Color32::YELLOW,"Capture interrupted. Check that both lights are off before reconnecting. If still lit, power off the scanner.");
+                ui.collapsing("Capture fault", |ui| {
+                    ui.label(&state.interrupted);
+                });
+            }
+            if state.checking {
+                ui.horizontal(|ui|{ui.spinner(); ui.label("Checking interrupted recording and locating the last complete stereo pair…");});
+            }
+        }
+        if active && building && !self.stats.lock().unwrap().checking {
             let (standard, start, started_detail) = {
                 let s = self.stats.lock().unwrap();
                 (s.standard_progress, s.started, s.started_detail)
@@ -1958,6 +2049,22 @@ impl Live {
                     }
                 }
             });
+            if scanning {
+                let s = self.stats.lock().unwrap();
+                ui.horizontal_wrapped(|ui| {
+                    ui.small(format!(
+                        "Recording   {} pairs   /   {} gaps",
+                        s.received, s.input_gaps
+                    ));
+                    ui.separator();
+                    ui.small(format!("Preview   {} skipped", s.preview_drops));
+                    ui.separator();
+                    ui.small(format!(
+                        "Tracking   {} accepted   /   {} lost",
+                        s.tracked, s.lost
+                    ));
+                });
+            }
             if (scanning || self.offline) && !tracking.is_empty() {
                 let tracking = if tracking.starts_with("Tracking \u{b7}") {
                     if tracking.contains("beyond far limit") {
@@ -1990,7 +2097,10 @@ impl Live {
                 },
             );
         } else if !self.status.is_empty() {
-            if self.failed || self.control.disk_stop.load(Acquire) {
+            if self.failed
+                || self.status.contains("Standard mesh retained.")
+                || self.control.disk_stop.load(Acquire)
+            {
                 let warning = if self.status.contains("Standard mesh retained") {
                     "Standard mesh saved. Detail could not finish."
                 } else if self.status.contains("Arm cancelled") {
@@ -2066,6 +2176,9 @@ impl Live {
         }
         let final_mesh = self.scene.as_ref().is_some_and(|s| !s.faces.is_empty());
         if final_mesh {
+            if let Some(note) = &self.detail_info.stereo {
+                ui.colored_label(super::MUTED, note);
+            }
             if let Some(note) = &self.detail_info.partial {
                 ui.colored_label(Color32::YELLOW, note);
             }

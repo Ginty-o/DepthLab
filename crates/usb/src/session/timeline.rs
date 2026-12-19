@@ -22,6 +22,8 @@ pub struct Index {
 }
 #[derive(Debug, Default)]
 pub struct Report {
+    /// True only for an explicitly bounded offline recovery. Never a clean capture.
+    pub interrupted: bool,
     /// Acknowledged host requests, not measured exposure. Kind 6, RapidFill only.
     pub exposure_changes: Vec<(u64, u16)>,
     pub start_pair: Option<u64>,
@@ -47,11 +49,17 @@ impl Report {
     }
     pub fn mapping_end(&self) -> u64 {
         self.pause_pair.unwrap_or_else(|| {
+            if self.interrupted {
+                return self.frames[1];
+            }
             let end = self.seconds.saturating_mul(40).saturating_sub(45);
             end.saturating_sub(u64::from(self.skipped_pair.is_some_and(|i| i < end)))
         })
     }
     pub fn verify(&self) -> Result<()> {
+        if self.interrupted {
+            return Err("recovered data cannot certify shutdown or a complete session".into());
+        }
         if self.link.is_some_and(Link::rapid) {
             let fill = self.link == Some(Link::RapidFill);
             let count = self.frames[1];
@@ -132,6 +140,9 @@ pub(super) struct State {
     r: Report,
 }
 impl State {
+    pub(super) fn report(&self) -> &Report {
+        &self.r
+    }
     fn image(&mut self, k: usize, id: u32, t: u32, us: u64) -> Result<()> {
         if let Some((last, tick)) = self.prev[k] {
             let d = id.wrapping_sub(last);
