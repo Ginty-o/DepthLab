@@ -1,5 +1,11 @@
 # DepthLab Studio · Acquisition and review
 
+## E165 / Interruptions during scanning
+
+A frame discontinuity means the camera counter or timestamp jumped. During a continuous USB scan, Studio can continue past an occasional missing stereo pair. It resumes with the next matched left and right images. No action is needed. The timing report counts these gaps separately from display queue drops and tracking failures.
+
+If the two eyes disagree, timing is inconsistent, or another gap arrives before a second of clean frames, Studio can still stop. Keep the partial recording and accompanying logs together for diagnosis. An interrupted file does not have the guarantees of a saved take. See [continuous scanning](continuous.md).
+
 ## E164 / Recovering a lost scan
 
 Choose **New IR scan** and **Markerless** to use [scan-wide recovery](e164.md). If tracking is lost, slow down and show any distinctive area you already scanned. A corner with two or three surfaces is easier to locate than a broad flat face. Keep the scanner steady briefly when tracking resumes. There is no need to find the last camera position. Keep the subject fixed relative to its surroundings.

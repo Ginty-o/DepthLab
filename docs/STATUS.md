@@ -1,6 +1,10 @@
 # Handoff · 2026-12-18
 
-## Current handoff - E164
+## Current handoff - E165
+
+Continuous USB RapidFill now continues after isolated matched drops throughout a take. The decoder re-arms after 40 good stereo transitions. Live and saved-data checks use the same spacing and clock rules. Timed tests retain the original limit. See [Studio guidance](studio.md#e165--interruptions-during-scanning) and [offline regressions](experiments.md#e165--isolated-pair-loss-in-continuous-scanning). The failed recording remains unverified. A separate diagnostic PLY was recovered from its complete pairs and matched live poses. The standard Studio release includes both E164 and E165. No hardware was needed for these checks.
+
+## Previous handoff - E164
 
 [Scan-wide markerless recovery](e164.md) is enabled for new markerless scans. DLPROJECT7 persists the solver. Prior continuations and rebuilds preserve their saved mode. The long private replay passed all 3,742 mapping pairs and a separate standard rebuild. Nine earlier-view tests and three interrupted trajectories reacquired on the first presented pair. These are replay comparisons. The prior low-depth recording still loses 115 pairs. The next useful physical check is an actual loss and return to another distinctive side, followed by inspection for seams. No device was operated for this work.
 

@@ -441,3 +441,9 @@ The latest loss happened while the previous measured step still met the tracking
 A scan can cover many sides before a tracking interruption. Protect distinct older viewpoints as well as recent poses and the origin. Search the accumulated geometry independently when local and appearance-based alignment fail. A rejected visual proposal previously displaced a better geometry hypothesis on the recorded return test. Keep weak visual proposals out of the geometry search. Use occupancy only for candidate ranking, verify the actual surface with independent rays and reject conflicting poses. Leave fusion paused when ambiguous. Accept the extra recovery work on loss to avoid changing the normal tracking path's frame budget.
 
 Persist a new mode so replay and continuation remain reproducible. Keep the previous recording and outputs unchanged when comparing the new algorithm.
+
+## E165 / Re-arm isolated pair tolerance in continuous capture
+
+A lifetime limit of one missing stereo pair failed a long scan on the second isolated event even though 692 ordinary transitions separated them. Use a local loss rate for continuous RapidFill. Require 40 clean transitions before admitting another single missed exposure. One second at 40 Hz is a conservative engineering choice. Revisit it with more recordings. Preserve strict rejection of bursts, malformed packets, bad timestamps, individual-eye mismatches, repeated pixels and incomplete recordings. Keep existing timed trial rules and preserve independent checks for motion, exposure changes, illumination and shutdown.
+
+Do not invent data to close an interrupted recording. A diagnostic PLY can use earlier complete stereo observations with unambiguous logged poses. Isolate this procedure from publication and normal project playback.

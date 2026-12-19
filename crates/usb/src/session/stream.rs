@@ -1,6 +1,9 @@
 //! Bounded offline read-ahead. FNV has a serial dependency inside one block.
 //! Check independently, then deliver in sequence to the original timeline.
 use super::{Event, Index, Link, MAGIC, MAX, Report, timeline};
+#[cfg(test)]
+#[path = "gap_tests.rs"]
+mod gap_tests;
 use crate::Result;
 use std::{
     io::{BufReader, Read},

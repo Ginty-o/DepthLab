@@ -13,6 +13,8 @@ mod fair;
 mod fine;
 mod fine_panel;
 mod fusion;
+#[cfg(test)]
+mod gap_bench;
 mod geometry_tools;
 mod home;
 mod hybrid;

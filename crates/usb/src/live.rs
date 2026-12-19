@@ -362,7 +362,9 @@ fn run(
     };
     // Keep the optical trial's bounded raw buffer for the onset and return checks.
     let mut stream = if rapid {
-        Some(if fill {
+        Some(if manual {
+            crate::stream::Stream::continuous_fill()
+        } else if fill {
             crate::stream::Stream::rapid_fill()
         } else {
             crate::stream::Stream::rapid()

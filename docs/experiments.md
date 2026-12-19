@@ -933,3 +933,22 @@ For a moving return, hide 8, 38 or 120 consecutive pairs starting at 1538 and pr
 An initial small archive with raw overlap retrieval returned some views several degrees away. Independently searching the five-level occupancy index, retaining 96 diverse views and applying the short gyro veto to every return path improved agreement. The separate standard mesh rebuild yielded 2,523,946 triangles against 1,085,722 previously. The rebuild ran during the 64-view iteration. All 3,742 uninterrupted poses and residuals matched the final 96-view replay exactly. Neither uninterrupted run exercised the new global fallback. The extra surface remains rough and incomplete in places.
 
 The E163 exposure regression retained 2,000 of 2,115 with the same 115-pair gap and no consecutive jumps. The synthetic motion test measured all 1,200 poses in each of the three tested modes. Median / p95 / max test-point displacement was 0.031 / 0.054 / 0.061 mm. Synthetic tests cover recovery without image or motion clues, bad held-out rays, conflicting locations, featureless planes, stale gyro and archive eviction. The workspace suite passed 274 tests with 21 opt-in tests skipped by default. Ran the explicit sweeps, both recorded regressions and the separate rebuild. No camera, scanner illumination or vendor application was operated.
+
+## E165 / Isolated pair loss in continuous scanning
+
+A failed 12,742,061,729-byte USB recording contained two single-exposure jumps. Stereo IDs went from 18627 to 18629 near 62.1 seconds, then from 19321 to 19323 near 79.4 seconds. Both intervals were 500 device ticks (50 ms). The first was followed by 692 clean transitions. Both eyes' headers agree at the second gap, though the final right payload is truncated. No drop was recorded in the Studio pose queue. The disk worker returned success. These logs locate the missing camera IDs before the Studio processing queue. They cannot distinguish scanner production from transfer loss.
+
+- Replayed the original 56,106 checked blocks through the old one-gap policy and the continuous decoder. The first reproduced the exact second-gap failure on the left. Continuous consumed the available transfers without that error. There were 3,176 complete pairs, 117 color frames and one extra left frame.
+- A generated continuous session exercised two gaps, device counter and tick wrap, an exposure change, 3,480 motion samples, 18 cooling samples, an explicit pause and a measured synthetic return to dark. Live validation and both readers passed. Each reader reported 172 stereo pairs, seven texture images, two missing frames per eye, zero motion gaps, zero uncovered images and end ordinal 128. Separate tests cover minimum spacing, bursts, timing, one-eye mismatch and the timed policy.
+- The fixture-specific offline mesh test matched all complete pairs by ID and tick to the live trace. It used the 3,094 accepted poses and the standard 1 mm volume and 550 mm far limit. The separate unverified PLY has 1,009,799 vertices and 1,850,483 triangles. A second read confirmed finite positions, valid indices and no zero-area faces. The preview still contains holes and rough edges. The original partial has no stop marker, full dark tail or completion footer. No synthetic data was added to that recording.
+
+Use a new output folder and the original private prefix with its adjacent pose CSV. The first test command also runs a temporary generated recording of about 690 MB.
+
+~~~powershell
+$env:DEPTHLAB_GAP_PREFIX = (Resolve-Path -LiteralPath $partial).Path
+$env:DEPTHLAB_GAP_DIR = Join-Path (Resolve-Path local) "prefix-$([guid]::NewGuid())"
+cargo test --release --locked -p depthlab-usb gap_fixture -- --ignored --nocapture --test-threads=1
+cargo test --release --locked -p depthlab-studio interrupted_pair_mesh -- --ignored --nocapture
+~~~
+
+Workspace formatting, Clippy, 277 default tests, locked workspace release build and synthetic import audit passed. Of 24 opt-in tests, the three E165 tests above ran explicitly. The normal Studio executable was rebuilt after the user closed it. No scanner or vendor application was operated.

@@ -17,10 +17,27 @@ fn paused_capture_requires_completed_tail() {
     assert!(window_complete(D::from_secs(32), 32, None));
 }
 const MAX: usize = 3_456_065;
+// Accept only a single absent exposure with a matching device clock.
+// A manual scan can re-arm after a full second of healthy stereo cadence.
+// Timed RapidFill retains its one-gap contract. Other streams stay strict.
+pub(crate) const MIN_GAP_SEPARATION: u64 = 41;
+pub(crate) fn isolated_pair(previous: Option<u64>, ordinal: u64, delta: u32, ticks: u32) -> bool {
+    delta == 2
+        && ticks.abs_diff(500) <= 1
+        && previous.is_none_or(|last| ordinal.saturating_sub(last) >= MIN_GAP_SEPARATION)
+}
+#[derive(Default, Clone, Copy, PartialEq, Eq)]
+enum GapPolicy {
+    #[default]
+    Strict,
+    Once,
+    Continuous,
+}
 #[derive(Default)]
 struct Channel {
     report_timing: bool,
-    skip_budget: u8,
+    gap_policy: GapPolicy,
+    last_gap: Option<u64>,
     rapid: bool,
     last: Option<(u32, u32)>,
     count: u64,
@@ -31,13 +48,13 @@ impl Channel {
     fn accept(&mut self, id: u32, tick: u32, pixels: &[u8]) -> Result<()> {
         if let Some((prev, t)) = self.last {
             let dt = tick.wrapping_sub(t);
-            if self.rapid
-                && self.skip_budget == 1
-                && id == prev.wrapping_add(2)
-                && dt.abs_diff(500) <= 1
+            let delta = id.wrapping_sub(prev);
+            if self.gap_policy != GapPolicy::Strict
+                && (self.gap_policy == GapPolicy::Continuous || self.last_gap.is_none())
+                && isolated_pair(self.last_gap, self.count, delta, dt)
             {
-                self.skip_budget = 0;
-            } else if id != prev.wrapping_add(1)
+                self.last_gap = Some(self.count);
+            } else if delta != 1
                 || (!self.report_timing && dt.abs_diff(if self.rapid { 250 } else { 500 }) > 1)
             {
                 return Err(format!("Frame discontinuity {prev}->{id}, ticks {dt}").into());
@@ -87,7 +104,14 @@ impl Stream {
     pub(crate) fn rapid_fill() -> Self {
         let mut s = Self::rapid();
         for c in &mut s.channels[..2] {
-            c.skip_budget = 1
+            c.gap_policy = GapPolicy::Once;
+        }
+        s
+    }
+    pub(crate) fn continuous_fill() -> Self {
+        let mut s = Self::rapid();
+        for c in &mut s.channels[..2] {
+            c.gap_policy = GapPolicy::Continuous;
         }
         s
     }
@@ -279,6 +303,48 @@ mod tests {
             s.push(part)?
         }
         Ok(())
+    }
+    #[test]
+    fn continuous_rearms_only_after_forty_healthy_transitions() {
+        for (clean, ok) in [(0, false), (39, false), (40, true), (692, true)] {
+            let mut s = Stream::continuous_fill();
+            let c = &mut s.channels[0];
+            let mut id = u32::MAX;
+            let mut tick = u32::MAX - 300;
+            c.accept(id, tick, &[1, 2]).unwrap();
+            id = id.wrapping_add(2);
+            tick = tick.wrapping_add(499);
+            c.accept(id, tick, &[2, 3]).unwrap();
+            for i in 0..clean {
+                id += 1;
+                tick += 250;
+                c.accept(id, tick, &[i as u8, 2, 1]).unwrap();
+            }
+            assert_eq!(c.accept(id + 2, tick + 501, &[5, 6]).is_ok(), ok);
+        }
+    }
+    #[test]
+    fn continuous_never_joins_a_burst_bad_clock_or_one_eye() {
+        for (delta, ticks) in [(0, 0), (1, 500), (2, 498), (2, 502), (3, 750)] {
+            let mut s = Stream::continuous_fill();
+            let c = &mut s.channels[0];
+            c.accept(5, 0, &[1, 2]).unwrap();
+            assert!(c.accept(5 + delta, ticks, &[3, 4]).is_err());
+        }
+        let mut s = Stream::continuous_fill();
+        for (side, id) in [(0, 2), (1, 2), (0, 4), (1, 3)] {
+            let mut b = packet(side, id);
+            b[12..16].copy_from_slice(&(250 * id).to_be_bytes());
+            feed(&mut s, &b).unwrap();
+        }
+        // The decoder looks ahead by one header before committing a packet.
+        assert!(
+            feed(&mut s, &packet(0, 5)[..64])
+                .unwrap_err()
+                .to_string()
+                .contains("mismatch")
+        );
+        assert_eq!(s.pairs(), 1);
     }
     #[test]
     fn one_complete_gap_only() {

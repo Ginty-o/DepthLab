@@ -30,6 +30,8 @@ pub struct Report {
     pub seconds: u64,
     pub frames: [u64; 3],
     pub missing: [u64; 3],
+    /// Received ordinal immediately after the most recent matched stereo gap.
+    /// Only manual RapidFill can contain more than one such gap.
     pub skipped_pair: Option<u64>,
     pub timing_outliers: [u64; 3],
     pub samples: usize,
@@ -60,7 +62,16 @@ impl Report {
             let max = self.seconds * 40;
             let gap_ok = match self.skipped_pair {
                 None => self.missing == [0; 3],
-                Some(i) => fill && self.missing == [1, 1, 0] && i > 0 && i < count,
+                Some(i) => {
+                    let gaps = self.missing[1];
+                    fill && i > 0
+                        && i < count
+                        && self.missing == [gaps, gaps, 0]
+                        && (gaps == 1
+                            || (manual
+                                && gaps > 1
+                                && gaps - 1 <= (i - 1) / crate::stream::MIN_GAP_SEPARATION))
+                }
             };
             let length_ok = match self.pause_pair {
                 Some(at) if manual => at >= 64 && matches!(count.checked_sub(at), Some(32..=56)),
@@ -129,13 +140,16 @@ impl State {
             }
             self.r.missing[k] += u64::from(d - 1);
             let dt = t.wrapping_sub(tick);
-            if d == 2 && k < 2 && self.r.link == Some(Link::RapidFill) {
-                if dt.abs_diff(500) > 1 {
-                    return Err("gap cadence mismatch".into());
-                }
+            if d > 1 && k < 2 && self.r.link == Some(Link::RapidFill) {
                 if k == 0 {
+                    if !crate::stream::isolated_pair(self.r.skipped_pair, self.r.frames[0], d, dt) {
+                        return Err("burst or inconsistent stereo gap".into());
+                    }
                     self.r.skipped_pair = Some(self.r.frames[0])
-                } else if self.r.skipped_pair != Some(self.r.frames[1]) {
+                } else if d != 2
+                    || dt.abs_diff(500) > 1
+                    || self.r.skipped_pair != Some(self.r.frames[1])
+                {
                     return Err("unmatched skip".into());
                 }
             }
@@ -439,6 +453,40 @@ mod pause_tests {
         let report = s.finish(Link::RapidFill, 0, index).unwrap();
         report.verify().unwrap();
         assert_eq!(seen, report.frames.iter().sum::<u64>());
+    }
+    #[test]
+    fn continuous_gap_replay_requires_cadence_and_complete_matching_pairs() {
+        let mut s = State::default();
+        s.r.link = Some(Link::RapidFill);
+        let mut id = u32::MAX - 61;
+        let mut t = u32::MAX - 15001;
+        for pair in 0..3200 {
+            let step = if matches!(pair, 2483 | 3176) { 2 } else { 1 };
+            id = id.wrapping_add(step);
+            t = t.wrapping_add(step * 250);
+            for side in 0..2 {
+                s.image(side, id, t, 0).unwrap();
+            }
+        }
+        assert_eq!(s.r.skipped_pair, Some(3176));
+        assert_eq!(s.r.missing, [2, 2, 0]);
+        s.r.frames[2] = 118;
+        s.r.cooling = 320;
+        s.r.samples = 64000;
+        s.r.pause_pair = Some(3156);
+        s.r.verify().unwrap();
+        assert_eq!(s.r.mapping_end(), 3156);
+        s.r.missing[1] = 1;
+        assert!(s.r.verify().is_err());
+        s.r.missing = [2, 2, 1];
+        assert!(s.r.verify().is_err());
+        assert!(s.image(0, id + 2, t + 500, 0).is_err());
+        for (side, delta, dt) in [(1, 2, 500), (0, 2, 250), (0, 3, 750), (0, 2, 502)] {
+            let mut s = State::default();
+            s.r.link = Some(Link::RapidFill);
+            s.image(side, 10, 100, 0).unwrap();
+            assert!(s.image(side, 10 + delta, 100 + dt, 0).is_err());
+        }
     }
     #[test]
     fn wrap_and_skip() {
