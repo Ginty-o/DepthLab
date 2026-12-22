@@ -1,8 +1,10 @@
 //! CPU depth buffer for inspecting native left-camera coordinates.
+use super::splats::{self, Sample, Survey};
 use depthlab_stereo::Point;
 use eframe::egui::*;
 use std::path::Path;
 pub struct Scene {
+    survey: Option<Survey>,
     pub points: Vec<Point>,
     pub normals: Vec<Vec3d>,
     pub faces: Vec<[usize; 3]>,
@@ -41,6 +43,41 @@ fn quantiles(points: &[Point], k: usize) -> [f32; 3] {
     [2, 50, 98].map(|q| v[q * v.len() / 100])
 }
 impl Scene {
+    pub fn survey(points: Vec<Point>, samples: Vec<Sample>) -> Self {
+        assert_eq!(points.len(), samples.len());
+        let focus: Vec<_> = points
+            .iter()
+            .zip(&samples)
+            .filter_map(|(&p, s)| (s.class > 0).then_some(p))
+            .collect();
+        let mut scene = Self::new(points);
+        if !focus.is_empty() {
+            let q = [0, 1, 2].map(|k| quantiles(&focus, k));
+            scene.center = q.map(|v| (v[0] + v[2]) * 0.5);
+            scene.span = (q[0][2] - q[0][0])
+                .max((q[1][2] - q[1][0]) * 1.45)
+                .max(q[2][2] - q[2][0])
+                .max(10.);
+        }
+        scene.survey = Some(Survey::new(samples, &scene.points));
+        scene.mode = 5;
+        scene.size = 1;
+        scene
+    }
+    pub fn overview(&mut self) {
+        self.follow = false;
+        self.yaw = -1.1;
+        self.pitch = -0.48;
+        self.zoom = 0.86;
+        self.pan = Vec2::ZERO;
+        self.dirty = true;
+    }
+    pub fn checked_splats(&mut self) {
+        if let Some(s) = &mut self.survey {
+            s.set = splats::Set::Checked;
+            self.dirty = true;
+        }
+    }
     pub fn point_cloud(points: Vec<Point>) -> Self {
         let mut scene = Self::new(points);
         let mut low = [f32::INFINITY; 3];
@@ -67,6 +104,7 @@ impl Scene {
             .ceil();
         let span = (q[0][2] - q[0][0]).max((q[1][2] - q[1][0]) * 1.45).max(10.);
         Self {
+            survey: None,
             points,
             faces: vec![],
             normals: vec![],
@@ -154,6 +192,7 @@ impl Scene {
     }
     pub fn replace(&mut self, points: Vec<Point>) {
         self.picks.clear();
+        self.survey = None;
         self.points = points;
         self.dirty = true;
         self.message.clear();
@@ -211,7 +250,11 @@ impl Scene {
         if self.mode == 2 {
             return Color32::from_gray(p.intensity.saturating_mul(6));
         }
-        let t = if self.mode == 0 {
+        let t = if self.survey.is_some() && self.mode == 1 {
+            p.confidence
+        } else if self.survey.is_some() && self.mode == 0 {
+            1. - p.xyz[2] / self.clip.min(8000.)
+        } else if self.mode == 0 {
             // Fixed inverse-depth ramp keeps the foreground distinct as the background moves.
             if self.clip_limit > 1000. {
                 1. - p.xyz[2] / self.clip_limit
@@ -232,7 +275,7 @@ impl Scene {
         ];
         let f = t.clamp(0., 0.9999) * 4.;
         let i = f as usize;
-        let shade = if self.has_support {
+        let shade = if self.has_support || self.survey.is_some() {
             1.
         } else {
             0.69 + 0.31 * ((p.confidence - 0.72) / 0.28)
@@ -263,15 +306,36 @@ impl Scene {
             screen.resize(self.points.len(), None);
         }
         let camera_depth = self.camera.is_some() && self.follow;
+        let mut splats = vec![];
+        let mut count = 0;
+        let ratio = (w as f32 / 768.).min(h as f32 / 632.) * self.zoom;
         for (i, &p) in self.points.iter().enumerate() {
-            if p.xyz[2] > self.clip {
+            if p.xyz[2] > self.clip || self.survey.as_ref().is_some_and(|s| !s.includes(i, p)) {
                 continue;
             }
-            let (pixel, depth) = if let Some(view) = self.camera.filter(|_| self.follow) {
+            count += 1;
+            let mut pitch = ratio;
+            let (pixel, depth) = if let Some(survey) = self.survey.as_ref().filter(|_| self.follow)
+            {
+                let [x, y, z] = survey.camera[i];
+                let pivot = (self.span * 0.2).clamp(500., 3000.);
+                let u = c * x + s * (z - pivot);
+                let v = c * (z - pivot) - s * x;
+                let d = a * y + b * v + pivot;
+                if d <= 1. {
+                    continue;
+                }
+                pitch = ratio * z / d;
+                (
+                    pos2(w as f32 * 0.5, h as f32 * 0.5)
+                        - vec2(0.5 + 660. * u / d, 0.5 + 660. * (b * y - a * v) / d) * ratio
+                        + self.pan * self.dpi,
+                    d,
+                )
+            } else if let Some(view) = self.camera.filter(|_| self.follow) {
                 let Some([x, y, z]) = view.project(p.xyz) else {
                     continue;
                 };
-                let ratio = (w as f32 / 768.).min(h as f32 / 632.) * self.zoom;
                 (
                     pos2(w as f32 * 0.5, h as f32 * 0.5)
                         + vec2(x - 383.5, y - 315.5) * ratio
@@ -288,6 +352,7 @@ impl Scene {
                 } else {
                     scale
                 };
+                pitch = p.xyz[2] * f / 660.;
                 (
                     pos2(
                         w as f32 * 0.5 - u * f + self.pan.x * self.dpi,
@@ -302,12 +367,25 @@ impl Scene {
             }
             let px = pixel.x.round() as i32;
             let py = pixel.y.round() as i32;
-            if px < 0 || py < 0 || px as usize + self.size > w || py as usize + self.size > h {
+            let size = if self.moving && self.survey.is_some() {
+                2
+            } else {
+                self.size
+            };
+            if px < 0 || py < 0 || px as usize + size > w || py as usize + size > h {
                 continue;
             }
-            let color = self.color(p);
-            for j in 0..self.size {
-                for k in 0..self.size {
+            let color = self
+                .survey
+                .as_ref()
+                .and_then(|s| s.tint(i, self.mode))
+                .unwrap_or_else(|| self.color(p));
+            if let Some(s) = self.survey.as_ref().filter(|s| s.gaussian && !self.moving) {
+                splats.push(s.splat(i, pixel, depth, color, pitch));
+                continue;
+            }
+            for j in 0..size {
+                for k in 0..size {
                     let pos = (py as usize + j) * w + px as usize + k;
                     if depth < zbuf[pos] {
                         zbuf[pos] = depth;
@@ -316,6 +394,10 @@ impl Scene {
                     }
                 }
             }
+        }
+        if let Some(s) = &mut self.survey {
+            s.count = count;
+            splats::composite(&mut splats, &mut img, &mut self.ids);
         }
         let shades: Vec<_> = self.normals.iter().copied().map(lighting).collect();
         for (fi, &face) in self.faces.iter().enumerate() {
@@ -429,6 +511,12 @@ impl Scene {
             None
         };
         if !preview {
+            if let Some(s) = &mut self.survey
+                && s.ui(ui, &mut self.mode)
+            {
+                self.picks.clear();
+                self.dirty = true;
+            }
             ui.horizontal_wrapped(|ui| {
                 if !self.faces.is_empty() {
                     self.dirty |= ui.selectable_value(&mut self.mode, 3, "Surface").changed();
@@ -459,10 +547,22 @@ impl Scene {
                         )
                         .changed();
                 }
-                if self.camera.is_some() {
+                if self.survey.is_some() {
+                    if ui.button("Scanner view").clicked() {
+                        self.follow = true;
+                        self.yaw = 0.;
+                        self.pitch = 0.;
+                        self.zoom = 1.;
+                        self.pan = Vec2::ZERO;
+                        self.dirty = true;
+                    }
+                    if ui.button("3D overview").clicked() {
+                        self.overview();
+                    }
+                } else if self.camera.is_some() {
                     self.dirty |= ui.checkbox(&mut self.follow, "Scanner view").changed();
                 }
-                if self.camera.is_none() || !self.follow {
+                if (self.camera.is_none() && self.survey.is_none()) || !self.follow {
                     self.dirty |= ui.checkbox(&mut self.perspective, "Perspective").changed();
                 }
                 if ui.button("Reset").clicked() {
@@ -472,10 +572,23 @@ impl Scene {
                     self.zoom = 1.;
                     self.pan = Vec2::ZERO;
                     self.clip = self.clip_limit;
+                    if self.survey.is_some() {
+                        self.size = 1;
+                        self.perspective = false;
+                    }
+                    if let Some(s) = &mut self.survey {
+                        s.reset();
+                        self.mode = 5;
+                    }
                     self.picks.clear();
                     self.dirty = true;
                 }
-                if self.faces.is_empty() && base.is_file() {
+                if let Some(s) = &self.survey {
+                    ui.colored_label(
+                        super::MINT,
+                        format!("{} / {} points", s.count, self.points.len()),
+                    );
+                } else if self.faces.is_empty() && base.is_file() {
                     ui.label(format!("{} points", self.points.len()));
                 } else if self.faces.is_empty() && ui.button("Export full PLY").clicked() {
                     self.message = match depthlab_stereo::export(base, &self.points) {
@@ -484,18 +597,30 @@ impl Scene {
                     };
                 }
             });
-            ui.horizontal(|ui| {
-                if self.faces.is_empty() {
+            ui.horizontal_wrapped(|ui| {
+                if !self.faces.is_empty() {
+                    ui.label(format!("{} triangles", self.faces.len()));
+                } else if self.survey.as_ref().is_none_or(|s| !s.gaussian) {
                     self.dirty |= ui
                         .add(Slider::new(&mut self.size, 1..=5).text("Point size"))
                         .changed();
-                } else {
-                    ui.label(format!("{} triangles", self.faces.len()));
                 }
-                self.dirty |= ui
-                    .add(Slider::new(&mut self.clip, 150.0..=self.clip_limit).text("Far clip"))
-                    .changed();
-                ui.colored_label(super::MINT, format!("{} points", self.points.len()));
+                if ui
+                    .add(Slider::new(&mut self.clip, 150.0..=self.clip_limit).text("Far clip (mm)"))
+                    .changed()
+                {
+                    self.dirty = true;
+                    if self.survey.is_some() {
+                        self.picks.clear();
+                    }
+                }
+                if self.survey.is_none() {
+                    ui.colored_label(super::MINT, format!("{} points", self.points.len()));
+                } else if self.mode == 6 {
+                    ui.small("Teal  Checked   /   Orange  Unverified");
+                } else if self.mode == 5 {
+                    ui.small("Brightened camera color   /   Gray where unavailable");
+                }
             });
         } else {
             ui.horizontal(|ui| {
@@ -520,7 +645,9 @@ impl Scene {
         );
         let delta = response.drag_delta();
         if response.dragged_by(PointerButton::Primary) {
-            self.follow = false;
+            if self.survey.is_none() {
+                self.follow = false;
+            }
             self.yaw += delta.x * 0.008;
             self.pitch = (self.pitch - delta.y * 0.008).clamp(-1.56, 1.56);
             self.dirty = true;
@@ -564,7 +691,7 @@ impl Scene {
             );
             return;
         }
-        moving &= self.faces.len() > 600_000;
+        moving &= self.faces.len() > 600_000 || self.survey.as_ref().is_some_and(|s| s.gaussian);
         self.dirty |= self.moving != moving;
         self.moving = moving;
         if moving {
@@ -581,6 +708,9 @@ impl Scene {
         let [w, h] = [rect.width(), rect.height()].map(|v| (v * self.dpi).max(1.) as usize);
         if self.dirty || self.image.as_ref().is_none_or(|t| t.size() != [w, h]) {
             let img = self.render(w, h);
+            if self.survey.is_some() {
+                ui.ctx().request_repaint();
+            }
             self.image = Some(ui.ctx().load_texture("depth", img, TextureOptions::NEAREST));
             self.dirty = false;
         }
@@ -601,7 +731,7 @@ impl Scene {
             if let Some(&i) = self.ids.get(idx)
                 && i != usize::MAX
             {
-                if self.picks.len() == 2 {
+                if self.picks.len() == 2 || self.survey.is_some() {
                     self.picks.clear()
                 }
                 self.picks.push(i);
@@ -621,6 +751,29 @@ impl Scene {
         }
         if let [a, b] = marks[..] {
             ui.painter().line_segment([a, b], (1., Color32::WHITE));
+        }
+        if let Some(s) = &self.survey {
+            ui.small("Drag to orbit    /    Right-drag to pan    /    Wheel to zoom    /    Click to inspect one estimate");
+            if let [i] = self.picks[..] {
+                let p = self.points[i];
+                let m = s.samples[i];
+                ui.label(format!(
+                    "Camera Z {:.0} mm    /    Correlation {:.2}    /    {}    /    {}",
+                    p.xyz[2],
+                    p.confidence,
+                    if m.class == 0 {
+                        "Unverified"
+                    } else {
+                        "Checked"
+                    },
+                    if m.valid {
+                        "Camera RGB"
+                    } else {
+                        "No color sample"
+                    }
+                ));
+            }
+            return;
         }
         ui.small("Drag to orbit    /    Right-drag to pan    /    Wheel to zoom    /    Click two points to measure");
         if let [i] = self.picks[..]

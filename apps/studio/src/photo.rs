@@ -17,7 +17,7 @@ pub struct Frame {
     image: Option<(u32, Vec<u8>)>,
     pose: Option<(u32, Pose)>,
 }
-fn color(data: &[u8], i: usize) -> [u8; 3] {
+pub(super) fn color(data: &[u8], i: usize) -> [u8; 3] {
     let y = data[i] as f32;
     let uv = N + i / W / 2 * W + ((i % W) & !1);
     let u = data[uv] as f32 - 128.;

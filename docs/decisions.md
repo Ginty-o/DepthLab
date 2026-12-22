@@ -496,3 +496,7 @@ Prefer lossless compression and discardable derived matches over losing raw view
 ## E176 / Separate the room cutoff from the hallway experiment
 
 Keep a 3.4 m fusion cutoff. Stable passive stereo matches beyond 6 m coexist with sparse projected-light evidence. Avoid advancing on a lone plane. Keep mm outputs and the stock brightness guard. See [E176](e176.md).
+
+## E177 / Keep visual density separate from registration
+
+Expose every solvable ray for inspection, preserve the previous checked set and run its checks on the missing rows. Keep appearance controls and unverified geometry outside the tracker. A single viewpoint can look complete even with major disparity errors. See [E177](e177.md).

@@ -1,6 +1,7 @@
 mod alignment;
 mod anchors;
 mod archive;
+mod burst;
 mod capture;
 mod catalog;
 mod checkpoint;
@@ -54,6 +55,7 @@ mod samples;
 mod scan;
 mod sensors;
 mod shelf;
+mod splats;
 mod standard;
 mod station;
 mod stereo_finish;

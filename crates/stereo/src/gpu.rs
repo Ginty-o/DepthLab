@@ -108,7 +108,14 @@ impl Model {
         Ok(Rectified(l, r))
     }
 }
+#[derive(Clone, Copy, PartialEq)]
+enum Raster {
+    Normal,
+    Odd,
+    Candidates,
+}
 pub struct Preview {
+    raster: Raster,
     pub(crate) device: Device,
     pub(crate) queue: Queue,
     pipeline: ComputePipeline,
@@ -139,17 +146,26 @@ impl Preview {
         Self::create(6)
     }
     fn create(passes: u32) -> Result<Self> {
-        Self::configured(passes, 0.)
+        Self::configured(passes, 0., Raster::Normal)
     }
     /// Wide disparity search for low-contrast room surfaces. No optical changes.
     pub fn room() -> Result<Self> {
-        Self::configured(1, ROOM_FAR)
+        Self::configured(1, ROOM_FAR, Raster::Normal)
     }
     /// Offline only. The 12 m ceiling is a diagnostic search bound.
     pub fn hallway() -> Result<Self> {
-        Self::configured(1, 12000.)
+        Self::configured(1, 12000., Raster::Normal)
     }
-    fn configured(passes: u32, far: f32) -> Result<Self> {
+    /// Apply the exact hallway checks on the complementary scanlines.
+    pub fn hallway_interleaved() -> Result<Self> {
+        Self::configured(1, 12000., Raster::Odd)
+    }
+    /// Offline diagnostic only. One forward estimate per solvable ray,
+    /// including ambiguous correlations and disparity search endpoints.
+    pub fn hallway_candidates() -> Result<Self> {
+        Self::configured(1, 12000., Raster::Candidates)
+    }
+    fn configured(passes: u32, far: f32, raster: Raster) -> Result<Self> {
         let room = far > 0.;
         let instance = Instance::default();
         let adapter = pollster::block_on(instance.request_adapter(&RequestAdapterOptions {
@@ -172,6 +188,8 @@ impl Preview {
                 constants: &[
                     ("room", f64::from(room)),
                     ("stress", f64::from(far > ROOM_FAR)),
+                    ("odd_rows", f64::from(raster == Raster::Odd)),
+                    ("all_rays", f64::from(raster == Raster::Candidates)),
                 ],
                 ..Default::default()
             },
@@ -204,6 +222,7 @@ impl Preview {
             ],
         });
         Ok(Self {
+            raster,
             device,
             queue,
             pipeline,
@@ -248,6 +267,17 @@ impl Preview {
         self.transfer_and_compute = start.elapsed();
         let data = self.read.slice(..).get_mapped_range()?;
         let v: &[[f32; 2]] = bytemuck::cast_slice(&data);
+        if self.raster == Raster::Candidates {
+            let points = v
+                .iter()
+                .enumerate()
+                .filter(|(_, p)| p[0] > 0.)
+                .map(|(i, &[d, c])| m.point(i, d, c, l[i]))
+                .collect();
+            drop(data);
+            self.read.unmap();
+            return Ok(points);
+        }
         let (minimum, reverse, neighbor) = if self.room {
             (
                 (super::F * m.baseline / f64::from(self.far)) as f32,
@@ -307,7 +337,7 @@ impl Preview {
         }
         if let Some(grid) = room_grid {
             for i in room_regions(grid) {
-                let j = i + i / W * W;
+                let j = i + i / W * W + usize::from(self.raster == Raster::Odd) * W;
                 let [d, c] = v[i];
                 points.push(m.point(j, d, c, l[j]));
             }
@@ -413,6 +443,39 @@ mod tests {
             .prepared(&m, Rectified(plane(0, 0), plane(10, 0)))
             .unwrap();
         assert!(pts.len() > 20000);
+        let test = Rectified(plane(0, 0), plane(10, 0));
+        let odd = Preview::hallway_interleaved()
+            .unwrap()
+            .borrowed(&m, &test)
+            .unwrap();
+        assert!(odd.len() > 20000);
+        let mut raw = Preview::hallway_candidates().unwrap();
+        let all = raw.borrowed(&m, &test).unwrap();
+        let mut seen = vec![false; W * H];
+        for p in &all {
+            assert!(!std::mem::replace(&mut seen[m.ray_index(p).unwrap()], true));
+        }
+        for (parity, subset) in [&pts, &odd].into_iter().enumerate() {
+            for p in subset {
+                let j = m.ray_index(p).unwrap();
+                assert!(seen[j] && (j / W) % 2 == parity);
+            }
+        }
+        let junk = raw
+            .prepared(&m, Rectified(plane(0, 0), plane(21, 90000)))
+            .unwrap();
+        println!(
+            "Both rows checked {} of {} candidates. Unrelated candidates {}",
+            pts.len() + odd.len(),
+            all.len(),
+            junk.len()
+        );
+        assert!(junk.len() > 20000);
+        assert!(
+            raw.prepared(&m, Rectified(vec![1.; W * H], vec![1.; W * H]))
+                .unwrap()
+                .is_empty()
+        );
         assert!(
             stress
                 .prepared(&m, Rectified(plane(0, 0), plane(21, 90000)))

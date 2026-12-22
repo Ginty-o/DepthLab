@@ -1010,3 +1010,7 @@ A full 18.80 GB RAM round trip used about 10.18 GB for payload. Forced spill, in
 ## E176 / Room depth and hallway flash
 
 Stationary center medians were 2.782 and 3.082 m after the reported 12 inch move. The hallway yielded 43,554 repeating points, including 1269 beyond 6 m. Only 30 of those had additional difference-image support. Synthetic motion passed. Moving capture remains unverified. See [E176](e176.md).
+
+## E177 / Color hallway replay
+
+The all-ray field held 426,641 points. A second checked row set increased the count from 51,867 to 104,459. 376,683 candidates projected to the color camera. Repeated exports matched, and the original checked fields survived unchanged. No new device activity. See [E177](e177.md).

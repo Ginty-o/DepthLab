@@ -398,3 +398,7 @@ The USB session writer owns packed RAM pages, disk spill and ordered save. Studi
 ## E176 / Room mapping
 
 The stereo GPU and tracking modules own wide-range matching, connected support and scaled registration. Studio owns room recipes, burst selection, range exports and PLY review. See [E176](e176.md).
+
+## E177 / Offline survey display
+
+Stereo owns the full-height forward search and interleaved checks. Studio burst owns time alignment, texture projection and export. The diagnostic PLY feeds only the review renderer. Neither unverified depths nor splats go to the map. See [E177](e177.md).

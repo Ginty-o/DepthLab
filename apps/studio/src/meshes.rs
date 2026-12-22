@@ -217,11 +217,30 @@ fn cloud(path: &Path) -> depthlab_usb::Result<Option<Scene>> {
         "property float z",
         "property float confidence",
         "property uchar intensity",
-        "end_header",
     ] {
         if lines.next().transpose()?.as_deref() != Some(tag) {
             return Err("Unexpected point header".into());
         }
+    }
+    let mut samples = Vec::new();
+    let mut seen = Vec::new();
+    let tag = lines.next().ok_or("Missing end of point header")??;
+    if tag == super::burst::FIELDS[0] {
+        if n > depthlab_stereo::W * depthlab_stereo::H {
+            return Err("More points than rays".into());
+        }
+        for expected in super::burst::FIELDS
+            .into_iter()
+            .skip(1)
+            .chain(["end_header"])
+        {
+            if lines.next().transpose()?.as_deref() != Some(expected) {
+                return Err("Unexpected RGB point header".into());
+            }
+        }
+        seen.resize(depthlab_stereo::W * depthlab_stereo::H, false);
+    } else if tag != "end_header" {
+        return Err("Unexpected point header".into());
     }
     let mut points = Vec::new();
     for row in lines {
@@ -233,6 +252,29 @@ fn cloud(path: &Path) -> depthlab_usb::Result<Option<Scene>> {
             confidence: next()?.parse()?,
             intensity: next()?.parse()?,
         };
+        if !seen.is_empty() {
+            let rgb = [next()?.parse()?, next()?.parse()?, next()?.parse()?];
+            let valid = match next()? {
+                "0" => false,
+                "1" => true,
+                _ => return Err("Invalid RGB flag".into()),
+            };
+            let class: u8 = next()?.parse()?;
+            let ray: u32 = next()?.parse()?;
+            if class > 2
+                || point.xyz[2] <= 1.
+                || ray as usize >= seen.len()
+                || std::mem::replace(&mut seen[ray as usize], true)
+            {
+                return Err("Invalid or repeated survey ray".into());
+            }
+            samples.push(super::splats::Sample {
+                rgb,
+                valid,
+                class,
+                ray,
+            });
+        }
         if points.len() >= n
             || fields.next().is_some()
             || !point.xyz.iter().all(|v| v.is_finite() && v.abs() < 1e7)
@@ -245,7 +287,11 @@ fn cloud(path: &Path) -> depthlab_usb::Result<Option<Scene>> {
     if points.len() != n {
         return Err("Truncated cloud".into());
     }
-    Ok(Some(Scene::point_cloud(points)))
+    Ok(Some(if samples.is_empty() {
+        Scene::point_cloud(points)
+    } else {
+        Scene::survey(points, samples)
+    }))
 }
 
 #[test]
@@ -268,4 +314,41 @@ fn room_cloud_roundtrip() {
     std::fs::write(&file, malformed).unwrap();
     assert!(cloud(&file).is_err());
     std::fs::remove_file(file).unwrap();
+}
+
+#[test]
+fn color_burst_review_keeps_the_two_point_sets_separate() {
+    use std::fs;
+    let file = std::env::temp_dir().join(format!("survey-{}.ply", std::process::id()));
+    let points = [0., 2.].map(|x| depthlab_stereo::Point {
+        xyz: [x, 0., 1000.],
+        confidence: 0.9,
+        intensity: 10,
+    });
+    depthlab_stereo::export(&file, &points).unwrap();
+    let base = fs::read_to_string(&file).unwrap();
+    let text = format!(
+        "{}{}\nend_header\n0 0 1000 0.95 1 255 0 0 1 1 243072\n2 0 1000 0.31 1 0 255 0 1 0 243112\n",
+        base.split_once("end_header").unwrap().0,
+        super::burst::FIELDS.join("\n")
+    );
+    fs::write(&file, &text).unwrap();
+    let mut scene = cloud(&file).unwrap().unwrap();
+    let all = scene.render(768, 632);
+    assert!(all.pixels.iter().any(|p| p.g() > 90));
+    scene.checked_splats();
+    let good = scene.render(768, 632);
+    assert!(good.pixels.iter().any(|p| p.r() > 150));
+    assert!(!good.pixels.iter().any(|p| p.g() > 90));
+    for bad in [
+        "1 0 243072",
+        "1 0 485376",
+        "1 3 243112",
+        "2 0 243112",
+        "1 0 243112 0",
+    ] {
+        fs::write(&file, text.replace("1 0 243112", bad)).unwrap();
+        assert!(cloud(&file).is_err());
+    }
+    fs::remove_file(file).unwrap();
 }
