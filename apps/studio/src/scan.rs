@@ -684,7 +684,7 @@ fn replay_with_stages(
         let health = format!(
             "{}   /   {received} pairs   /   {missing} missing   /   {mapped} of {} tracked   /   {} mm standard",
             if project.prefixes.is_empty() {
-                "Verified"
+                "Recording verified"
             } else {
                 "Interrupted"
             },

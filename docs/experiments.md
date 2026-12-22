@@ -986,3 +986,7 @@ The fresh Studio build and resume harness produced byte-identical standard and d
 ## E170 / Live detail and preparation during capture
 
 Replayed 560 recorded pairs at 40 Hz with gyro, exposure history and markerless tracking. Compared frame latency, geometry, cache hits and coverage. Verified identical standard mesh geometry after reusing integration with fixed poses. A two-layer OpenGL readback verified occlusion. Synthetic stepped surfaces isolate the reconstruction from sensor errors. See [E170](e170.md) for results and physical verification still needed.
+
+## E171 / Markerless alignment warning
+
+Two 40 Hz replays accepted 3,781 poses without a reported loss. The new independent check confirmed 22.4 mm at 4.125 s and 142.7 mm at 75.8 s. A separate two-section diagnostic reduced median mismatch from 140.19 to 2.80 mm on 220 held-out IR matches. Residual error rules out an automatic rigid repair. See [E171](e171.md).

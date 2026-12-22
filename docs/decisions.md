@@ -472,3 +472,7 @@ Use bounded retries for known capacity limits and verified restarts at completed
 ## E170 / Separate display geometry from reusable measurements
 
 Preserve camera-rate pose solving and raw recording priority. Accept sparse local detail progressively. Never substitute a display grid for the standard or finished mesh. Use an exact-input check for speculative integration, drop the prefix on any discrepancy, and keep recovered recordings on the verified cold path. Prefer the 0.38 mm live grid on the replay evidence. Reject provisional pose adjustment because median PCB agreement got worse. [Limits](e170.md).
+
+## E171 / Markerless alignment warning
+
+Keep the markerless alignment warning latched because a renewed local lock cannot validate previously fused observations. Require independent incoming views before warning. Continue recording and preserve all poses for later recovery. A single large correction still leaves measurable drift. See [E171](e171.md).

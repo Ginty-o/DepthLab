@@ -181,6 +181,19 @@ fn recipe(p: PathBuf) -> Item {
             };
             e.note = format!("Standard mesh saved. {reason}");
         }
+        if s.takes.iter().any(|take| {
+            let timing = take.with_extension("timing.txt");
+            timing.metadata().is_ok_and(|m| m.len() <= 4096)
+                && fs::read_to_string(timing).is_ok_and(|s| {
+                    s.lines()
+                        .any(|l| l.starts_with("Alignment warning at tick "))
+                })
+        }) {
+            e.note = format!(
+                "Alignment warning. Check for duplicate surfaces.   /   {}",
+                e.note
+            );
+        }
         e.raw = s.takes.into_iter().filter(|p| p.is_file()).collect();
         e.bytes = e.raw.iter().map(|p| size(p)).sum();
     } else {
@@ -419,6 +432,16 @@ fn mixed_project_lists_layers_and_retired_state() {
             .unwrap()
     };
     assert!(find().note.contains("Too few color views"));
+    let timing = raw.with_extension("timing.txt");
+    fs::write(&timing, "USB idle\n").unwrap();
+    assert!(!find().note.contains("Alignment warning"));
+    fs::write(
+        &timing,
+        "USB idle\nAlignment warning at tick 200 · first 12.4 mm · peak 84.1 mm\n",
+    )
+    .unwrap();
+    assert!(find().note.starts_with("Alignment warning"));
+    fs::remove_file(timing).unwrap();
     fs::write(&history, "Complete / offline").unwrap();
     fs::write(detail.join("scene.ply"), "test").unwrap();
     fs::write(detail.join("partial.txt"), "Limited coverage").unwrap();

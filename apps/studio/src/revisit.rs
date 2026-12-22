@@ -1,23 +1,50 @@
 //! Asynchronous loop measurements, advisory only. Never change the acquiring tracker.
+mod drift;
 use depthlab_stereo::{
     Model, Point,
     tracking::{Pose, landmarks::View, rectified},
 };
 use std::{
     collections::VecDeque,
-    sync::{Arc, Mutex, mpsc},
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicU32, Ordering},
+        mpsc,
+    },
     thread,
 };
 enum Sample {
     Color(u32, Vec<u8>),
     Depth(u32, Pose, Vec<Point>, f32),
 }
+#[derive(Clone, Copy, Debug)]
+pub struct Warning {
+    pub tick: u32,
+    pub first_mm: f32,
+    pub peak_mm: f32,
+}
+
 #[derive(Clone, Default)]
 pub struct Monitor {
     tx: Option<mpsc::SyncSender<Sample>>,
     pub status: Arc<Mutex<String>>,
+    warning: Arc<std::sync::OnceLock<(u32, f32)>>,
+    peak_mm: Arc<AtomicU32>,
 }
 impl Monitor {
+    pub fn warning(&self) -> Option<Warning> {
+        let &(tick, first_mm) = self.warning.get()?;
+        Some(Warning {
+            tick,
+            first_mm,
+            peak_mm: f32::from_bits(self.peak_mm.load(Ordering::Relaxed)),
+        })
+    }
+
+    pub fn close(&mut self) {
+        self.tx = None;
+    }
+
     pub fn start(
         model: Arc<Model>,
         feed: super::fusion::Feed,
@@ -26,6 +53,10 @@ impl Monitor {
         let (tx, rx) = mpsc::sync_channel(10);
         let status = Arc::new(Mutex::new(String::new()));
         let label = status.clone();
+        let warning = Arc::new(std::sync::OnceLock::new());
+        let signal = warning.clone();
+        let peak_mm = Arc::new(AtomicU32::new(0));
+        let maximum = peak_mm.clone();
         let job = thread::spawn(move || {
             let mut color = VecDeque::new();
             let mut depth = VecDeque::new();
@@ -34,6 +65,8 @@ impl Monitor {
             let mut history = VecDeque::new();
             let mut revisions = 0;
             let mut paired = 0usize;
+            let mut guard = drift::Guard::default();
+            let mut peak = 0.0_f32;
             let mut loops = 0;
             let mut alerts = 0;
             let eye = model.view(Pose::identity());
@@ -78,15 +111,26 @@ impl Monitor {
                     if t > *old
                         && let Some(link) = next.register(view)
                     {
-                        let mut e: Vec<_> = link
+                        let shifts: Vec<_> = link
                             .pairs
                             .iter()
                             .map(|&(a, b)| {
-                                ((p * a + p.translation.vector)
-                                    - (*base * b + base.translation.vector))
-                                    .norm()
+                                (*base * b + base.translation.vector)
+                                    - (p * a + p.translation.vector)
                             })
                             .collect();
+                        if let Some(mm) = guard.observe(*old, t, &shifts)
+                            && mm > peak
+                        {
+                            peak = mm;
+                            maximum.store(mm.to_bits(), Ordering::Relaxed);
+                            let _ = signal.set((t, mm));
+                            crate::console::report!(
+                                "Alignment warning tick {t}, earlier {old}, {mm:.1} mm across {} features",
+                                shifts.len()
+                            );
+                        }
+                        let mut e: Vec<_> = shifts.iter().map(|v| v.norm()).collect();
                         e.sort_unstable_by(f32::total_cmp);
                         if e[e.len() / 2] < 30. && link.pairs.len() >= 10 {
                             edges.push(depthlab_stereo::tracking::closure::Edge {
@@ -197,6 +241,8 @@ impl Monitor {
         (
             Self {
                 tx: Some(tx),
+                warning,
+                peak_mm,
                 status,
             },
             job,

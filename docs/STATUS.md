@@ -1,6 +1,10 @@
-# Handoff · 2026-12-21
+# Handoff · 2026-12-22
 
-## Current handoff - E170
+## Current handoff - E171
+
+[Silent markerless slip](e171.md) covers the installed warning. A replay of the affected scan accepted every mapped pose yet independently placed matching features about 143 mm apart. Two distinct matched views can now raise a persistent alignment warning even during local lock. This change leaves acquisition, tracking poses and fusion intact. The original project is untouched. Next investigate splitting the map around weakly constrained motion, fitting separate segments and validating them on unused observations before fusion.
+
+## Previous handoff - E170
 
 [Progressive live surfaces and verified reuse](e170.md) covers the installed in-place release. The 0.38 mm local live layer uses native stereo. Standard integration and depth matching can overlap capture. A paced replay, synthetic step test and physical GPU readback passed. No USB trial. Next compare a supervised slow sweep against a fixed measured reference, including capture latency, occlusion, stop and full Finish time. Real 0.05 mm accuracy remains unverified.
 

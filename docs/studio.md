@@ -1,5 +1,11 @@
 # DepthLab Studio · Acquisition and review
 
+## E171 / Alignment warning
+
+During a markerless scan, a red alignment warning means matching features repeatedly landed in different places. The displayed distance is the largest confirmed discrepancy. Stop and check for duplicated surfaces before measuring or adding a pass. Studio continues recording until you stop. If scanner alerts are enabled, Studio requests the usual loss sound. Local tracking can still be active. The warning stays visible and the scan list flags new takes with this warning in their timing log. Recording verification only checks the saved data. A blank or repeating scene can still defeat the check.
+
+See [E171](e171.md) for the replay, warning criteria and limits.
+
 ## E170 / Watch a surface fill in
 
 During a Rapid scan, leave **Show live surface** on. **Gray** shows initial coverage. **Teal** appears where repeated stereo measurements support a finer surface. Keep small features near the center and make a slow overlapping pass. The camera can move faster than the surface updates. Scroll to zoom, drag to orbit and select **Follow scanner** to return. The triangle count refers to the fine layer, including parts outside the current view. Low memory or a busy GPU can leave some or all of the view at initial coverage. A gray area alone does not mean the recording is missing.

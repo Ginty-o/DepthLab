@@ -743,7 +743,9 @@ fn process(
                 && lit
                 && track
                 && control.active_ir.load(std::sync::atomic::Ordering::Acquire)
-                && let Some(locked) = s.alerts.transition(stable, misses)
+                && let Some(locked) =
+                    s.alerts
+                        .transition(stable, misses, monitor.warning().is_some())
             {
                 control.tracking_alert(locked);
             }
@@ -1096,7 +1098,7 @@ fn run(
     }
     let processed = worker.join();
     drop(monitor);
-    stats.lock().unwrap().monitor = Default::default();
+    stats.lock().unwrap().monitor.close();
     if let Some(job) = job {
         job.join().map_err(|_| "revisit worker panic")?;
     }
@@ -1175,8 +1177,45 @@ fn run(
             "{label} · tracked {} · lost {} · returns {}",
             s.tracked, s.lost, s.returns
         );
+        if let Some(w) = s.monitor.warning() {
+            let _ = writeln!(
+                log,
+                "Alignment warning at tick {} · first {:.1} mm · peak {:.1} mm",
+                w.tick, w.first_mm, w.peak_mm
+            );
+        }
     }
     Ok(label)
+}
+#[test]
+#[ignore = "Requires a local markerless scan with known drift and a GPU"]
+fn replay_known_drift() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let take = PathBuf::from(std::env::var_os("DEPTHLAB_DRIFT_TAKE").unwrap());
+    let stats = Shared::default();
+    {
+        let mut s = stats.lock().unwrap();
+        s.recovery = depthlab_stereo::tracking::Recovery::Map;
+        s.dense_preview = true;
+        s.far = 550.;
+        s.detail_retry = true;
+    }
+    run(
+        root,
+        Source::Replay(take),
+        Arc::default(),
+        stats.clone(),
+        None,
+    )
+    .unwrap();
+    let s = stats.lock().unwrap();
+    println!(
+        "tracked {} lost {} warning {:?}",
+        s.tracked,
+        s.lost,
+        s.monitor.warning()
+    );
+    assert!(s.monitor.warning().is_some());
 }
 /// Reuse seven real lit pairs in RAM. No scanner calls or simulated geometry.
 pub fn rate_test(root: &Path, path: &Path, start: usize) -> Result<()> {
@@ -1451,9 +1490,16 @@ fn write_trace(stats: &Stats, path: &Path) -> Result<()> {
 #[derive(Default)]
 struct Alerts {
     locked: Option<bool>,
+    warned: bool,
 }
 impl Alerts {
-    fn transition(&mut self, stable: usize, misses: usize) -> Option<bool> {
+    fn transition(&mut self, stable: usize, misses: usize, drift: bool) -> Option<bool> {
+        // A local lock cannot clear a contradiction already recorded in the map.
+        if drift && !self.warned {
+            self.warned = true;
+            self.locked = Some(false);
+            return Some(false);
+        }
         let next = if stable >= 4 {
             true
         } else if misses >= 4 && self.locked.is_some() {
@@ -1465,7 +1511,7 @@ impl Alerts {
             return None;
         }
         self.locked = Some(next);
-        Some(next)
+        (!next || !self.warned).then_some(next)
     }
 }
 #[test]
@@ -1481,8 +1527,18 @@ fn scanner_feedback_debounces_and_skips_startup_loss() {
         (0, 8, None),
         (4, 0, Some(true)),
     ] {
-        assert_eq!(alerts.transition(stable, misses), want)
+        assert_eq!(alerts.transition(stable, misses, false), want)
     }
+}
+#[test]
+fn drift_warns_once_without_sounding_a_false_return() {
+    let mut a = Alerts::default();
+    assert_eq!(a.transition(5, 0, false), Some(true));
+    assert_eq!(a.transition(90, 0, true), Some(false));
+    assert_eq!(a.transition(91, 0, true), None);
+    assert_eq!(a.transition(100, 0, true), None);
+    assert_eq!(a.transition(0, 4, true), Some(false));
+    assert_eq!(a.transition(8, 0, true), None);
 }
 pub struct Options {
     pub detail: bool,
@@ -1992,9 +2048,16 @@ impl Live {
             progress.ui(ui, &self.dest, &self.requests, detail, requested, standard);
         }
         use std::sync::atomic::Ordering::Acquire;
-        let (pts, id, z, held, tracking) = {
+        let (pts, id, z, held, tracking, warning) = {
             let mut s = self.stats.lock().unwrap();
-            (s.latest.take(), s.id, s.median, s.held, s.tracking.clone())
+            (
+                s.latest.take(),
+                s.id,
+                s.median,
+                s.held,
+                s.tracking.clone(),
+                s.monitor.warning(),
+            )
         };
         let stage = self.control.stage.load(Acquire);
         let preparing = active && !self.offline && !building && stage < 4;
@@ -2006,6 +2069,22 @@ impl Live {
             && self.control.active_ir.load(Acquire);
         if active {
             ui.ctx().request_repaint_after(Duration::from_millis(15));
+        }
+        if let Some(w) = warning {
+            ui.colored_label(
+                Color32::LIGHT_RED,
+                RichText::new(format!(
+                    "Alignment warning · {:.1} mm peak mismatch",
+                    w.peak_mm
+                ))
+                .strong()
+                .size(17.),
+            );
+            ui.label(if scanning {
+                "Stop and inspect for duplicate surfaces. The recording is still running."
+            } else {
+                "Check for duplicate surfaces before measuring or continuing this scan."
+            });
         }
         if active && !building {
             let escape = closing || ui.input(|i| i.key_pressed(Key::Escape));
@@ -2113,7 +2192,10 @@ impl Live {
                     ));
                 });
             }
-            if (scanning || self.offline) && !tracking.is_empty() {
+            if (scanning || self.offline)
+                && !tracking.is_empty()
+                && (warning.is_none() || !tracking.starts_with("Tracking ·"))
+            {
                 let tracking = if tracking.starts_with("Tracking \u{b7}") {
                     if tracking.contains("beyond far limit") {
                         "Move closer to the object"
@@ -2295,7 +2377,7 @@ impl Live {
                         .lock()
                         .unwrap()
                         .clone();
-                    if !revisit.is_empty() && track.valid {
+                    if !revisit.is_empty() && track.valid && warning.is_none() {
                         ui.colored_label(
                             if revisit.starts_with("Drift") {
                                 Color32::LIGHT_RED

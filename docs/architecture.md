@@ -374,3 +374,7 @@ Studio standard.rs isolates replay attempts and checkpoint.rs binds saved work t
 ## E170 / Live refinement and speculative standard integration
 
 The tracker hands off accepted observations through bounded nonblocking channels. fusion.rs manages coverage. precompute.rs dispatches raw stereo matching and fine display work. volume/detail/progressive.rs owns the local grid. live_surface.rs and mesh_gpu.rs present immutable layers in one depth target. warm_standard.rs integrates an ordered prefix independently. scan.rs accepts it only after matching the inputs during standard replay. See [E170](e170.md).
+
+## E171 / Markerless alignment warning
+
+The revisit worker owns a bounded set of coherent landmark displacements. It publishes first confirmation and peak separation to the live UI and alert controller. Closing the queue retains the evidence for the timing log. The shelf checks timing logs of component takes for a persistent warning. See [E171](e171.md).
