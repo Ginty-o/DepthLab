@@ -37,6 +37,13 @@ fn independent_room_depth() -> Result<()> {
     let m = crate::depth::model(&root)?;
     let take = path("DEPTHLAB_ROOM_TAKE");
     let compare = std::env::var_os("DEPTHLAB_COMPARE_TRACKING").is_some();
+    // Use only for recordings where the original tracker failed before
+    // the usual five-second minimum. Keep long-baseline checks separate.
+    let separation = if compare && std::env::var_os("DEPTHLAB_SHORT_ROOM").is_some() {
+        40
+    } else {
+        200
+    };
     let limit = if compare && take.extension().is_some_and(|e| e == "partial") {
         Some(session::inspect(fs::File::open(&take)?)?.0)
     } else {
@@ -117,7 +124,7 @@ fn independent_room_depth() -> Result<()> {
                     }
                     continue;
                 }
-                if i - v.index < 200 || v.poses[0].rotation.angle_to(&p.rotation) > 0.65 {
+                if i - v.index < separation || v.poses[0].rotation.angle_to(&p.rotation) > 0.65 {
                     continue;
                 }
                 let a = v.poses[0].inverse() * p;
@@ -164,5 +171,109 @@ fn independent_room_depth() -> Result<()> {
         );
     }
     assert!(scores[0][0] > 1000 && scores[0][0] == scores[1][0]);
+    Ok(())
+}
+
+// Compare two passes of a single project on stereo rows absent from
+// registration. Sample one of every 11 accepted views. Use the nearest
+// first-pass camera by pose, never select it by the errors being reported.
+#[test]
+#[ignore = "Two private Room passes, their combined rebuild and a GPU"]
+fn room_pass_overlap() -> Result<()> {
+    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let m = crate::depth::model(&root)?;
+    let mut gpu = Preview::room_interleaved()?;
+    let path = |k| PathBuf::from(std::env::var_os(k).unwrap());
+    let recipe = crate::project::Project::load(&path("DEPTHLAB_ROOM_RECIPE"))?;
+    assert_eq!(recipe.takes.len(), 2);
+    let text = fs::read_to_string(path("DEPTHLAB_ROOM_OUTPUT").with_extension("poses.csv"))?;
+    let mut rows = text.lines().skip(1);
+    let mut atlas = Vec::<View>::new();
+    let mut errors = Vec::new();
+    let mut supported = 0;
+    for (part, file) in recipe.takes.iter().enumerate() {
+        let mut pairer = crate::live::Pairer::default();
+        let mut n = 0;
+        let limit = recipe.prefixes.get(file).copied();
+        let report = session::parallel_take(
+            crate::interrupted::open_take(file, limit)?,
+            limit,
+            |_, ev| {
+                let Event::Usb(f) = ev else { return Ok(()) };
+                let Some(p) = pairer.accept(f)? else {
+                    return Ok(());
+                };
+                let Some(pose) = crate::fine::row_for_take(
+                    rows.next().ok_or("pose missing")?,
+                    p.left.id,
+                    p.left.tick,
+                    part + 1,
+                )?
+                else {
+                    return Ok(());
+                };
+                n += 1;
+                if n % 11 != 1 {
+                    return Ok(());
+                }
+                let image = m.prepare(&p.left.data, &p.right.data)?;
+                let pts = gpu.borrowed(&m, &image)?;
+                let cloud = rectified(&m, &pts);
+                if part == 0 {
+                    let mut z = vec![0.; W * H / 2];
+                    for v in cloud {
+                        let x = (660. * v.x / v.z + 384.).round() as isize;
+                        let y = (330. * v.y / v.z + 157.5).round() as isize;
+                        if (0..W as isize).contains(&x) && (0..H as isize / 2).contains(&y) {
+                            z[y as usize * W + x as usize] = v.z;
+                        }
+                    }
+                    atlas.push(View {
+                        poses: [pose; 2],
+                        z,
+                        index: n,
+                        added: false,
+                    });
+                } else {
+                    let distance = |v: &View| {
+                        let d = v.poses[0].inverse() * pose;
+                        d.translation.vector.norm() + 2000. * d.rotation.angle()
+                    };
+                    let view = atlas
+                        .iter()
+                        .min_by(|a, b| distance(a).total_cmp(&distance(b)))
+                        .ok_or("empty first pass")?;
+                    let d = view.poses[0].inverse() * pose;
+                    let mut e: Vec<_> = cloud
+                        .iter()
+                        .filter_map(|v| view.error(d * *v + d.translation.vector))
+                        .collect();
+                    let count = e.len();
+                    if count >= 200 {
+                        let median = *e.select_nth_unstable_by(count / 2, f32::total_cmp).1;
+                        println!(
+                            "pass2 {n} ref {} shared {count} median {median:.2}",
+                            view.index
+                        );
+                        supported += 1;
+                        errors.extend(e);
+                    }
+                }
+                Ok(())
+            },
+            |_| Ok(()),
+        )?;
+        crate::interrupted::verify_take(&report, limit)?;
+        println!("pass {} tracked {n}", part + 1);
+    }
+    assert!(rows.next().is_none() && supported >= 3);
+    errors.sort_by(f32::total_cmp);
+    let n = errors.len();
+    println!(
+        "cross pass {supported} views {n} rays median {:.3} p90 {:.3} <=30mm {}",
+        errors[n / 2],
+        errors[n * 9 / 10],
+        errors.partition_point(|v| *v <= 30.)
+    );
     Ok(())
 }

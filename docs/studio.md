@@ -1,5 +1,9 @@
 # DepthLab Studio · Acquisition and review
 
+## E184 / White fill during a Room sweep
+
+Room starts with IR and white fill. If Studio can no longer verify white fill but both depth cameras have strong evidence, it turns off white fill and shows an ambient color message. Keep scanning normally. RGB can be darker until the next scan. Stop if the light stays on after its off message. Check both lights at stop and power off the scanner if needed. For a continuation, start on a previously scanned textured corner. Only views that align to the earlier pass can be merged. See [Room sweep tests](e184.md).
+
 ## E183 / Moving through a room
 
 When turning, keep a textured edge or corner in view and overlap consecutive views. During a pan, Room can check the brightness of surfaces that stayed visible as darker areas entered the image. A sustained loss of camera evidence still stops capture. Check that both lights went out. If either stays lit, power off the scanner. The interruption message now distinguishes a weak start from a loss during motion. See [Room sweep checks](e183.md).

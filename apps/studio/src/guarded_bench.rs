@@ -9,8 +9,14 @@ fn paced_guarded_scan() -> Result<()> {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let recipe = PathBuf::from(std::env::var_os("DEPTHLAB_REVIEW").unwrap());
     let p = crate::project::Project::load(&recipe)?;
-    assert_eq!(p.takes.len(), 1);
-    let path = &p.takes[0];
+    // A live continuation starts its own local preview. Rebuild alone
+    // aligns it against the preceding recordings.
+    let path = if p.room {
+        p.takes.last().expect("room recording")
+    } else {
+        assert_eq!(p.takes.len(), 1);
+        &p.takes[0]
+    };
     let limit = p.prefixes.get(path).copied();
     let open = || crate::interrupted::open_take(path, limit);
     let report = session::parallel_take(open()?, limit, |_, _| Ok(()), |_| Ok(()))?;

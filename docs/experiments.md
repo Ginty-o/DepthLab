@@ -1042,3 +1042,7 @@ The second Room attempt had no missing pairs. IR rose by about 51 and 46 percent
 ## E183 / Moving Room views
 
 At 40 Hz the interrupted recording had 911 complete stereo pairs, 34 RGB frames and no missing pairs. The two final RGB frames failed the global test but retained over 98 percent of matched patch brightness. The longest interval between confirmations fell below 0.78 s. Replay increased accepted poses from 638 to 874 of 876. Capped depth discrepancy fell from 15.032 to 14.442 mm on shared rays. The complete control retained 1,577 poses with a change from 15.008 to 14.127 mm. No live capture. See [E183](e183.md).
+
+## E184 / Room tracking through a turn
+
+Two interrupted chair and wall passes reproduced brightness timeouts. Simulated fallback succeeded on each. Paced preview changed from 116 and 127 to 573 and 406 tracked frames. Independent depth consistency on common rays declined slightly. The combined build registered 851 frames, including 278 from the continuation. No hardware commands. See [E184](e184.md).

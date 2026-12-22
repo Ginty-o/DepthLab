@@ -1,6 +1,10 @@
 # Handoff · 2026-12-22
 
-## Current handoff - E183
+## Current handoff - E184
+
+[Room tracking and white fill](e184.md) installed. Both new interrupted passes track continuously after acquisition in separate replays. The two-pass rebuild succeeds but excludes 130 mapping frames while joining the second pass. Evidence on common rays is slightly worse. White shutdown during capture has only been simulated. Next step is a supervised turn through the same room and a normal stop. Projects and scanner untouched.
+
+## Previous handoff - E183
 
 [Room sweeps and tracking](e183.md) installed. Latest interruption at 911 pairs came from sustained RGB verification. The earlier tracking gaps were separate. On replay the updated optical check covers the saved interval and 874 of 876 mapping pairs track, including every pair after 37. A previous Room scan retains its 124-pair gap. Projects and scanner untouched. Next validation is a supervised sweep past 23 seconds, manual stop and light shutdown.
 

@@ -526,8 +526,7 @@ fn run(
     let mut paused_at = None;
     let mut drain_until = None;
     let mut ambient = 0.;
-    let mut response_at = Duration::ZERO;
-    let mut responding_texture = 0;
+    let mut watch = crate::stream::watch::Watch::default();
     let mut next_key = Duration::ZERO;
     let mut next_alert = Duration::ZERO;
     let mut last_alert = None;
@@ -663,27 +662,23 @@ fn run(
         {
             let c = depth.unwrap();
             let current = stream.as_mut().unwrap();
-            let texture = current.texture_stats().0;
-            let fault = if texture != responding_texture && current.light_response(ambient) {
-                responding_texture = texture;
-                response_at = t.elapsed();
+            let was_ambient = watch.ambient_color();
+            let check = watch.update(t.elapsed().saturating_sub(start), current, ambient, || {
+                white.end()
+            });
+            if !was_ambient && watch.ambient_color() {
+                c.fill_ack
+                    .store(false, std::sync::atomic::Ordering::Release);
+                println!(
+                    "Room white fill off acknowledged at pair {}. Continuing with monitored IR and ambient color.",
+                    current.pairs()
+                );
+            }
+            if watch.verified() {
                 c.optical_response
                     .store(true, std::sync::atomic::Ordering::Release);
-                None
-            } else if response_at != Duration::ZERO
-                && t.elapsed().saturating_sub(response_at) > Duration::from_millis(1500)
-            {
-                Some("Sustained camera brightness response lost.")
-            } else if t.elapsed() >= start + Duration::from_millis(1050)
-                && !c
-                    .optical_response
-                    .load(std::sync::atomic::Ordering::Acquire)
-            {
-                Some("No verified brightness increase on all cameras.")
-            } else {
-                None
-            };
-            if let Some(reason) = fault {
+            }
+            if let Err(reason) = check {
                 // Always attempt both shutdowns before formatting diagnostics.
                 // A failed end() keeps the corresponding Drop retry armed.
                 let ir = pulse.end();
@@ -778,7 +773,7 @@ fn run(
                         return Err("Missing pre-light texture baseline".into());
                     }
                     ambient = y;
-                    responding_texture = n;
+                    watch.start(n);
                     stream.as_mut().unwrap().mark_onset();
                     white = pulse::Pulse::begin(&h, Light::Texture)?;
                     let c = depth.unwrap();

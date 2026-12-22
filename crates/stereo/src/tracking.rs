@@ -65,6 +65,11 @@ fn constraint(normals: &[V]) -> (f32, usize) {
         eig.eigenvectors.column(i).iamax(),
     )
 }
+#[derive(Clone, Copy, PartialEq)]
+enum FitWindow {
+    Standard,
+    RoomRetry,
+}
 #[derive(Clone)]
 struct Reference {
     center: V,
@@ -261,7 +266,7 @@ impl Reference {
         neighbors: bool,
         robust: bool,
     ) -> Option<(Pose, usize, f32)> {
-        self.fit_window(src, pose, inertial, neighbors, robust, 3.)
+        self.fit_window(src, pose, inertial, neighbors, robust, FitWindow::Standard)
     }
     fn fit_window(
         &self,
@@ -270,7 +275,7 @@ impl Reference {
         inertial: bool,
         neighbors: bool,
         robust: bool,
-        final_gate: f32,
+        window: FitWindow,
     ) -> Option<(Pose, usize, f32)> {
         let mut quality = None;
         let seed = pose;
@@ -297,10 +302,10 @@ impl Reference {
             let mut count = 0;
             let gate = if iter < 4 {
                 10.
-            } else if iter < 7 {
-                3.
+            } else if iter >= 7 && window == FitWindow::RoomRetry {
+                2.1
             } else {
-                final_gate
+                3.
             };
             // For sparse views retain the same disjoint validation rays (8 mod 17).
             let stride = if inertial && src.len() < 9000 {
@@ -367,7 +372,12 @@ impl Reference {
             let rms = (error / count as f32).sqrt();
             if iter == 9 {
                 let vals = h.symmetric_eigen().eigenvalues;
-                if rms > 1.1 || vals.min() < vals.max() * 0.00001 || !self.agrees(src, pose) {
+                // The Room retry checks every held-out ray against its
+                // disparity uncertainty in room_fit before returning a pose.
+                if rms > 1.1
+                    || vals.min() < vals.max() * 0.00001
+                    || (window == FitWindow::Standard && !self.agrees(src, pose))
+                {
                     return None;
                 }
                 quality = Some((pose, count, rms));

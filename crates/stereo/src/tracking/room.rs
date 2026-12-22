@@ -110,14 +110,16 @@ impl super::Reference {
         if points.len() < 12000 {
             return None;
         }
-        let (pose, count, rms) = self.fit_window(points, seed, true, true, true, 2.1)?;
+        let (pose, count, rms) =
+            self.fit_window(points, seed, true, true, true, super::FitWindow::RoomRetry)?;
         let d = seed.inverse() * pose;
         if d.rotation.angle() >= 0.010 || d.translation.vector.norm() >= 2.5 {
             return None;
         }
         // Test exact depth rays excluded from both the normal and edge solves.
-        // Retain the ordinary 16 mm agreement floor. On a second pass account
-        // for the quadratic increase in range error at 0.30 px disparity noise.
+        // Compare two noisy stereo views in disparity space. The 0.45 px
+        // allowance is about sqrt(2) times the single-view estimate, bounded
+        // to 16-36 mm. The ICP residual and gyro limits remain independent.
         let mut compared = 0;
         let mut consistent = 0;
         let mut tiles = 0u16;
@@ -129,7 +131,7 @@ impl super::Reference {
                 continue;
             }
             compared += 1;
-            let tolerance = (0.30 * z * z / (super::F as f32 * baseline)).clamp(2., 3.);
+            let tolerance = (0.45 * z * z / (super::F as f32 * baseline)).clamp(2., 4.5);
             if (p.z - z).abs() < tolerance {
                 consistent += 1;
                 tiles |=
@@ -248,8 +250,8 @@ mod tests {
             }
             let cloud = super::super::rectified(&m, &points);
             if step == 1 {
-                // Only corrupt the test rays. The optimizer still sees a
-                // perfect corner but the Room retry must decline the pose.
+                // Vary only the independent test rays. The optimizer still
+                // sees the same perfect corner in all three cases.
                 let mut c: Vec<_> = cloud.iter().map(|v| v / SCALE).collect();
                 let r = super::super::Reference::build(&c, Pose::identity(), true);
                 let baseline = registration.model.baseline as f32;
@@ -258,6 +260,16 @@ mod tests {
                     r.room_fit(&c[..11999], Pose::identity(), baseline)
                         .is_none()
                 );
+                let mut noisy = c.clone();
+                for (i, v) in noisy.iter_mut().skip(8).step_by(17).enumerate() {
+                    // Room-scale disparity scatter exceeds the object gate
+                    // on the back wall. Leave nearby discontinuities alone.
+                    if v.z * SCALE > 2700. {
+                        *v *= 1. + (if i % 2 == 0 { 3.25 } else { -3.25 }) / v.z;
+                    }
+                }
+                assert!(!r.agrees(&noisy, Pose::identity()));
+                assert!(r.room_fit(&noisy, Pose::identity(), baseline).is_some());
                 for v in c.iter_mut().skip(8).step_by(17) {
                     *v *= 1. + 5. / v.z;
                 }

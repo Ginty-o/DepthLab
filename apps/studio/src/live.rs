@@ -2364,6 +2364,15 @@ impl Live {
                         ui.strong(format!("{:02}:{:02}", t / 60, t % 60));
                     }
                     ui.colored_label(super::MUTED, "Scan or Space to stop");
+                    if self.control.room_response.load(Acquire)
+                        && self.control.optical_response.load(Acquire)
+                        && !self.control.fill_ack.load(Acquire)
+                    {
+                        ui.colored_label(
+                            Color32::YELLOW,
+                            "IR depth active. White fill off, using room light for color.",
+                        );
+                    }
                     if let Some((ack, request, _)) = self.control.exposure.status() {
                         ui.separator();
                         ui.label("Exposure");

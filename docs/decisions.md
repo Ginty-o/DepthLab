@@ -528,3 +528,7 @@ A fixed fractional increase rejected a real IR response in one eye at the dark o
 ## E183 / Moving Room views
 
 Use overlapping bright surfaces to corroborate a moving view only after normal white verification and with recent structured IR in both eyes. Keep the last absolute reference fixed during supplemental checks. For noisy Room alignments, try a narrower fit and require agreement with the motion seed and held-out depths. Limit corrections from color landmarks on a continuous lock because a small rotation around a distant feature can shift the camera by centimeters. Leave measured motion and explicit recovery independent. See [E183](e183.md).
+
+## E184 / Room tracking through a turn
+
+After full startup, Room can retire white fill on verified stereo evidence and confirmed white shutdown. This keeps IR depth available during a dark turn at the cost of dimmer RGB. Use one distance-aware validation on Room retries to avoid a second fixed object gate. See [E184](e184.md).

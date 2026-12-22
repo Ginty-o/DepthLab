@@ -2,6 +2,8 @@
 use crate::{Result, trace::Header};
 #[path = "room_response.rs"]
 mod room_response;
+#[path = "room_watch.rs"]
+pub(crate) mod watch;
 pub(crate) fn window_complete(
     elapsed: std::time::Duration,
     seconds: u64,

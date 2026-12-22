@@ -426,3 +426,7 @@ The supplemental Room detector keeps running first and second moments for the am
 ## E183 / Moving Room views
 
 The Room USB verifier now retains a reduced image of the latest absolute color pass plus a cached overlap score. It uses no tracker output. Room registration passes its scaled stereo baseline to a guarded local retry and limits camera motion introduced by color updates. Object alignment, optical control, storage and calibration formats remain unchanged. See [E183](e183.md).
+
+## E184 / Room tracking through a turn
+
+The USB response watch tracks confirmed camera samples and requests white shutdown through a callback. Live capture owns the device, acknowledgement and UI flags. Registration selects the held-out depth test by fit type. The recording format is unchanged. See [E184](e184.md).
