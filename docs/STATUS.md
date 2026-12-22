@@ -1,6 +1,10 @@
 # Handoff · 2026-12-22
 
-## Current handoff - E181
+## Current handoff - E182
+
+[Room startup with a weak stereo return](e182.md) installed. A second Room Scan 01 exposed a fixed percentage gate in E181. New onset checks pass the saved interruption, the earlier full Room session and independent IR-only wall and hallway windows. Verify the new executable on a supervised fresh start and normal stop. No hardware commands or project changes.
+
+## Previous handoff - E181
 
 [Room illumination at startup](e181.md) installed. The interrupted Room Scan 01 passes the revised response check offline. The earlier complete Room session passes startup, sustained response and shutdown. A supervised retry is still needed to confirm live behavior. Start stationary near a textured corner. No device commands or edits to existing projects.
 

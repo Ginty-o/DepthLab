@@ -1034,3 +1034,7 @@ Native synthetic 20 m wall medians were 20.035 and 20.054 m. Hallway replay prod
 ## E181 / Room light response
 
 On the interrupted 75-pair Room scan the previous detector failed throughout. The updated detector passed at pair 55. Both detectors passed the complete 1,783-pair control at pair 56. Identical noise in both eyes initially fooled the candidate. Adding a local variation floor rejected that case and retained both replay results. No live trial. See [evidence and reproduction](e181.md).
+
+## E182 / Weak Room startup response
+
+The second Room attempt had no missing pairs. IR rose by about 51 and 46 percent. The adjusted detector accepted all 39 lit pairs and passed at pair 55. The full control recording passed at 56. Both independent IR windows passed seven out of seven lit pairs and rejected a simulated start in the dark tail. Offline only. See [E182](e182.md).

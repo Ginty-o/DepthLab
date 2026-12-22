@@ -418,3 +418,7 @@ Studio keeps the near tracker on Preview::room. A separate Preview::extended_roo
 ## E181 / Room light response
 
 Studio opts into the supplemental check through DepthControl at continuous Room setup. The USB stream samples both decoded images in place, keeps one ambient tile table and folds per-pair evidence alongside its bounded brightness history. No session format or reconstruction changes. See [evidence and reproduction](e181.md).
+
+## E182 / Weak Room startup response
+
+The supplemental Room detector keeps running first and second moments for the ambient tile means and contrast. It uses the same rolling stereo evidence and scan session format. Failures report the required means, last and peak counts and the reason for blocking supplemental verification. See [E182](e182.md).

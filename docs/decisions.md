@@ -520,3 +520,7 @@ Extend measurement range separately from mesh range. At 20 m a tenth of a pixel 
 ## E181 / Room light response
 
 Retain the original response test and add a narrowly scoped alternative for dim Room starts. Require distributed, prompt contrast gains in both sensors and a fresh color response before any exposure increase. Keep the watchdog deadlines and check the dark tail for residual structure. Distinguish recovered geometry from a complete scan. See [evidence and reproduction](e181.md).
+
+## E182 / Weak Room startup response
+
+A fixed fractional increase rejected a real IR response in one eye at the dark offset. Compare each camera and tile against measured pre-light variation with absolute floors and denser spatial sampling. Keep the independent white check, joint coverage, timing and shutdown criteria. See [E182](e182.md).

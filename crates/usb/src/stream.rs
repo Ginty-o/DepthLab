@@ -212,11 +212,8 @@ impl Stream {
             message.push_str(&format!(" stereo baseline={:.3?}", baseline(levels)));
         }
         if let Some(r) = &self.room {
-            message.push_str(&format!(
-                " room joint tiles={}/108 recent={}",
-                r.common,
-                r.recent()
-            ));
+            message.push(' ');
+            message.push_str(&r.diagnostics());
         }
         message
     }

@@ -1,8 +1,8 @@
 # DepthLab Studio · Acquisition and review
 
-## E181 / Starting Room scans
+## E182 / Starting Room scans
 
-Start about 1 m from a textured corner or door frame. Hold still until tracking starts, then aim farther. If the light response is too weak, verify that both lights have gone out before retrying. A **Recovered** scan contains only the usable part of an interrupted recording. See [Room startup checks](e181.md).
+Start about 1 m from a textured corner or door frame. Hold still until tracking starts, then aim farther. If the light response is too weak, verify that both lights have gone out before retrying. A **Recovered** scan contains only the usable part of an interrupted recording. See [Room startup checks](e182.md).
 
 ## E180 / Room distance trial
 

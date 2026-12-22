@@ -8,18 +8,28 @@ use std::fs::File;
 #[test]
 #[ignore = "private interrupted Room startup, read only"]
 fn interrupted_room_startup() -> Result<()> {
-    replay(std::env::var_os("DEPTHLAB_ROOM_FAULT").unwrap(), true)
+    let path = std::env::var_os("DEPTHLAB_ROOM_FAULT").unwrap();
+    // DLFR does not store the command instant. Exercise a range of
+    // plausible boundaries before the observed step at pair 37.
+    for onset in [30, 33, 36] {
+        replay(&path, true, onset)?;
+    }
+    Ok(())
 }
 
 #[test]
 #[ignore = "private completed Room session, read only"]
 fn complete_room_capture() -> Result<()> {
-    replay(std::env::var_os("DEPTHLAB_ROOM_COMPLETE").unwrap(), false)
+    replay(
+        &std::env::var_os("DEPTHLAB_ROOM_COMPLETE").unwrap(),
+        false,
+        33,
+    )
 }
 
-fn replay(path: std::ffi::OsString, interrupted: bool) -> Result<()> {
+fn replay(path: &std::ffi::OsStr, interrupted: bool, onset: u64) -> Result<()> {
     let prefix = if interrupted {
-        Some(session::inspect(File::open(&path)?)?.0)
+        Some(session::inspect(File::open(path)?)?.0)
     } else {
         None
     };
@@ -30,6 +40,8 @@ fn replay(path: std::ffi::OsString, interrupted: bool) -> Result<()> {
     let mut first = None;
     let mut legacy = None;
     let mut first_tile = None;
+    let mut light_pairs = 0;
+    let mut previous = 0;
     let report = session::parallel_take(
         File::open(path)?,
         prefix,
@@ -38,14 +50,16 @@ fn replay(path: std::ffi::OsString, interrupted: bool) -> Result<()> {
                 for part in f.packet.chunks(123457) {
                     s.push(part)?;
                 }
-                // The host command isn't stored in DLFR. Replay a typical
-                // pre-light command boundary after the second texture frame.
-                if s.pairs() >= 33 && ambient == 0. && s.texture_stats().0 >= 2 {
+                if s.pairs() >= onset && ambient == 0. && s.texture_stats().0 >= 2 {
                     (seen, ambient) = s.texture_stats();
                     s.mark_onset();
                 }
-                if s.room.as_ref().unwrap().common >= 24 {
-                    first_tile.get_or_insert(s.pairs());
+                if s.pairs() != previous {
+                    previous = s.pairs();
+                    if s.room.as_ref().unwrap().evidence.last() == Some(&true) {
+                        first_tile.get_or_insert(s.pairs());
+                        light_pairs += 1;
+                    }
                 }
                 if s.texture_stats().0 > seen && ambient > 0. {
                     if s.light_response(ambient) && first.is_none() {
@@ -64,12 +78,14 @@ fn replay(path: std::ffi::OsString, interrupted: bool) -> Result<()> {
         |_| Ok(()),
     )?;
     println!(
-        "frames={:?} missing={:?} pause={:?} first_tile={first_tile:?} first_verified={first:?} standard={legacy:?}",
+        "onset={onset} frames={:?} missing={:?} pause={:?} first_tile={first_tile:?} light_pairs={light_pairs} first_verified={first:?} standard={legacy:?}",
         report.frames, report.missing, report.pause_pair
     );
     assert!(matches!(first, Some(48..=75)));
     if interrupted {
         assert!(report.interrupted && report.verify().is_err());
+        assert_eq!(first, Some(55));
+        assert_eq!(first_tile, Some(37));
         assert!(legacy.is_none() && s.light_response(ambient));
         assert!(s.finish_paused(s.pairs() as usize).is_err());
     } else {
@@ -86,8 +102,11 @@ fn pattern() -> Vec<u8> {
     [3, 3, 3, 3, 1, 1, 1, 1].repeat(PIXELS / 8)
 }
 
+fn means(pixels: [&[u8]; 2]) -> [f64; 2] {
+    pixels.map(|p| p.iter().map(|&x| x as u64).sum::<u64>() as f64 / p.len() as f64)
+}
 fn pairs(s: &mut Stream, count: usize, pixels: [&[u8]; 2]) {
-    let means = pixels.map(|p| p.iter().map(|&x| x as u64).sum::<u64>() as f64 / p.len() as f64);
+    let means = means(pixels);
     for _ in 0..count {
         s.pairs += 1;
         let levels = s.rapid.as_mut().unwrap();
@@ -228,4 +247,97 @@ fn room_rollover_keeps_loss_evidence_and_requires_both_eyes_dark_at_stop() {
             .to_string()
             .contains("Sustained")
     );
+}
+
+#[test]
+fn sub_half_rise_requires_a_quiet_baseline() {
+    let dark = vec![1; PIXELS];
+    let weak = [2, 2, 2, 1, 1, 1, 1, 1].repeat(PIXELS / 8);
+    let mut s = start(&dark);
+    s.mark_onset();
+    pairs(&mut s, 22, [&weak; 2]);
+    assert!(s.light_response(38.));
+    // The same weak pattern following an unstable baseline must fail.
+    let flicker = [2, 2, 1, 1, 1, 1, 1, 1].repeat(PIXELS / 8);
+    let mut s = Stream::continuous_fill();
+    s.enable_room_response();
+    for i in 0..33 {
+        let p = if i % 2 == 0 { &dark } else { &flicker };
+        pairs(&mut s, 1, [p; 2]);
+    }
+    s.channels[2].count = 3;
+    s.channels[2].mean = 59.;
+    s.mark_onset();
+    pairs(&mut s, 22, [&weak; 2]);
+    assert!(!s.light_response(38.));
+    assert!(s.response_details(38.).contains("no sustained"));
+}
+
+#[test]
+#[ignore = "private E176 IR-only wall and hallway flashes, read only"]
+fn independent_ir_windows() -> Result<()> {
+    let root = std::path::PathBuf::from(std::env::var_os("DEPTHLAB_ROOM_FLASHES").unwrap());
+    for (name, lit) in [("hall176.dlfr", 19), ("room176a.dlfr", 18)] {
+        // 20 Hz captures have no startup discard or white. Align their
+        // first fifteen real ambient pairs with the normal baseline window.
+        // Only exercise the stereo evidence, never synthesize RGB approval.
+        let aligned = || {
+            let mut r = super::Room::default();
+            r.evidence.resize(10, false);
+            (r, vec![[0.; 2]; 10])
+        };
+        let (mut r, mut levels) = aligned();
+        let (mut dark, mut tail) = aligned();
+        let mut left = Vec::new();
+        let mut id = 0;
+        let mut scores = Vec::new();
+        let mut runtime = std::time::Duration::ZERO;
+        let report = crate::recording::replay(File::open(root.join(name))?, |f| {
+            if f.channel == 2 {
+                return Ok(());
+            }
+            let start = crate::planes::pixel_start(false);
+            let image = &f.packet[start..start + PIXELS];
+            if f.channel == 0 {
+                id = f.id;
+                left.clear();
+                left.extend_from_slice(image);
+            } else {
+                assert_eq!(id, f.id);
+                if scores.len() == lit - 1 {
+                    r.onset = Some(levels.len() as u64);
+                }
+                let images = [left.as_slice(), image];
+                let value = means(images);
+                // Simulate a missing light using the real post-flash tail.
+                if scores.len() >= lit + 10 {
+                    if tail.len() == 26 {
+                        dark.onset = Some(tail.len() as u64);
+                    }
+                    tail.push(value);
+                    dark.observe(&tail, images);
+                }
+                levels.push(value);
+                let now = std::time::Instant::now();
+                r.observe(&levels, images);
+                runtime += now.elapsed();
+                scores.push(r.common);
+            }
+            Ok(())
+        })?;
+        assert_eq!(report.missing[..2], [0, 0]);
+        let hits = |v: &[usize]| v.iter().filter(|&&n| n >= super::MIN_TILES).count();
+        println!(
+            "{name} lit tiles {:?}, dark peak {}/108, {:.0} us/pair",
+            &scores[lit..lit + 7],
+            dark.peak,
+            runtime.as_secs_f64() * 1e6 / scores.len() as f64
+        );
+        assert!(r.timely && !r.recent() && !r.residual());
+        assert!(tail.len() >= 39 && dark.onset.is_some());
+        assert!(!dark.timely && !dark.evidence.iter().any(|&v| v));
+        assert!(hits(&scores[lit..lit + 7]) >= 6);
+        assert_eq!(hits(&scores[lit + 10..]), 0);
+    }
+    Ok(())
 }
