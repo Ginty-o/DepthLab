@@ -8,7 +8,7 @@ fn packet(kind: u8, sensor: u8, body: &[u8]) -> Vec<u8> {
     b.extend(body);
     b
 }
-fn fixture() -> Vec<u8> {
+fn mixed_payload() -> Vec<u8> {
     let mut imu = vec![4, 61, 160, 0];
     for i in 0u16..10 {
         imu.extend([0, 0]);
@@ -17,12 +17,15 @@ fn fixture() -> Vec<u8> {
     }
     imu.extend([254, 1, 254, 1]);
     let jpeg = [255, 216, 255, 217, 254, 1, 254, 1];
-    let body = [
+    [
         packet(6, 0, &imu),
         packet(0, 16, &jpeg),
         packet(7, 0, &jpeg),
     ]
-    .concat();
+    .concat()
+}
+fn fixture() -> Vec<u8> {
+    let body = mixed_payload();
     let mut out = MAGIC.to_vec();
     for (i, b) in body.chunks(17).enumerate() {
         put(
@@ -49,6 +52,37 @@ fn fixture() -> Vec<u8> {
     )
     .unwrap();
     out
+}
+#[test]
+fn buffered_and_direct_recordings_replay_the_same_packets() -> Result<()> {
+    for enabled in [false, true] {
+        let path = std::env::temp_dir().join(format!(
+            "depthlab-buffered-{enabled}-{}.dlfr",
+            std::process::id()
+        ));
+        let s = Arc::<BufferStatus>::default();
+        s.enabled.store(enabled, Ordering::Relaxed);
+        let report = write_buffered(Link::Wifi, 3, &path, s.clone(), |w| {
+            for b in mixed_payload().chunks(17) {
+                w.push(1, b)?;
+            }
+            Ok(())
+        })?;
+        assert_eq!(report.frames, [1; 3]);
+        assert_eq!(s.pending.load(Ordering::Relaxed), 0);
+        assert_eq!(s.written.load(Ordering::Relaxed), path.metadata()?.len());
+        let mut count = 0;
+        replay(File::open(&path)?, |_, e| {
+            if let Event::Motion(m) = e {
+                assert_eq!(m.axes, [-1; 6]);
+                count += 1;
+            }
+            Ok(())
+        })?;
+        assert_eq!(count, 10);
+        std::fs::remove_file(path)?;
+    }
+    Ok(())
 }
 #[test]
 fn fragmented_mixed_stream() {
@@ -381,6 +415,11 @@ fn ordered_read_ahead_preserves_checks_and_cancellation() {
 
 #[test]
 fn end_check_failure_flushes_prefix_without_a_clean_footer() {
+    for enabled in [false, true] {
+        failed_capture(enabled);
+    }
+}
+fn failed_capture(enabled: bool) {
     let path = std::env::temp_dir().join(format!(
         "depthlab-failed-take-{}-{}.partial",
         std::process::id(),
@@ -389,7 +428,9 @@ fn end_check_failure_flushes_prefix_without_a_clean_footer() {
             .unwrap()
             .as_nanos()
     ));
-    let result = write_session(Link::RapidFill, 6, &path, |w| {
+    let status = Arc::<BufferStatus>::default();
+    status.enabled.store(enabled, Ordering::Relaxed);
+    let result = write_buffered(Link::RapidFill, 6, &path, status.clone(), |w| {
         w.push(3, &[0; 10])?;
         Err("Return to ambient unverified".into())
     });
@@ -400,6 +441,11 @@ fn end_check_failure_flushes_prefix_without_a_clean_footer() {
             .contains("Return to ambient")
     );
     let mut events = 0;
+    assert_eq!(status.pending.load(Ordering::Relaxed), 0);
+    assert_eq!(
+        status.written.load(Ordering::Relaxed),
+        path.metadata().unwrap().len()
+    );
     let read = replay(File::open(&path).unwrap(), |_, ev| {
         if matches!(ev, Event::Cooling(_)) {
             events += 1;

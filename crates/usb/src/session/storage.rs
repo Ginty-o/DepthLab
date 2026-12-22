@@ -27,3 +27,39 @@ pub(super) fn available(folder: &Path) -> io::Result<u64> {
 pub(super) fn available(_: &Path) -> io::Result<u64> {
     Err(io::Error::other("continuous capture requires Windows"))
 }
+
+/// Both physical space and commit count. Leave room for the GPU driver,
+/// online tracking, writer backlog and a normal desktop under pressure.
+#[cfg(windows)]
+pub(super) fn headroom() -> bool {
+    #[repr(C)]
+    struct Status {
+        length: u32,
+        load: u32,
+        phys: u64,
+        free: u64,
+        commit: u64,
+        avail: u64,
+        tail: [u64; 3],
+    }
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn GlobalMemoryStatusEx(s: *mut Status) -> i32;
+    }
+    let mut s = Status {
+        length: size_of::<Status>() as u32,
+        load: 0,
+        phys: 0,
+        free: 0,
+        commit: 0,
+        avail: 0,
+        tail: [0; 3],
+    };
+    // SAFETY: MEMORYSTATUSEX layout and size, writable for the call.
+    let ok = unsafe { GlobalMemoryStatusEx(&mut s) };
+    ok != 0 && s.free.min(s.avail) > (s.phys / 10).max(4 << 30)
+}
+#[cfg(not(windows))]
+pub(super) fn headroom() -> bool {
+    false
+}

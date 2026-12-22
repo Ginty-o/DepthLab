@@ -4,7 +4,10 @@ pub use stream::{
     parallel, parallel_take,
     prefix::{Prefix, inspect},
 };
+mod packed;
+mod spool;
 mod storage;
+pub use spool::BufferStatus;
 /// Free bytes for a library, without opening the scanner.
 pub fn free_space(path: &std::path::Path) -> std::io::Result<u64> {
     storage::available(path)
@@ -139,6 +142,15 @@ pub(crate) fn write_session(
     path: &Path,
     capture: impl FnOnce(&Writer) -> Result<()>,
 ) -> Result<Report> {
+    write_buffered(link, seconds, path, Arc::default(), capture)
+}
+pub(crate) fn write_buffered(
+    link: Link,
+    seconds: u64,
+    path: &Path,
+    status: Arc<BufferStatus>,
+    capture: impl FnOnce(&Writer) -> Result<()>,
+) -> Result<Report> {
     let continuous = link == Link::RapidFill && seconds == 0;
     let folder = path.parent().unwrap_or(Path::new(".")).to_owned();
     let remaining = Arc::new(AtomicU64::new(if continuous {
@@ -154,7 +166,7 @@ pub(crate) fn write_session(
     let file = File::create_new(path)?;
     let (tx, rx) = sync_channel::<Block>(256);
     let worker = std::thread::spawn(move || -> std::io::Result<()> {
-        let mut out = BufWriter::new(file);
+        let mut out = BufWriter::new(spool::Spool::new(file, &status));
         out.write_all(MAGIC)?;
         let mut pending = 0u64;
         let mut next = 0;
@@ -164,16 +176,24 @@ pub(crate) fn write_session(
             put(&mut out, link, i as u64, b)?;
             if continuous && pending >= next {
                 next = pending + (64 << 20);
-                space.store(storage::available(&folder).unwrap_or(0), Ordering::Release);
-                if pending >= checkpoint {
-                    out.flush()?;
-                    out.get_ref().sync_data()?;
+                // Reserve space for the complete original even while compressed in RAM.
+                out.flush()?;
+                let owed = status.pending.load(Ordering::Relaxed);
+                space.store(
+                    storage::available(&folder)
+                        .unwrap_or(0)
+                        .saturating_sub(owed),
+                    Ordering::Release,
+                );
+                if pending >= checkpoint && status.written.load(Ordering::Relaxed) > 0 {
+                    out.get_ref().destination().sync_data()?;
                     checkpoint = pending + (512 << 20);
                 }
             }
         }
         out.flush()?;
-        out.get_ref().sync_all()
+        out.get_mut().finish()?;
+        out.get_ref().destination().sync_all()
     });
     let w = Writer {
         remaining,

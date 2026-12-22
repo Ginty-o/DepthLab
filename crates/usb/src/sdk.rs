@@ -276,6 +276,7 @@ pub struct DepthControl {
     /// Optional operator deadline for an UntilStop take. Zero means manual stop.
     pub stop_after_secs: std::sync::atomic::AtomicU64,
     pub disk_stop: std::sync::atomic::AtomicBool,
+    pub buffer: std::sync::Arc<crate::session::BufferStatus>,
     pub free_bytes: std::sync::atomic::AtomicU64,
     pub preview_only: std::sync::atomic::AtomicBool,
     pub start_mapping: std::sync::atomic::AtomicBool,
@@ -469,7 +470,7 @@ pub fn record_rapid(
     path: &std::path::Path,
     sink: impl FnMut(Frame<'_>) -> Result<()>,
 ) -> Result<crate::session::Report> {
-    use crate::session::{Link, write_session};
+    use crate::session::{Link, write_buffered};
     let link = match mode {
         DepthMode::RapidInfrared => Link::Rapid,
         DepthMode::RapidShort => Link::RapidShort,
@@ -485,7 +486,7 @@ pub fn record_rapid(
             return Err("Continuous recording needs an attended Scan tap, direct mapping and a timer of at least four seconds or manual stop".into());
         }
     }
-    write_session(link, mode.session_seconds(), path, |w| {
+    write_buffered(link, mode.session_seconds(), path, c.buffer.clone(), |w| {
         let result = depth_inner(mode, c, Some(w), sink);
         if crate::status::StatusClient::open()?.imu_switch()? != 0 {
             return Err("IMU off unconfirmed".into());
