@@ -14,6 +14,12 @@ use std::{
 };
 #[derive(Default)]
 pub struct Output {
+    pub fine: Option<super::live_surface::Layer>,
+    pub refinements: usize,
+    pub cached: usize,
+    pub matched: usize,
+    pub matching: std::time::Duration,
+    pub refine: std::time::Duration,
     pub compute: std::time::Duration,
     pub publish: std::time::Duration,
     pub surface: Option<Scene>,
@@ -55,7 +61,8 @@ impl Worker {
                 if mesh.faces.is_empty() {
                     return;
                 }
-                let scene = super::scan::render(mesh);
+                let mut scene = super::scan::render(mesh);
+                scene.prepare_preview();
                 let mut state = feed.lock().unwrap();
                 state.triangles = scene.faces.len();
                 state.surface = Some(scene);
@@ -81,7 +88,7 @@ impl Worker {
                 feed.lock().unwrap().compute += start.elapsed();
                 count += 1;
                 feed.lock().unwrap().frames = count;
-                if count.is_multiple_of(cadence) {
+                if count.is_multiple_of(cadence) || count == 6 {
                     publish(&map);
                 }
             }
@@ -100,7 +107,7 @@ impl Worker {
     pub fn offer(&mut self, pose: Pose, points: &[Point], far: f32) {
         let pts: Vec<_> = points
             .iter()
-            .step_by(if self.dense { 2 } else { 3 })
+            .step_by(if self.dense { 1 } else { 3 })
             .filter(|p| p.xyz[2] <= far && p.confidence >= 0.84)
             .copied()
             .collect();

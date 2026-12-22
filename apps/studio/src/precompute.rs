@@ -33,15 +33,21 @@ struct Entry {
     depth: Vec<f32>,
 }
 #[derive(Default)]
-pub struct Cache(Vec<Entry>);
+pub struct Cache(Vec<Arc<Entry>>);
+type Packet = (Pair, [f32; 12], bool);
 pub struct Worker {
-    input: mpsc::SyncSender<Pair>,
+    input: mpsc::SyncSender<Packet>,
     job: thread::JoinHandle<Cache>,
     tracked: usize,
 }
 impl Worker {
-    pub fn start(model: Arc<Model>) -> Option<Self> {
-        let (input, rx) = mpsc::sync_channel::<Pair>(1);
+    pub fn start(
+        model: Arc<Model>,
+        feed: super::fusion::Feed,
+        far: f32,
+        reuse: bool,
+    ) -> Option<Self> {
+        let (input, rx) = mpsc::sync_channel::<Packet>(1);
         let job = thread::Builder::new()
             .name("capture detail".into())
             .spawn(move || {
@@ -49,13 +55,21 @@ impl Worker {
                 let Ok(mut gpu) = Matcher::calibrated(&model) else {
                     return cache;
                 };
+                let (show, updates) = mpsc::sync_channel(1);
+                let feed2 = feed.clone();
+                let render = thread::Builder::new()
+                    .name("fine preview".into())
+                    .spawn(move || refine(updates, feed2, far))
+                    .ok();
                 let mut luma = vec![0; FULL];
-                for pair in rx.into_iter().take(LIMIT) {
+                let calibration = calibration_key(&model);
+                for (pair, rows, save) in rx {
                     if super::fair::free_ram() < 4 << 30 {
                         break;
                     }
                     let mut depth = vec![0.; DEPTHS];
                     let mut half = vec![0; HALF];
+                    let started = std::time::Instant::now();
                     if gpu
                         .native(&pair.left.data, &pair.right.data, &mut luma, &mut depth)
                         .is_err()
@@ -63,13 +77,27 @@ impl Worker {
                         break;
                     }
                     super::dense::reduce(&luma, &mut half);
-                    cache.0.push(Entry {
+                    let keep = reuse && save && cache.0.len() < LIMIT;
+                    let entry = Arc::new(Entry {
                         id: pair.left.id,
                         tick: pair.left.tick,
-                        key: source(&pair) ^ calibration_key(&model),
+                        key: if keep { source(&pair) ^ calibration } else { 0 },
                         half,
                         depth,
                     });
+                    if keep {
+                        cache.0.push(entry.clone());
+                    }
+                    let mut f = feed.lock().unwrap();
+                    f.cached = cache.0.len();
+                    f.matched += 1;
+                    f.matching += started.elapsed();
+                    drop(f);
+                    let _ = show.try_send((rows, entry));
+                }
+                drop(show);
+                if let Some(t) = render {
+                    let _ = t.join();
                 }
                 cache
             })
@@ -80,15 +108,40 @@ impl Worker {
             tracked: 0,
         })
     }
-    pub fn offer(&mut self, pair: Pair, backlogged: bool) {
+    pub fn offer(&mut self, pair: Pair, rows: [f32; 12], backlogged: bool) {
+        let n = self.tracked;
         self.tracked += 1;
-        if !backlogged && (self.tracked - 1).is_multiple_of(12) {
-            let _ = self.input.try_send(pair);
+        // Sample at twice the normal finish cadence. A busy tracker
+        // always wins, and a missed keyframe never shifts the sampling phase.
+        let save = n.is_multiple_of(12);
+        if !backlogged && n.is_multiple_of(6) {
+            let _ = self.input.try_send((pair, rows, save));
         }
     }
     pub fn finish(self) -> Cache {
         drop(self.input);
         self.job.join().unwrap_or_default()
+    }
+}
+fn refine(rx: mpsc::Receiver<([f32; 12], Arc<Entry>)>, feed: super::fusion::Feed, far: f32) {
+    let mut grid = depthlab_stereo::volume::detail::Progressive::default();
+    let mut count = 0usize;
+    for (rows, e) in rx {
+        let start = std::time::Instant::now();
+        if grid.observe(rows, &e.depth, &e.half, far).is_err() {
+            continue;
+        }
+        count += 1;
+        if count < 4 || (count > 6 && !count.is_multiple_of(3)) {
+            continue;
+        }
+        if let Some(mesh) = grid.mesh() {
+            let layer = super::live_surface::Layer::from_mesh(mesh);
+            let mut state = feed.lock().unwrap();
+            state.refinements += 1;
+            state.fine = Some(layer);
+            state.refine += start.elapsed();
+        }
     }
 }
 pub struct Scratch(PathBuf);
@@ -100,7 +153,10 @@ impl Drop for Scratch {
 impl Cache {
     // Serialize into the new build directory only after capture has stopped.
     pub fn publish(self, dir: &Path) -> Option<Scratch> {
-        if self.0.is_empty() {
+        if self.0.is_empty()
+            || depthlab_usb::session::free_space(dir).unwrap_or(0)
+                < (4 << 30) + (self.0.len() * DATA) as u64
+        {
             return None;
         }
         let path = dir.join(NAME);
@@ -191,7 +247,7 @@ mod tests {
             half: vec![127; HALF],
             depth: vec![314.; DEPTHS],
         };
-        let scratch = Cache(vec![entry]).publish(&dir).unwrap();
+        let scratch = Cache(vec![Arc::new(entry)]).publish(&dir).unwrap();
         let read = |pair: &Pair, k| {
             let mut h = vec![0; HALF];
             let mut z = vec![0.; DEPTHS];
@@ -227,7 +283,7 @@ mod tests {
             .unwrap();
         let model = Arc::new(crate::depth::model(root).unwrap());
         let dir = folder("replay");
-        let mut worker = Worker::start(model.clone()).unwrap();
+        let mut worker = Worker::start(model.clone(), Default::default(), 550., true).unwrap();
         let mut pairs = crate::live::Pairer::default();
         let mut sample = vec![];
         let start = std::time::Instant::now();
@@ -258,7 +314,11 @@ mod tests {
                             skip,
                         ));
                     }
-                    worker.offer(p, skip);
+                    worker.offer(
+                        p,
+                        model.rectified_rows(depthlab_stereo::tracking::Pose::identity()),
+                        skip,
+                    );
                 }
                 Ok(())
             },

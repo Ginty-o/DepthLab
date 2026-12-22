@@ -982,3 +982,7 @@ Run cargo test --locked -p depthlab-studio detail::attempts. All five tests pass
 ## E169 / Resumed builds, return accuracy and synthetic relief
 
 The fresh Studio build and resume harness produced byte-identical standard and detail meshes, poses and confidence. The coarse-grid test exposed missing support at lattice-aligned planes. The repaired 0.48 mm path retained 15,760 of 18,496 PCB rays with 12.94 folds per thousand edges. Actual median return disagreement was 0.251 mm across eligible cells. The 0.020 mm synthetic step error excludes camera and tracking error. 299 enabled Rust tests and 70 Python tests passed. Verified the Confidence overlay in the release viewer. [Setup, controls, rejected alternatives and limitations](e169.md).
+
+## E170 / Live detail and preparation during capture
+
+Replayed 560 recorded pairs at 40 Hz with gyro, exposure history and markerless tracking. Compared frame latency, geometry, cache hits and coverage. Verified identical standard mesh geometry after reusing integration with fixed poses. A two-layer OpenGL readback verified occlusion. Synthetic stepped surfaces isolate the reconstruction from sensor errors. See [E170](e170.md) for results and physical verification still needed.

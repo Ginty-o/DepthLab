@@ -370,3 +370,7 @@ detail/attempts.rs owns the finite source order, panic boundary and stop conditi
 ## E169 / Reconstruction handoff
 
 Studio standard.rs isolates replay attempts and checkpoint.rs binds saved work to recording, recipe, calibration, pitch and published outputs. stereo_finish.rs and trajectory/depth.rs handle temporal and spatial links for independent stereo. The Python color and Rust stereo writers share the DLVOL041 depth and left IR stream, consumed by volume/detail.rs. support.rs binds aligned support bytes to the saved PLY. The viewer uses them only for coloring. See [E169](e169.md).
+
+## E170 / Live refinement and speculative standard integration
+
+The tracker hands off accepted observations through bounded nonblocking channels. fusion.rs manages coverage. precompute.rs dispatches raw stereo matching and fine display work. volume/detail/progressive.rs owns the local grid. live_surface.rs and mesh_gpu.rs present immutable layers in one depth target. warm_standard.rs integrates an ordered prefix independently. scan.rs accepts it only after matching the inputs during standard replay. See [E170](e170.md).

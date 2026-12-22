@@ -43,6 +43,24 @@ fn shift(mut k: Key, axis: usize, by: i32) -> Key {
     k[axis] += by;
     k
 }
+// Dual cell vertex shared by the streaming and final extractors.
+fn crossing(c: Key, ds: [f32; 8], pitch: f32) -> Option<V> {
+    let mut pos = V::zeros();
+    let mut n = 0.;
+    for i in 0..8 {
+        for j in 0..3 {
+            let h = i | (1 << j);
+            if (ds[i] < 0.) == (ds[h] < 0.) {
+                continue;
+            }
+            let mut p = V::from(std::array::from_fn::<_, 3, _>(|l| ((i >> l) & 1) as f32));
+            p[j] = ds[i] / (ds[i] - ds[h]);
+            pos += p;
+            n += 1.;
+        }
+    }
+    (n > 0.).then(|| (vec(c) + pos / n) * pitch)
+}
 #[derive(Clone)]
 pub struct Volume {
     blocks: HashMap<Key, Box<[Sample; 512]>>,
@@ -83,6 +101,24 @@ impl Volume {
                 .block_limit
                 .min((bytes / size_of::<[Sample; 512]>() as u64) as usize);
         }
+    }
+    /// Adopt only ordinary, same-pitch observations. Keep the replay's own
+    /// allocation budget. A different recipe must start fresh.
+    pub fn resume_standard(&mut self, previous: Self) -> bool {
+        if self.frames != 0
+            || self.size != previous.size
+            || self.min_votes != previous.min_votes
+            || self.quality
+            || previous.quality
+            || self.eyes.is_some()
+            || previous.eyes.is_some()
+            || previous.blocks.len() > self.block_limit
+        {
+            return false;
+        }
+        self.blocks = previous.blocks;
+        self.frames = previous.frames;
+        true
     }
     pub fn block_count(&self) -> usize {
         self.blocks.len()
@@ -415,25 +451,10 @@ impl Volume {
                         };
                         *d = val;
                     }
-                    let mut pos = V::zeros();
-                    let mut n = 0.;
-                    for i in 0..8 {
-                        for j in 0..3 {
-                            let h = i | (1 << j);
-                            if (ds[i] < 0.) == (ds[h] < 0.) {
-                                continue;
-                            }
-                            let mut p =
-                                V::from(std::array::from_fn::<_, 3, _>(|l| ((i >> l) & 1) as f32));
-                            p[j] = ds[i] / (ds[i] - ds[h]);
-                            pos += p;
-                            n += 1.;
-                        }
-                    }
-                    if n == 0. {
+                    let Some(v) = crossing(c, ds, self.size) else {
                         return usize::MAX;
-                    }
-                    vertices.push((vec(c) + pos / n) * self.size);
+                    };
+                    vertices.push(v);
                     vertices.len() - 1
                 })
             });

@@ -1,5 +1,11 @@
 # DepthLab Studio · Acquisition and review
 
+## E170 / Watch a surface fill in
+
+During a Rapid scan, leave **Show live surface** on. **Gray** shows initial coverage. **Teal** appears where repeated stereo measurements support a finer surface. Keep small features near the center and make a slow overlapping pass. The camera can move faster than the surface updates. Scroll to zoom, drag to orbit and select **Follow scanner** to return. The triangle count refers to the fine layer, including parts outside the current view. Low memory or a busy GPU can leave some or all of the view at initial coverage. A gray area alone does not mean the recording is missing.
+
+For a new single markerless scan, **depth maps prepared** counts candidates for reuse. Finish checks the recording and trajectory before using them. The final detail pass can correct drift and reject points. Use the finished surface to measure. The 0.38 mm preview grid describes sampling and carries no 0.05 mm guarantee. [Results and limitations](e170.md).
+
 ## E169 / Resume an interrupted build and inspect support
 
 Open the unfinished scan's standard mesh. Choose **Resume build** when available. Studio checks stored stages and creates a new version, rebuilding stale stages. Before the first checkpoint, use **Reprocess**. Under memory pressure Studio can increase the standard spacing and report it in the scan health record. A completed build always keeps Reprocess available while the recording exists.
@@ -39,7 +45,7 @@ Build from the repository with `cargo build --release --workspace --locked`. Lau
 3. **Prepare scanner.** Close EXStar and other Studio instances. Use SuperSpeed USB. Stay behind the scanner with the target steady, the light path and reflections clear and vents open. Confirm readiness. Wait for **Ready** and tap the center Scan button within 30 seconds. This is a start window. Capture has no duration limit. Cancel while waiting if the scene changes.
 4. **Scan.** Move slowly with overlapping views. The time shown is elapsed. The scanner chirp signals stable tracking or recovery. A lower sound signals sustained loss. Bring the last tracked view back into sight. Keep five or more fixed markers in view when using that mode. Scanner sound alerts default on. Tap the physical or on-screen + and minus buttons to step stereo exposure through Low, Medium and High. Release between presses.
 5. **Finish.** Tap Scan again, click **Stop and build mesh** or press Space. Esc during capture also requests a stop and save. Monitor until both lights are off. Power off the scanner if illumination remains on. Storage and device checks can stop acquisition early. A disk-reserve stop prioritizes saving. Let processing finish or use the available cancellation control before leaving.
-6. **Review.** The live 1.5 mm preview is for positioning. Studio builds a standard mesh first (1 mm for a new scan). Eligible single markerless takes then run the [GPU detail pass](dense-stereo.md) automatically. This requires a hardware compute adapter, the local [detail dependencies](d39-40.md), color, IMU, verified motion and overlap, at most 7,200 pose rows and scratch space. Recording can run longer. If detail fails, the saved standard mesh remains available. Marker modes currently build standard only. Voxel spacing describes the grid. See [D41](d41.md) for accuracy evidence.
+6. **Review.** The live 1.5 mm coverage layer is for positioning. Where available, the 0.38 mm detail preview appears over it. Studio builds a standard mesh first (1 mm for a new scan). Eligible single markerless takes then run the [GPU detail pass](dense-stereo.md) automatically. This requires a hardware compute adapter, the local [detail dependencies](d39-40.md), color, IMU, verified motion and overlap, at most 7,200 pose rows and scratch space. Recording can run longer. If detail fails, the saved standard mesh remains available. Marker modes currently build standard only. Voxel spacing describes the grid. See [D41](d41.md) for accuracy evidence.
 7. **Manage storage.** Use [Actions → Delete scan](home.md#continue-or-remove-a-scan) in a project to review and permanently remove the selected scan and its exclusive recordings. **Review storage** keeps the scan and its meshes while removing an eligible recording.
 
 ### Continue a scan
@@ -186,7 +192,7 @@ After a completed mesh use Export smooth copy for a separate .smooth.ply and PNG
 
 ## E125 - D18 mesh quality and CAD verification
 
-Check Detailed live mesh before starting a fresh session for 1.5 mm preview with slower mesh refresh. It resets on project load. Offline --quality-mesh TAKE POSES NEW.ply and --stress-detail TAKE are separate from Finish. See [D18](d18.md) for limitations and commands.
+The former Detailed live mesh switch is historical. Studio now starts with coverage and enables progressive refinement automatically when resources permit. Offline --quality-mesh TAKE POSES NEW.ply and --stress-detail TAKE are separate from Finish. See [D18](d18.md) for limitations and commands.
 
 ## E126 - D19 sensor and view evidence
 

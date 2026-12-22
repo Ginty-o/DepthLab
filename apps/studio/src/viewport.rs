@@ -7,6 +7,7 @@ pub struct Scene {
     pub normals: Vec<Vec3d>,
     pub faces: Vec<[usize; 3]>,
     pub(super) center: Vec3d,
+    live: Option<super::live_surface::Layer>,
     review: Option<Box<super::workbench::Bench>>,
     pub(super) span: f32,
     yaw: f32,
@@ -46,6 +47,7 @@ impl Scene {
             points,
             faces: vec![],
             normals: vec![],
+            live: None,
             review: None,
             center: q.map(|x| x[1]),
             span,
@@ -88,6 +90,9 @@ impl Scene {
     pub fn scanner_view(&mut self, camera: depthlab_stereo::View) {
         self.dirty |= self.follow && self.camera != Some(camera);
         self.camera = Some(camera);
+    }
+    pub fn prepare_preview(&mut self) {
+        self.live = Some(super::live_surface::Layer::from_scene(self));
     }
     pub fn refresh_surface(&mut self, mut scene: Self) {
         self.copy_view(&mut scene);
@@ -375,12 +380,23 @@ impl Scene {
         self.ui(ui, path);
     }
     pub fn ui(&mut self, ui: &mut Ui, base: &Path) {
-        self.display(ui, base, false)
+        self.display(ui, base, false, None)
     }
-    pub fn preview(&mut self, ui: &mut Ui, base: &Path) {
-        self.display(ui, base, true)
+    pub fn preview(&mut self, ui: &mut Ui, base: &Path, fine: Option<&super::live_surface::Layer>) {
+        self.display(ui, base, true, fine)
     }
-    fn display(&mut self, ui: &mut Ui, base: &Path, preview: bool) {
+    fn display(
+        &mut self,
+        ui: &mut Ui,
+        base: &Path,
+        preview: bool,
+        fine: Option<&super::live_surface::Layer>,
+    ) {
+        let gpu = if preview && self.live.is_some() {
+            super::mesh_gpu::Device::get(ui.ctx()).ok()
+        } else {
+            None
+        };
         if !preview {
             ui.horizontal_wrapped(|ui| {
                 if !self.faces.is_empty() {
@@ -453,10 +469,13 @@ impl Scene {
                 if self.camera.is_some() {
                     self.dirty |= ui.checkbox(&mut self.follow, "Follow scanner").changed();
                 }
-                ui.colored_label(
-                    super::MUTED,
-                    "Live preview only. Measure on the finished mesh.",
-                );
+                if let Some(fine)=fine && gpu.is_some(){
+                    ui.colored_label(super::MINT,format!("Teal · refined surface   {:.0}k triangles",fine.triangles() as f32/1000.))
+                        .on_hover_text("Gray shows initial coverage. Teal appears where multiple depth frames agree. The finished mesh checks alignment across the scan.");
+                }else{
+                    ui.colored_label(super::MUTED,"Live preview");
+                }
+                ui.small("Measure on the finished mesh.");
             });
         }
         let (rect, response) = ui.allocate_exact_size(
@@ -490,6 +509,27 @@ impl Scene {
                 }
                 self.dirty = true;
             }
+        }
+        if let (Some(layer), Some(device)) = (&self.live, gpu)
+            && rect.width() > 0.
+            && rect.height() > 0.
+        {
+            use super::live_surface::Camera;
+            let size = [rect.width(), rect.height()];
+            let pan = [self.pan.x, self.pan.y];
+            let camera = if let Some(v) = self.camera.filter(|_| self.follow) {
+                Camera::follow(v.camera_matrix(), size, pan, self.zoom)
+            } else {
+                let scale = rect.width().min(rect.height() * 1.45) * self.zoom * 0.72 / self.span;
+                Camera::orbit(self.center, size, pan, scale, [self.yaw, self.pitch])
+            };
+            device.paint_layers(
+                ui,
+                rect,
+                camera.draw(layer, true),
+                fine.map(|f| camera.draw(f, false)),
+            );
+            return;
         }
         moving &= self.faces.len() > 600_000;
         self.dirty |= self.moving != moving;

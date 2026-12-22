@@ -123,6 +123,9 @@ impl Pairer {
 #[derive(Default)]
 struct Stats {
     warm_enabled: bool,
+    standard_pitch: Option<f32>,
+    integrated: Option<super::warm_standard::Prepared>,
+    live_detail: bool,
     warm: super::precompute::Cache,
     layout: Option<super::anchors::Layout>,
     stages: Vec<[Duration; 9]>,
@@ -248,10 +251,17 @@ fn process(
     let layout = stats.lock().unwrap().layout.clone();
     let fixed = layout.is_some();
     let warm_enabled = stats.lock().unwrap().warm_enabled;
-    let mut warm = if warm_enabled {
-        super::precompute::Worker::start(m.clone())
+    let mut warm = if warm_enabled || stats.lock().unwrap().live_detail {
+        let s = stats.lock().unwrap();
+        super::precompute::Worker::start(m.clone(), s.fusion.clone(), s.far, warm_enabled)
     } else {
         None
+    };
+    let mut prefix = {
+        let state = stats.lock().unwrap();
+        state
+            .standard_pitch
+            .and_then(|pitch| super::warm_standard::Worker::start(m.clone(), state.far, pitch))
     };
     let prepare = warm.is_some();
     let cpu = thread::spawn(move || -> std::result::Result<(), String> {
@@ -508,7 +518,9 @@ fn process(
                     pose = Some(f.pose);
                     matched = f.support;
                     monitor.depth(tick, f.pose, &pts, tracker.constraint().0);
-                    if (stable == 1 || accepted.is_multiple_of(if backlogged { 12 } else { 4 }))
+                    if (stable == 1
+                        || (!backlogged && accepted <= 12)
+                        || accepted.is_multiple_of(if backlogged { 12 } else { 3 }))
                         && let Some(w) = worker.as_mut()
                     {
                         w.offer(f.pose, &pts, far);
@@ -679,10 +691,26 @@ fn process(
             }
         }
         if lit
-            && pose.is_some()
+            && let Some(pose) = pose
             && let (Some(w), Some(pair)) = (&mut warm, raw)
         {
-            w.offer(pair, backlogged || at.elapsed() > Duration::from_millis(50));
+            w.offer(
+                pair,
+                m.rectified_rows(pose),
+                backlogged || at.elapsed() > Duration::from_millis(50),
+            );
+        }
+        if lit
+            && let Some(pose) = pose
+            && let Some(w) = &mut prefix
+        {
+            w.offer(
+                id,
+                tick,
+                pose,
+                planes,
+                backlogged || at.elapsed() > Duration::from_millis(50),
+            );
         }
         let ms = at.elapsed().as_secs_f32() * 1000.;
         let mut s = stats.lock().unwrap();
@@ -792,11 +820,13 @@ fn process(
         );
         map
     });
+    let integrated = prefix.and_then(super::warm_standard::Worker::finish);
     let cache = warm
         .map(super::precompute::Worker::finish)
         .unwrap_or_default();
     let mut s = stats.lock().unwrap();
     s.warm = cache;
+    s.integrated = integrated;
     crate::console::report!(
         "preview coarse/detail {:?} accepted {} lost {} returns {}",
         coverage.sizes(),
@@ -1664,14 +1694,19 @@ impl Live {
         {
             let mut s = stats.lock().unwrap();
             s.detail_requested = detail;
-            s.warm_enabled = rapid
+            s.live_detail = rapid
+                && project.dense_preview
+                && project.far > 0.
+                && std::env::var("DEPTHLAB_PRECOMPUTE").as_deref() != Ok("0")
+                && super::fair::free_ram() > 6 << 30;
+            s.warm_enabled = s.live_detail
                 && detail
                 && !project.hybrid
                 && !project.auto
                 && project.layout.is_none()
-                && project.takes.is_empty()
-                && std::env::var("DEPTHLAB_PRECOMPUTE").as_deref() == Ok("1")
-                && super::fair::free_ram() > 6 << 30;
+                && project.takes.is_empty();
+            s.standard_pitch =
+                (s.warm_enabled && super::fair::free_ram() > 10 << 30).then_some(project.voxel);
             s.show_sensors = true;
             s.layout = project.layout.clone();
             s.hybrid = project.hybrid;
@@ -1761,7 +1796,10 @@ impl Live {
                 project = saved;
                 result.push_str(&format!("Recovered recording / {why}"));
             }
-            let warm = std::mem::take(&mut s.lock().unwrap().warm);
+            let (warm, integrated) = {
+                let mut state = s.lock().unwrap();
+                (std::mem::take(&mut state.warm), state.integrated.take())
+            };
             if rapid
                 && !recover
                 && c.exposure.status().is_some()
@@ -1807,10 +1845,16 @@ impl Live {
                 if save_only {
                     return Ok("Low disk space or free space unavailable. Recording saved. Free space and rebuild from the project.".into());
                 }
-                match super::scan::build_project(&root, &project, &dest_mesh, |take, n, total| {
-                    s.lock().unwrap().standard_progress = Some((take, n, total));
-                    r.checkpoint()
-                }) {
+                match super::scan::build_prepared(
+                    &root,
+                    &project,
+                    &dest_mesh,
+                    integrated,
+                    |take, n, total| {
+                        s.lock().unwrap().standard_progress = Some((take, n, total));
+                        r.checkpoint()
+                    },
+                ) {
                     Ok((msg, pts, actual_pitch)) => {
                         if let Some(p) = &mut s.lock().unwrap().project {
                             p.voxel = actual_pitch;
@@ -2167,9 +2211,9 @@ impl Live {
                     .load_texture("instant depth", img, TextureOptions::NEAREST),
             );
         }
-        let (scene, err) = {
+        let (scene, err, fine, cached) = {
             let mut f = feed.lock().unwrap();
-            (f.surface.take(), f.error.clone())
+            (f.surface.take(), f.error.clone(), f.fine.clone(), f.cached)
         };
         if let Some(surface) = scene {
             if let Some(old) = &mut self.fused {
@@ -2180,6 +2224,9 @@ impl Live {
         }
         let final_mesh = self.scene.as_ref().is_some_and(|s| !s.faces.is_empty());
         if final_mesh {
+            if self.fused.take().is_some() || fine.is_some() {
+                feed.lock().unwrap().fine = None;
+            }
             if let Some((short, note)) = self.detail_info.summary() {
                 ui.colored_label(super::MUTED, short).on_hover_text(note);
             }
@@ -2261,6 +2308,9 @@ impl Live {
                     let summary=self.stats.lock().unwrap().quality.clone();
                     if !summary.is_empty(){ui.colored_label(super::MUTED,summary);}
                     if self.fused.is_some(){ui.checkbox(&mut self.use_fused,"Show live surface");}
+                    if active && !building && cached>0 {
+                        ui.small(format!("{cached} depth maps prepared")).on_hover_text("Finish rechecks each pair and its calibration before using this work.");
+                    }
                     if let Some(e) = err {
                         ui.colored_label(Color32::YELLOW, e);
                     }
@@ -2359,7 +2409,7 @@ impl Live {
                 };
                 scene.inspect(ui, &path);
             } else {
-                scene.preview(ui, &self.dest.with_extension(format!("{id}.ply")));
+                scene.preview(ui, &self.dest.with_extension(format!("{id}.ply")),fine.as_ref().filter(|_|show_mesh));
             }
             let elapsed = start.elapsed();
             if active && let Ok(mut s) = self.stats.try_lock() {
@@ -2530,3 +2580,7 @@ mod tests {
         depthlab_usb::sdk::depth_preview(DepthMode::Infrared, &c, |_| panic!()).unwrap();
     }
 }
+
+#[cfg(test)]
+#[path = "live_bench.rs"]
+mod live_bench;

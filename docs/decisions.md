@@ -468,3 +468,7 @@ A worker exit code alone cannot guarantee usable geometry. Keep alternatives unt
 ## E169 / Validate work before reuse and preserve measured scale
 
 Use bounded retries for known capacity limits and verified restarts at completed standard and depth stages. Keep prior versions intact. Select loops by reciprocal spatial evidence and accept only rigid corrections that improve held-out agreement. Keep real measurements at low weight under weak return. Reject the stronger attenuation and finer global grid because of lost coverage and folds. Confidence ranks local agreement and carries no calibrated error bound. [Measurements](e169.md).
+
+## E170 / Separate display geometry from reusable measurements
+
+Preserve camera-rate pose solving and raw recording priority. Accept sparse local detail progressively. Never substitute a display grid for the standard or finished mesh. Use an exact-input check for speculative integration, drop the prefix on any discrepancy, and keep recovered recordings on the verified cold path. Prefer the 0.38 mm live grid on the replay evidence. Reject provisional pose adjustment because median PCB agreement got worse. [Limits](e170.md).

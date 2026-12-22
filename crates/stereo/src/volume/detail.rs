@@ -8,6 +8,8 @@ use std::{
 };
 #[path = "fusion.rs"]
 mod fusion;
+mod progressive;
+pub use progressive::Progressive;
 type V = Vector3<f32>;
 #[derive(Default, Clone, Copy)]
 struct Vote {

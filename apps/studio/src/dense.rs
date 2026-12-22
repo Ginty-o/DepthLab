@@ -81,7 +81,7 @@ pub fn stream(
 ) -> Result<()> {
     use depthlab_stereo::dense::{FULL, HALF};
     use std::io::{Seek, SeekFrom};
-    let mut gpu = Matcher::calibrated(model)?;
+    let mut gpu: Option<Matcher> = None;
     let mut inputs = BufWriter::new(File::create_new(rays)?);
     let mut output = BufWriter::new(File::create_new(matched)?);
     let base = (model.baseline as f32).to_le_bytes();
@@ -110,6 +110,10 @@ pub fn stream(
         {
             hits += 1;
         } else {
+            let gpu = match gpu.as_mut() {
+                Some(m) => m,
+                None => gpu.insert(Matcher::calibrated(model)?),
+            };
             gpu.native(&pair.left.data, &pair.right.data, &mut luma, &mut depth)?;
             reduce(&luma, &mut half);
         }
@@ -126,7 +130,11 @@ pub fn stream(
     output.seek(SeekFrom::Start(8))?;
     output.write_all(&count.to_le_bytes())?;
     output.flush()?;
-    println!("{} calibrated pairs on {} / {hits} reused", count, gpu.name);
+    println!(
+        "{} calibrated pairs on {} / {hits} reused",
+        count,
+        gpu.as_ref().map_or("capture cache", |g| g.name.as_str())
+    );
     Ok(())
 }
 

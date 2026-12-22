@@ -12,6 +12,18 @@ impl Rectifier {
     }
 }
 pub struct Rectified(pub(crate) Vec<f32>, pub(crate) Vec<f32>);
+impl Rectified {
+    /// Process-local fingerprint of both planes for verified same-job reuse.
+    pub fn sample_key(&self) -> u64 {
+        use std::hash::{DefaultHasher, Hasher};
+        let mut h = DefaultHasher::new();
+        for s in [&self.0, &self.1] {
+            h.write_usize(s.len());
+            h.write(bytemuck::cast_slice(s));
+        }
+        h.finish()
+    }
+}
 impl Model {
     pub fn prepare(&self, l: &[u8], r: &[u8]) -> Result<Rectified> {
         let (l, r) = self.rectified(l, r)?;

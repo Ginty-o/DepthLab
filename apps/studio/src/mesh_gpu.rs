@@ -29,12 +29,18 @@ layout(location=1) in vec3 normal;
 layout(location=2) in float strength;
 out float confidence;
 uniform mat4 mvp;
+uniform int mode;
 uniform mat3 rotation;
 out vec3 N;
 out vec3 P;
 out float Z;
 void main(){
   gl_Position=mvp*vec4(position,1.0);
+  // Coarse live context may be slightly in front of the finer estimate.
+  // Bias depth testing by one mm only when composing the two preview layers.
+  // The projection and all measured positions stay unchanged.
+  if(mode==8)gl_Position.z+=160.0/max(gl_Position.w+1.0,1.0);
+  if(mode==9)gl_Position.z+=1.0/8192.0;
   // Camera space has +X left, +Y up and +Z away. Light in eye space.
   N=(rotation*normal)*vec3(-1.,1.,-1.);
   P=position;
@@ -63,6 +69,8 @@ void main(){
   float spec=pow(max(dot(n,normalize(l+v)),0.),mode==2?42.:20.);
   float rim=pow(1.-abs(n.z),3.);
   vec3 color=vec3(.49,.76,.89);
+  if(mode==8 || mode==9)color=vec3(.49,.58,.66);
+  if(mode==10)color=vec3(.42,.81,.88);
   if(mode==1)color=vec3(.92,.83,.69);
   if(mode==2)color=vec3(.64,.69,.75);
   if(mode==3)color=.54+.43*cos(vec3(0.,2.,4.)+Z*16.);
@@ -204,6 +212,9 @@ impl Surface {
         Ok(())
     }
     fn draw(&mut self, gl: &Gl, d: &Draw) -> Result<(), String> {
+        self.layer(gl, d, true)
+    }
+    fn layer(&mut self, gl: &Gl, d: &Draw, clear: bool) -> Result<(), String> {
         // SAFETY: indices originate in a checked Mesh, all byte ranges match the
         // six-float interleaved vertex format, and GL owns its buffer copies.
         unsafe {
@@ -250,9 +261,11 @@ impl Surface {
             gl.enable(glow::DEPTH_TEST);
             gl.depth_mask(true);
             gl.depth_func(glow::LEQUAL);
-            gl.clear_depth_f32(1.);
-            gl.clear_buffer_f32_slice(glow::COLOR, 0, &[0.043, 0.071, 0.098, 1.]);
-            gl.clear(glow::DEPTH_BUFFER_BIT);
+            if clear {
+                gl.clear_depth_f32(1.);
+                gl.clear_buffer_f32_slice(glow::COLOR, 0, &[0.043, 0.071, 0.098, 1.]);
+                gl.clear(glow::DEPTH_BUFFER_BIT);
+            }
             gl.disable(glow::CULL_FACE);
             let pass = |mode, n: usize, offset: usize| {
                 if n == 0 {
@@ -301,6 +314,7 @@ impl Surface {
 struct Renderer {
     target: super::mesh_target::Target,
     surface: Surface,
+    fine: Option<Surface>,
 }
 impl Renderer {
     fn new(gl: &Gl) -> Result<Self, String> {
@@ -311,13 +325,32 @@ impl Renderer {
             target.release(gl);
             return Err(e);
         }
-        Ok(Self { target, surface })
+        Ok(Self {
+            target,
+            surface,
+            fine: None,
+        })
     }
-    fn draw(&mut self, gl: &Gl, draw: &Draw) -> Result<(), String> {
-        self.target
-            .render(gl, false, || self.surface.draw(gl, draw))
+    fn draw(&mut self, gl: &Gl, draw: &Draw, overlay: Option<&Draw>) -> Result<(), String> {
+        if overlay.is_some() && self.fine.is_none() {
+            self.fine = Some(Surface::new(gl)?);
+        } else if overlay.is_none()
+            && let Some(layer) = self.fine.take()
+        {
+            layer.release(gl);
+        }
+        self.target.render(gl, false, || {
+            self.surface.draw(gl, draw)?;
+            if let (Some(layer), Some(second)) = (&mut self.fine, overlay) {
+                layer.layer(gl, second, false)?;
+            }
+            Ok(())
+        })
     }
     fn release(&self, gl: &Gl) {
+        if let Some(layer) = &self.fine {
+            layer.release(gl);
+        }
         self.surface.release(gl);
         self.target.release(gl);
     }
@@ -343,6 +376,9 @@ impl Device {
         Ok(gpu)
     }
     pub fn paint(&self, ui: &Ui, rect: Rect, draw: Draw) {
+        self.paint_layers(ui, rect, draw, None)
+    }
+    pub fn paint_layers(&self, ui: &Ui, rect: Rect, draw: Draw, overlay: Option<Draw>) {
         let cache = self.0.clone();
         let ctx = ui.ctx().clone();
         let cb = egui_glow::CallbackFn::new(move |_, painter| {
@@ -350,7 +386,7 @@ impl Device {
             let mut lock = cache.lock().unwrap();
             let slot = lock.get_or_insert_with(|| Renderer::new(gl));
             if let Ok(surface) = slot
-                && let Err(err) = surface.draw(gl, &draw)
+                && let Err(err) = surface.draw(gl, &draw, overlay.as_ref())
             {
                 surface.release(gl);
                 *slot = Err(err);

@@ -44,10 +44,20 @@ pub fn build(root: &Path, path: &Path, out: &Path) -> Result<(String, super::vie
     };
     reconstruct(root, &project, out, false)
 }
+#[cfg(test)]
 pub fn build_project(
     root: &Path,
     project: &super::project::Project,
     out: &Path,
+    progress: impl FnMut(usize, usize, usize) -> Result<()>,
+) -> Result<(String, super::viewport::Scene, f32)> {
+    build_prepared(root, project, out, None, progress)
+}
+pub fn build_prepared(
+    root: &Path,
+    project: &super::project::Project,
+    out: &Path,
+    mut prepared: Option<super::warm_standard::Prepared>,
     mut progress: impl FnMut(usize, usize, usize) -> Result<()>,
 ) -> Result<(String, super::viewport::Scene, f32)> {
     if let Some(src) = project.source_recipe.as_deref()
@@ -66,9 +76,23 @@ pub fn build_project(
     let ((msg, scene), pitch) = super::standard::attempt(project.voxel, |pitch| {
         progress(1, 0, 0)?;
         retry.voxel = pitch;
-        super::standard::stage(out, |staged| {
-            replay_with_stages(root, &retry, staged, false, &[], &mut progress)
-        })
+        let mut run = |cache| {
+            super::standard::stage(out, |staged| {
+                replay_with_stages(root, &retry, staged, false, &[], cache, &mut progress)
+            })
+        };
+        let cache = prepared
+            .take()
+            .filter(|_| retry.prefixes.is_empty() && retry.stereo_detail());
+        match run(cache) {
+            Err(e) if e.to_string() == super::warm_standard::MISMATCH => {
+                crate::console::report!(
+                    "Live inputs changed. Recomputing standard from the recording."
+                );
+                run(None)
+            }
+            other => other,
+        }
     })?;
     let mut msg = msg.replace(
         &out.with_added_extension("building")
@@ -90,7 +114,9 @@ pub fn reconstruct(
     out: &Path,
     include_preview: bool,
 ) -> Result<(String, super::viewport::Scene)> {
-    replay_with_stages(root, project, out, include_preview, &[], |_, _, _| Ok(()))
+    replay_with_stages(root, project, out, include_preview, &[], None, |_, _, _| {
+        Ok(())
+    })
 }
 
 /// Export cumulative meshes at chosen elapsed times using a single, unchanged
@@ -119,7 +145,7 @@ pub fn stages(root: &Path, recipe: &Path, out: &Path, seconds: &[String]) -> Res
             return Err("choose a fresh checkpoint output stem".into());
         }
     }
-    let (msg, _) = replay_with_stages(root, &project, out, false, &times, |_, _, _| Ok(()))?;
+    let (msg, _) = replay_with_stages(root, &project, out, false, &times, None, |_, _, _| Ok(()))?;
     crate::console::report!("{msg}");
     Ok(())
 }
@@ -130,6 +156,7 @@ fn replay_with_stages(
     out: &Path,
     include_preview: bool,
     stages: &[u32],
+    mut prepared: Option<super::warm_standard::Prepared>,
     mut progress: impl FnMut(usize, usize, usize) -> Result<()>,
 ) -> Result<(String, super::viewport::Scene)> {
     if out.extension().is_none_or(|x| x != "ply") {
@@ -246,6 +273,7 @@ fn replay_with_stages(
         let mut rows = vec![];
         let mut texture = Vec::new();
         let mut times = std::collections::HashMap::new();
+        let mut gate = None;
         let mut parallel = if project.takes.len() == 1
             && stages.is_empty()
             && !hybrid
@@ -253,6 +281,13 @@ fn replay_with_stages(
             && project.layout.is_none()
             && window.start >= 35
         {
+            if let Some(cache) = prepared.take() {
+                let count = cache.len();
+                gate = cache.begin(&model, project.far, &mut map);
+                if gate.is_some() {
+                    crate::console::report!("Checking {count} pre-integrated stereo pairs");
+                }
+            }
             let volume = std::mem::replace(&mut map, Volume::new(project.voxel)?);
             Some(super::rebuild::Worker::start(root, volume, project.far))
         } else {
@@ -389,7 +424,14 @@ fn replay_with_stages(
                 };
                 if let Some(fix) = pose {
                     if let Some(worker) = &mut parallel {
-                        worker.send(fix.pose, planes)?;
+                        let reused = if let Some(gate) = &mut gate {
+                            gate.reuse(p.left.id, p.left.tick, fix.pose, &planes)?
+                        } else {
+                            false
+                        };
+                        if !reused {
+                            worker.send(fix.pose, planes)?;
+                        }
                     } else {
                         let cloud = if live_depth {
                             rectified(&model, &gpu.borrowed(&model, &planes)?)
@@ -460,6 +502,9 @@ fn replay_with_stages(
                 verify(&r)?;
             }
             _ => return Err("expected DLFR".into()),
+        }
+        if let Some(checked) = gate {
+            checked.complete()?;
         }
         if let Some(mut worker) = parallel {
             map = worker.finish()?;

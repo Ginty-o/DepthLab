@@ -40,6 +40,12 @@ pub struct View {
     offset: Vector3<f32>,
 }
 impl View {
+    /// Transform native coordinates into the rectified left camera.
+    pub fn camera_matrix(&self) -> nalgebra::Matrix4<f32> {
+        let mut m = self.axes.to_homogeneous();
+        m.fixed_view_mut::<3, 1>(0, 3).copy_from(&self.offset);
+        m
+    }
     pub fn direction(&self, normal: [f32; 3]) -> [f32; 3] {
         (self.axes * Vector3::from(normal)).into()
     }

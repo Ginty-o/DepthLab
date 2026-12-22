@@ -1,6 +1,10 @@
 # Handoff · 2026-12-21
 
-## Current handoff - E169
+## Current handoff - E170
+
+[Progressive live surfaces and verified reuse](e170.md) covers the installed in-place release. The 0.38 mm local live layer uses native stereo. Standard integration and depth matching can overlap capture. A paced replay, synthetic step test and physical GPU readback passed. No USB trial. Next compare a supervised slow sweep against a fixed measured reference, including capture latency, occlusion, stop and full Finish time. Real 0.05 mm accuracy remains unverified.
+
+## Previous handoff - E169
 
 [Recovery, global alignment and confidence](e169.md) documents the installed release. The same private interrupted replay gave matching output bytes after restart. The new confidence layer is available on newly finished detail meshes. Coverage improved slightly and folds decreased. Repeated PCB height disagreement remains above 0.05 mm. A separate physical check is needed to measure absolute accuracy. No scanner activity.
 
