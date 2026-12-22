@@ -46,6 +46,15 @@ impl Controls {
     }
     /// Estimate only sustained extremes, never change exposure on one dark / blank image.
     pub fn observe(&self, left: &[u8], right: &[u8], n: u64) {
+        self.observe_profile(left, right, n, crate::wifi::Profile::Full);
+    }
+    pub fn observe_profile(
+        &self,
+        left: &[u8],
+        right: &[u8],
+        n: u64,
+        profile: crate::wifi::Profile,
+    ) {
         if !n.is_multiple_of(4) {
             return;
         }
@@ -58,7 +67,11 @@ impl Controls {
             let mut clipped = 0;
             let mut sum = 0u64;
             let mut sq = 0u64;
-            for &b in a.iter().step_by(509) {
+            for (i, &b) in a.iter().enumerate().step_by(509) {
+                // Pairer omits sensor row zero. Padding is not a scene measurement.
+                if profile.cropped() && !crate::wifi::decode::crop_pixel(i + 1536) {
+                    continue;
+                }
                 let v = u64::from(b);
                 sum += v;
                 sq += v * v;
@@ -227,4 +240,21 @@ fn metering_has_hysteresis_and_manual_override() {
     assert_eq!(c.next(76), Some(650));
     c.step(true);
     assert_eq!(c.status(), Some((2000, 2000, false)));
+}
+
+#[test]
+fn padding_does_not_trigger_a_false_exposure_increase() {
+    let c = Controls::default();
+    c.enable();
+    c.automatic(true);
+    let mut luma = vec![0; 1536 * 1263];
+    for (i, b) in luma.iter_mut().enumerate() {
+        if crate::wifi::decode::crop_pixel(i + 1536) {
+            *b = 50;
+        }
+    }
+    for n in 16..=40 {
+        c.observe_profile(&luma, &luma, n, crate::wifi::Profile::Motion);
+    }
+    assert_eq!(c.status(), Some((650, 650, true)));
 }

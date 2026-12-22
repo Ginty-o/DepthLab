@@ -131,3 +131,7 @@ Three supervised plane pulses with camera requests 2000, 4000 and 4000. Stock pr
 ## E186 / Studio wireless scanning
 
 Home connection cue ca.pcm and green indicator heartbeat acknowledged over USB and TCP. Prior physical observations apply. Ambient, short IR, then supervised combined IR/white Room capture with motion passed on the direct scanner AP with USB physically connected. Returned to idle wired channel and disconnected the AP. See [E186](e186.md).
+
+## E187 / Wi-Fi camera profiles
+
+On 1.71 over direct Wi-Fi, mode 1 delivered a centered 1280 x 1024 crop in each stereo eye. A 40,000 microsecond period before start delivered 25 Hz. With both cameras on, selector 16 period 100,000 slowed both streams to 10 Hz. There is no confirmed independent cap. Supervised lit trial acknowledged both off commands, verified the dark tail and restored timing. End state idle USB. See [E187](e187.md).

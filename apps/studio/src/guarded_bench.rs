@@ -32,6 +32,8 @@ fn paced_guarded_scan() -> Result<()> {
     {
         let mut s = stats.lock().unwrap();
         s.monitor = monitor.clone();
+        s.wifi_rate = (report.link == Some(session::Link::WirelessScan))
+            .then_some(report.wifi_profile.rate());
         s.rapid = true;
         s.far = p.far;
         s.room = p.room;
@@ -54,7 +56,11 @@ fn paced_guarded_scan() -> Result<()> {
     });
     wait.recv()?;
     let mut pairs = Pairer {
-        rapid: true,
+        rate: stats
+            .lock()
+            .unwrap()
+            .wifi_rate
+            .unwrap_or(depthlab_usb::wifi::Rate::Hz40),
         use_color: true,
         ..Default::default()
     };
@@ -71,7 +77,10 @@ fn paced_guarded_scan() -> Result<()> {
                     }
                     if let Some(mut pair) = pairs.accept(f)? {
                         let epoch = *start.get_or_insert_with(Instant::now);
-                        let at = epoch + Duration::from_millis((pair.ordinal as u64) * 25);
+                        let at = epoch
+                            + Duration::from_micros(
+                                (pair.ordinal as u64) * 1_000_000 / u64::from(pairs.rate.hz()),
+                            );
                         thread::sleep(at.saturating_duration_since(Instant::now()));
                         pair.at = Instant::now();
                         pairs.enqueue(&send, pair)?;

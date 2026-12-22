@@ -438,3 +438,7 @@ The bounded motion buffer now carries all six channels. Room pairs quiet acceler
 ## E186 / Studio wireless scanning
 
 Home owns an optional connection across projects. Idle heartbeats and live capture serialize access. The USB crate owns Wi-Fi control, bounded reading, JPEG adaptation and DLFR0002 link 6. Studio shares calibrated pair processing, gyro, reconstruction and RGB review. A metadata survey avoids repeated decompression. See [E186](e186.md).
+
+## E187 / Wi-Fi camera profiles
+
+Wi-Fi owns camera profiles, crop placement, scoped timing restoration and delivery metrics. Timeline carries the profile through survey, recovery and replay. Studio freezes the connection choice before capture and samples color for preview after validation and recording. Pose estimates and warnings use the selected or recorded cadence. See [E187](e187.md).

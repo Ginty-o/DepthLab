@@ -35,7 +35,7 @@ pub(crate) struct Pairer {
     unpaired: usize,
     drops: usize,
     gaps: usize,
-    rapid: bool,
+    pub(crate) rate: depthlab_usb::wifi::Rate,
     texture: usize,
     first_tick: Option<u32>,
     previous: Option<(u32, u32)>,
@@ -112,11 +112,7 @@ impl Pairer {
                 return Ok(None);
             }
             if let Some((id, t)) = self.previous
-                && (l.id != id.wrapping_add(1)
-                    || l.tick
-                        .wrapping_sub(t)
-                        .abs_diff(if self.rapid { 250 } else { 500 })
-                        > 1)
+                && (l.id != id.wrapping_add(1) || !self.rate.matches(l.tick.wrapping_sub(t)))
             {
                 self.gaps += 1;
             }
@@ -136,7 +132,7 @@ impl Pairer {
 }
 #[derive(Default)]
 struct Stats {
-    wireless: bool,
+    wifi_rate: Option<depthlab_usb::wifi::Rate>,
     connection: Option<super::connection::Link>,
     rgb: crate::tint::Stream,
     warm_enabled: bool,
@@ -363,7 +359,7 @@ fn process(
     ready.send(())?;
     let blackout = stats.lock().unwrap().blackout.clone();
     let mut zero = super::zero::Zero::default();
-    zero.wireless = stats.lock().unwrap().wireless;
+    zero.wifi_rate = stats.lock().unwrap().wifi_rate;
     let mut gravity = super::room::level::Level::default();
     let mut previous = None;
     let mut first = None;
@@ -542,7 +538,7 @@ fn process(
             } else if hybrid && (!auto || nav.assist.locked()) {
                 let hint = from.map_or([0.; 3], |t| {
                     if nav.assist.map().is_empty() {
-                        super::scan::gyro_step(&gyro, t, tick, zero.wireless)
+                        super::scan::gyro_step(&gyro, t, tick, zero.rate())
                     } else {
                         depthlab_stereo::hybrid::rotation(&gyro, t, tick)
                             .map(Into::into)
@@ -991,6 +987,8 @@ fn run(
     record: Option<&Path>,
 ) -> Result<String> {
     let preparation = Instant::now();
+    use depthlab_usb::wifi::{ColorClock, Profile, Rate};
+    let mut profile = Profile::Full;
     let session = if let Source::Replay(path) = &source {
         use std::io::Read;
         let mut header = [0; 9];
@@ -1007,6 +1005,7 @@ fn run(
         report.verify()?;
         let mut s = stats.lock().unwrap();
         s.rapid = true;
+        profile = report.wifi_profile;
         s.replay_start = report.mapping_start() as usize;
         s.replay_end = report.mapping_end() as usize;
         c.exposure.replay_history(report.exposure_changes);
@@ -1034,8 +1033,15 @@ fn run(
         (Default::default(), None)
     };
     let connection = stats.lock().unwrap().connection.clone();
-    let wireless = connection.as_ref().is_some_and(|l| l.route.is_some()) || session == Some(6);
-    stats.lock().unwrap().wireless = wireless;
+    let live_wifi =
+        matches!(source, Source::Usb(_)) && connection.as_ref().is_some_and(|l| l.route.is_some());
+    let wireless = live_wifi || session == Some(6);
+    if live_wifi {
+        profile = connection.as_ref().unwrap().profile();
+    }
+    let mut color_clock = ColorClock::default();
+    let mut color_received = 0usize;
+    stats.lock().unwrap().wifi_rate = wireless.then_some(profile.rate());
     let worker_stats = stats.clone();
     let base = root.clone();
     let worker = thread::spawn(move || {
@@ -1043,14 +1049,19 @@ fn run(
     });
     let mut p = Pairer {
         use_color: stats.lock().unwrap().recovery == depthlab_stereo::tracking::Recovery::Guarded,
-        rapid: !wireless
+        rate: if !wireless
             && matches!(
                 source,
                 Source::Usb(
                     DepthMode::RapidInfrared | DepthMode::RapidShort | DepthMode::RapidFill(_)
                 )
             )
-            || matches!(session, Some(3..=5)),
+            || matches!(session, Some(3..=5))
+        {
+            Rate::Hz40
+        } else {
+            profile.rate()
+        },
         ..Default::default()
     };
     let mut start = None;
@@ -1062,6 +1073,10 @@ fn run(
     let show_sensors = stats.lock().unwrap().show_sensors;
     let mut submit = |f: Frame<'_>| -> Result<()> {
         if f.channel == 2 {
+            color_received += 1;
+            if live_wifi && profile.cropped() && !color_clock.due(f.ticks) {
+                return Ok(());
+            }
             monitor.color(f.ticks, f.packet);
             if let Ok(mut s) = stats.try_lock() {
                 s.rgb.camera(f.ticks, f.packet);
@@ -1083,8 +1098,12 @@ fn run(
                 }
             }
             if !paced && c.active_ir.load(std::sync::atomic::Ordering::Acquire) {
-                c.exposure
-                    .observe(&pair.left.data, &pair.right.data, p.count as u64);
+                c.exposure.observe_profile(
+                    &pair.left.data,
+                    &pair.right.data,
+                    p.count as u64,
+                    profile,
+                );
             }
             if let Some(trigger) = c.scan_start.get() {
                 c.first_pair_ms
@@ -1096,13 +1115,14 @@ fn run(
             }
             if paced && !recorded {
                 let deadline = *start.get_or_insert_with(Instant::now)
-                    + Duration::from_millis(
+                    + Duration::from_micros(
                         (if burst {
                             (p.count - 1) / 8 * 8
                         } else {
                             p.count - 1
                         }) as u64
-                            * if p.rapid { 25 } else { 50 },
+                            * 1_000_000
+                            / u64::from(p.rate.hz()),
                     );
                 thread::sleep(deadline.saturating_duration_since(Instant::now()));
                 pair.at = Instant::now();
@@ -1219,7 +1239,7 @@ fn run(
                                 .as_mut()
                                 .and_then(|s| s.as_mut())
                                 .ok_or("Wi-Fi session closed. Reconnect from Home.")?;
-                            match scanner.record(&c, &tmp, submit) {
+                            match scanner.record_with(profile, &c, &tmp, submit) {
                                 Ok(report) => report,
                                 Err(e) => {
                                     if let Some(l) = &connection {
@@ -1317,10 +1337,14 @@ fn run(
             first.saturating_sub(mapping.duration_since(*trigger).as_millis())
         ));
     }
+    let color = if color_received == p.texture {
+        format!("{} color", p.texture)
+    } else {
+        format!("{color_received} color received / {} previewed", p.texture)
+    };
     let label = format!(
-        "{state}{timing} · {hz:.2} Hz · {} pairs · {} color · {} queue drops · {} gaps · {} unmatched · peak {:.1} ms",
+        "{state}{timing} · {hz:.2} Hz · {} pairs · {color} · {} queue drops · {} gaps · {} unmatched · peak {:.1} ms",
         p.count,
-        p.texture,
         p.drops,
         p.gaps,
         p.unpaired + p.sides.iter().flatten().count(),
@@ -1499,7 +1523,7 @@ pub fn rate_test(root: &Path, path: &Path, start: usize) -> Result<()> {
 pub fn stress(root: &Path, path: &Path, dense: bool) -> Result<()> {
     use depthlab_usb::session::{self, Event};
     let mut pairs = Pairer {
-        rapid: true,
+        rate: depthlab_usb::wifi::Rate::Hz40,
         ..Default::default()
     };
     let mut frames = Vec::new();
@@ -2396,9 +2420,9 @@ impl Live {
                     link.radio(ui);
                     let fps=net.fps.load(Acquire);
                     let delay=net.roundtrip.load(Acquire);
-                    if stage==4 && (delay>150 || (fps>0 && fps<16)){
+                    if stage==4 && (delay>150 || (fps>0 && link.profile().rate().slow(fps))){
                         ui.colored_label(Color32::YELLOW,format!("Slow delivery  {fps} fps / {delay} ms status"));
-                    }else if fps>0 {ui.small(format!("{fps} fps / {delay} ms status"));}
+                    }else if fps>0 {ui.small(format!("{fps} / {} fps stereo   {delay} ms status",link.profile().rate().hz()));}
                 }
                 if late>0{ui.colored_label(Color32::YELLOW,format!("{late} late stereo deliveries"));}
                 if missing+rgb>0{
@@ -3074,6 +3098,33 @@ mod tests {
         assert!(p.enqueue(&tx, pair()).is_err());
     }
     #[test]
+    fn profile_aware_gaps_at_wrap() {
+        use depthlab_usb::wifi::Rate;
+        let plane = vec![0; 1536 * 1264];
+        for rate in [Rate::Hz20, Rate::Hz25, Rate::Hz30, Rate::Hz40] {
+            let mut p = Pairer {
+                rate,
+                ..Default::default()
+            };
+            for (i, n) in [0u32, 1, 2, 4, 5].into_iter().enumerate() {
+                let id = (u32::MAX - 1).wrapping_add(n);
+                let ticks = (u32::MAX - 400).wrapping_add(n * 10000 / rate.hz());
+                for channel in 0..2 {
+                    let pair = p
+                        .accept(Frame {
+                            channel,
+                            id,
+                            ticks,
+                            packet: &plane,
+                        })
+                        .unwrap();
+                    assert_eq!(pair.is_some(), channel == 1);
+                }
+                assert_eq!(p.gaps, usize::from(i >= 3));
+            }
+        }
+    }
+    #[test]
     fn pairing_requires_id_and_tick() {
         let packet = vec![0; 1536 * 1264];
         let frame = |channel, id, ticks| Frame {
@@ -3118,19 +3169,35 @@ mod live_bench;
 
 #[cfg(windows)]
 #[test]
-#[ignore = "Attended Wi-Fi room scan. Physical key, IR + white, 4 seconds"]
+#[ignore = "Attended Wi-Fi room scan. Physical key, IR + white, 4 or 8 seconds"]
 fn wireless_studio_trial() -> Result<()> {
     use std::sync::atomic::Ordering::{Acquire, Release};
-    if std::env::var("DEPTHLAB_ATTENDED").as_deref() != Ok("wifi-4s") {
+    let permission = if std::env::var("DL_FAST").as_deref() == Ok("25-moving") {
+        "wifi-8s"
+    } else {
+        "wifi-4s"
+    };
+    if std::env::var("DEPTHLAB_ATTENDED").as_deref() != Ok(permission) {
         return Err("Operator required".into());
     }
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    let output = root.join("local/E186");
+    let fast = std::env::var("DL_FAST").unwrap_or_default();
+    let (profile, seconds) = match fast.as_str() {
+        "" => (depthlab_usb::wifi::Profile::Full, 4),
+        "25" => (depthlab_usb::wifi::Profile::Motion, 4),
+        "25-moving" => (depthlab_usb::wifi::Profile::Motion, 8),
+        _ => return Err("unsupported supervised trial".into()),
+    };
+    let output = root.join(if fast.is_empty() {
+        "local/E186"
+    } else {
+        "local/E187"
+    });
     let path = output.join(format!("trial-{}.dlfr", std::process::id()));
     let stats = Shared::default();
     let c = Arc::<DepthControl>::default();
     c.key_start.store(true, Release);
-    c.stop_after_secs.store(4, Release);
+    c.stop_after_secs.store(seconds, Release);
     c.room_response.store(true, Release);
     c.exposure.enable();
     c.exposure.step(true);
@@ -3140,6 +3207,7 @@ fn wireless_studio_trial() -> Result<()> {
             &root,
             Some(depthlab_usb::wifi::Route::DIRECT),
         )?);
+        s.connection.as_ref().unwrap().set_profile(profile);
         s.room = true;
         s.rapid = true;
         s.rgb.enable(true);
@@ -3185,3 +3253,7 @@ fn wireless_studio_trial() -> Result<()> {
     println!("{}", result?);
     Ok(())
 }
+
+#[cfg(test)]
+#[path = "wireless_bench.rs"]
+mod wireless_bench;

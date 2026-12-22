@@ -1054,3 +1054,7 @@ Replayed the 4,479-pair Room prefix, reproduced the earlier light cutoff, verifi
 ## E186 / Studio wireless scanning
 
 With USB attached, the supervised 4 s physical trigger over Wi-Fi captured 127 pairs and 127 RGB frames at 20 Hz. No missing IDs. Both off commands acknowledged. Room rebuilt 77/80 mapping poses, 3,906 triangles, 2,807 colored vertices. A later start discarded useful pairs. Tested private endpoint selection on the same network. Real router coverage remains open. See [E186](e186.md).
+
+## E187 / Wi-Fi camera profiles
+
+At 25 Hz cropped, 79/79 ambient and 147/147 stereo/color in a four-second supervised Room trial including baseline and tail. Zero missing IDs. Mapping accepted 99/100 with 18,682 triangles on rebuild. Measured 30 Hz cropped with color off only, and about 20 Hz on 40 Hz requests. Physical moving test skipped by owner. See [E187](e187.md).

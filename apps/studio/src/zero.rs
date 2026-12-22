@@ -5,9 +5,12 @@ type Samples = [(u32, [i16; 3])];
 #[derive(Default)]
 pub struct Zero {
     windows: Vec<V>,
-    pub wireless: bool,
+    pub wifi_rate: Option<depthlab_usb::wifi::Rate>,
 }
 impl Zero {
+    pub fn rate(&self) -> depthlab_usb::wifi::Rate {
+        self.wifi_rate.unwrap_or(depthlab_usb::wifi::Rate::Hz40)
+    }
     pub fn observe(&mut self, ordinal: usize, t: u32, s: &Samples) {
         if !matches!(ordinal, 0 | 8 | 16 | 24 | 32) {
             return;
@@ -59,7 +62,7 @@ impl Zero {
     }
     pub fn step(&self, s: &Samples, start: u32, end: u32) -> Option<[f32; 3]> {
         let dt = end.wrapping_sub(start);
-        if dt.abs_diff(if self.wireless { 500 } else { 250 }) > 1 {
+        if !self.rate().matches(dt) {
             return None;
         }
         Some((rotation(s, start, end)? - self.bias() * (dt as f32 / 10000.)).into())

@@ -540,3 +540,7 @@ During Room sweeps, changing views can defeat brightness verification despite he
 ## E186 / Studio wireless scanning
 
 Keep the saved direct AP and a private two-port route separate. Report radio quality only on the direct AP. Keep original JPEG packets and distinguish received gaps, processing latency and pose loss. Stop explicitly on communication loss. Never transfer control or resume lights automatically. See [E186](e186.md).
+
+## E187 / Wi-Fi camera profiles
+
+Prefer the 20 Hz full view by default. Offer 25 Hz cropped with 10 Hz live RGB on the PC. Keep the delivered JPEGs. Keep 30 and 40 Hz requests diagnostic because sustained stereo and RGB delivery failed in short tests. No automatic rate switching while illuminated. See [E187](e187.md).

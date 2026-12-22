@@ -2,7 +2,7 @@
 
 ## Scanner connection
 
-Select **Scanner connection** on Home before preparing a scan. Choose USB, Direct Wi-Fi or Router. A scanner chirp and green indicator accompany connection. The saved Wi-Fi profile can be used with USB still attached. Disconnect before changing transports or using USB calibration. See [connection instructions and warnings](e186.md).
+Select **Scanner connection** on Home before preparing a scan. Choose USB, Direct Wi-Fi or Router. A scanner chirp and green indicator accompany connection. The saved Wi-Fi profile can be used with USB still attached. Choose [full view or center crop](e187.md) when preparing a scan. Disconnect before changing transports or using USB calibration. See [connection instructions and warnings](e186.md).
 
 ## Interrupted scans
 

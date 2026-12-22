@@ -1,8 +1,8 @@
 # DepthLab Studio · Acquisition and review
 
-## E186 / Wi-Fi scanning
+## E187 / Wi-Fi scanning
 
-Use Home > Scanner connection > Direct Wi-Fi > Join scanner Wi-Fi, or specify a private router endpoint. The continuous Studio workflow supports 20 fps wireless JPEG alongside 40 fps wired Rapid. Keep the operator within reach to power off if shutdown is unconfirmed. See [wireless setup, warnings and validation](e186.md).
+Use Home > Scanner connection > Direct Wi-Fi > Join scanner Wi-Fi, or specify a private router endpoint. In project setup choose Full view (20 fps, default) or Center crop (25 fps, narrower stereo view and 10 fps color preview). Both retain every delivered color image. USB Rapid stays at 40 fps. See [profile performance and limitations](e187.md). Keep the operator within reach to power off if shutdown is unconfirmed. See [wireless setup, warnings and validation](e186.md).
 
 ## E185 / Room views and illumination
 

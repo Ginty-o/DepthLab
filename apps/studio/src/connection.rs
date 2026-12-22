@@ -2,7 +2,7 @@
 //! serializes status indication and capture. No background reconnect.
 use depthlab_usb::{
     Result,
-    wifi::{Route, Scanner},
+    wifi::{Profile, Route, Scanner},
 };
 use eframe::egui::*;
 use std::{
@@ -23,6 +23,7 @@ pub struct Connection {
     pub device: Mutex<Option<Scanner>>,
     summary: Mutex<String>,
     failed: AtomicBool,
+    motion: AtomicBool,
     signal: AtomicU8,
 }
 pub type Link = Arc<Connection>;
@@ -121,6 +122,35 @@ if((netsh wlan show interfaces) -match '^\s+SSID\s+:\s*Einstar2_\w+\s*$'){throw 
     }
 }
 impl Connection {
+    pub fn profile(&self) -> Profile {
+        if self.route.is_some() && self.motion.load(std::sync::atomic::Ordering::Acquire) {
+            Profile::Motion
+        } else {
+            Profile::Full
+        }
+    }
+    pub fn set_profile(&self, profile: Profile) {
+        self.motion.store(
+            profile == Profile::Motion,
+            std::sync::atomic::Ordering::Release,
+        );
+    }
+    pub fn scan_settings(&self, ui: &mut Ui) {
+        let mut selected = self.profile();
+        ui.horizontal_wrapped(|ui| {
+            ui.label("Wi-Fi camera");
+            ui.selectable_value(&mut selected, Profile::Full, "Full view  20 fps");
+            ui.selectable_value(&mut selected, Profile::Motion, "Center crop  25 fps");
+        });
+        self.set_profile(selected);
+        if selected.cropped() {
+            ui.small("Keep the subject centered. Live color updates at 10 fps. All received color frames are saved.");
+        } else {
+            ui.small("Widest stereo view. Color updates at 20 fps.");
+        }
+        ui.small("Power off the scanner if the link fails and lights stay on.");
+    }
+
     #[cfg(windows)]
     pub fn open(root: &Path, route: Option<Route>) -> Result<Link> {
         guard(root)?;
@@ -141,6 +171,7 @@ impl Connection {
             device: Mutex::new(device),
             summary: Mutex::new(text),
             failed: AtomicBool::new(false),
+            motion: AtomicBool::new(false),
             signal: AtomicU8::new(255),
         });
         let weak = Arc::downgrade(&link);
@@ -292,7 +323,7 @@ impl Settings {
             }
         };
         if self.mode != 0 {
-            ui.label("Experimental · 20 fps JPEG · keep the scanner within reach to power off if the connection fails.");
+            ui.label("Experimental · 20 or 25 fps JPEG · keep the scanner within reach to power off if the connection fails.");
         }
         super::home::primary(ui, label, idle).then(|| match self.mode {
             0 => Ok(None),
@@ -300,4 +331,24 @@ impl Settings {
             _ => Route::routed(&self.host, ports[0], ports[1]).map(Some),
         })
     }
+}
+
+#[test]
+fn camera_profile_is_connection_local_and_wireless_only() {
+    let link = |route| Connection {
+        route,
+        device: Mutex::new(None),
+        summary: Mutex::new(String::new()),
+        failed: AtomicBool::new(false),
+        motion: AtomicBool::new(false),
+        signal: AtomicU8::new(255),
+    };
+    let wifi = link(Some(Route::DIRECT));
+    assert_eq!(wifi.profile(), Profile::Full);
+    wifi.set_profile(Profile::Motion);
+    assert_eq!(wifi.profile(), Profile::Motion);
+    let usb = link(None);
+    usb.set_profile(Profile::Motion);
+    assert_eq!(usb.profile(), Profile::Full);
+    assert_eq!(link(Some(Route::DIRECT)).profile(), Profile::Full);
 }

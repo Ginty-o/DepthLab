@@ -12,9 +12,21 @@ pub fn frames(
     id: u32,
     ticks: u32,
     jpeg: &[u8],
+    send: impl FnMut(Frame<'_>) -> Result<()>,
+) -> Result<()> {
+    with_profile(super::Profile::Full, stereo, id, ticks, jpeg, send)
+}
+pub fn with_profile(
+    profile: super::Profile,
+    stereo: bool,
+    id: u32,
+    ticks: u32,
+    jpeg: &[u8],
     mut send: impl FnMut(Frame<'_>) -> Result<()>,
 ) -> Result<()> {
-    let (w, h, space) = if stereo {
+    let (w, h, space) = if stereo && profile.cropped() {
+        (1280, 2048, ColorSpace::Luma)
+    } else if stereo {
         (1536, 2528, ColorSpace::Luma)
     } else {
         (1280, 800, ColorSpace::RGB)
@@ -33,7 +45,18 @@ pub fn frames(
         return Err("invalid wireless plane size".into());
     }
     if stereo {
-        for (channel, plane) in pixels.chunks_exact(1536 * 1264).enumerate() {
+        let mut full = if profile.cropped() {
+            vec![0; 1536 * 1264]
+        } else {
+            vec![]
+        };
+        for (channel, source) in pixels.chunks_exact(w * h / 2).enumerate() {
+            let plane = if profile.cropped() {
+                place_crop(source, &mut full);
+                &full[..]
+            } else {
+                source
+            };
             send(Frame {
                 channel,
                 id,
@@ -87,4 +110,27 @@ fn texture_maps_both_corners_and_uv() {
     assert_eq!(dst[uv - 1], 29);
     assert!(dst[uv] < 128 && dst[uv + 1] > 220);
     assert!(frames(true, 0, 0, &[0; 64], |_| unreachable!()).is_err());
+}
+
+// Both eyes register at (128,120). Keep the unobserved border black and
+// the original principal points. Never resize a crop to fill the stereo FOV.
+pub(crate) fn crop_pixel(index: usize) -> bool {
+    (120..1144).contains(&(index / 1536)) && (128..1408).contains(&(index % 1536))
+}
+fn place_crop(src: &[u8], dst: &mut [u8]) {
+    for (row, src) in src.chunks_exact(1280).enumerate() {
+        let first = (row + 120) * 1536 + 128;
+        dst[first..first + 1280].copy_from_slice(src);
+    }
+}
+#[test]
+fn crop_uses_same_calibration_grid() {
+    let mut full = vec![0; 1536 * 1264];
+    let mut crop = vec![42; 1280 * 1024];
+    crop[1023 * 1280 + 1279] = 99;
+    place_crop(&crop, &mut full);
+    assert_eq!(full.iter().filter(|v| **v != 0).count(), 1280 * 1024);
+    assert_eq!(full[120 * 1536 + 128], 42);
+    assert_eq!(full[1143 * 1536 + 1407], 99);
+    assert_eq!(full[1143 * 1536 + 1408], 0);
 }

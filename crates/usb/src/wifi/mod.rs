@@ -7,6 +7,8 @@ pub(crate) use capture::sensors;
 #[cfg(windows)]
 pub use scan::Metrics;
 pub mod images;
+mod rate;
+pub use rate::{ColorClock, Profile, Rate};
 pub mod relay;
 mod wire;
 use crate::{Result, health::Health};

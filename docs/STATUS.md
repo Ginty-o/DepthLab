@@ -1,6 +1,10 @@
 # Handoff · 2026-12-22
 
-## Current handoff - E186
+## Current handoff - E187
+
+[Camera profile results](e187.md). Default full view 20 Hz and optional 25 Hz crop with 10 Hz live color. Saved RGB stays at the delivered rate. On the direct AP the stationary trial passed at 25 Hz. The 40 Hz target remains unmet. The owner skipped physical motion. Do not infer motion or routed performance from synthetic replay. No active device test pending. Returned to wired channel 0, idle. Next useful investigation is camera-side scheduling, alongside pose stability at the initial exposure change.
+
+## Previous handoff - E186
 
 [Wi-Fi scanning](e186.md) installed. Home selects USB, Direct Wi-Fi or a private routed address. Short attended Room capture passed with the cable attached and both shutdown acknowledgements. Rebuild accepted 77/80, no missing frames. PC left the AP and returned to idle USB. Next validation is a supervised moving pass with a physical stop. A separate router is untested.
 

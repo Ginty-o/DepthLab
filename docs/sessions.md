@@ -80,3 +80,7 @@ RapidFill DLFR0002 event kind 5 carries one little-endian u64 count of complete 
 ## E186 / Studio wireless scanning
 
 DLFR0002 link 6 retains wireless scan bytes. Kind 5 records the end of baseline, kind 6 records exposure requests and kind 4 marks the end of mapping. Only full replay adapts wireless scan JPEGs into Studio frame events. Ambient link 2 keeps JPEG events. See [E186](e186.md).
+
+## E187 / Wi-Fi camera profiles
+
+An optional kind 7 on DLFR0002 link 6 precedes image data. The two payload bytes are version 1 and the nominal rate in Hz (20 full view, 25 centered crop). A missing block means 20 Hz. Unknown, duplicate and late profiles fail. Counts are wire counts. The live color sampler does not alter identifiers or the saved JPEG stream. See [E187](e187.md).

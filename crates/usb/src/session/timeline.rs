@@ -22,6 +22,7 @@ pub struct Index {
 }
 #[derive(Debug, Default)]
 pub struct Report {
+    pub wifi_profile: crate::wifi::Profile,
     /// True only for an explicitly bounded offline recovery. Never a clean capture.
     pub interrupted: bool,
     /// Acknowledged host requests, not measured exposure. Kind 6, RapidFill and WirelessScan.
@@ -154,6 +155,7 @@ pub(crate) struct State {
     motion: Vec<u32>,
     images: Vec<Index>,
     prev: [Option<(u32, u32)>; 3],
+    profile_seen: bool,
     pending_wifi: bool,
     left: Option<(u32, u32)>,
     r: Report,
@@ -184,7 +186,7 @@ impl State {
                 }
             }
             let good = if self.r.link == Some(Link::WirelessScan) {
-                dt.abs_diff(500) <= 1
+                self.r.wifi_profile.rate().matches(dt)
             } else if self.r.link.is_some_and(Link::rapid) {
                 if k == 2 {
                     dt.abs_diff(6750) <= 1 || dt.abs_diff(7000) <= 1
@@ -256,6 +258,17 @@ impl State {
         visit: &mut impl FnMut(u64, Event<'_>) -> Result<()>,
     ) -> Result<()> {
         match kind {
+            7 if link == Link::WirelessScan
+                && !self.profile_seen
+                && self.r.frames == [0; 3]
+                && self.buf.is_empty()
+                && self.r.samples == 0 =>
+            {
+                self.r.wifi_profile =
+                    crate::wifi::Profile::parse(b).ok_or("unknown wireless timing profile")?;
+                self.profile_seen = true;
+                return Ok(());
+            }
             6 if matches!(link, Link::RapidFill | Link::WirelessScan)
                 && b.len() == 10
                 && self.r.pause_pair.is_none() =>
@@ -368,9 +381,14 @@ impl State {
                 }
                 self.image(if stereo { 1 } else { 2 }, h.frame, ticks, us)?;
                 if link == Link::WirelessScan && !self.skip_pixels {
-                    crate::wifi::decode::frames(stereo, h.frame, ticks, &p[64..n - 4], |f| {
-                        visit(us, Event::Usb(f))
-                    })?;
+                    crate::wifi::decode::with_profile(
+                        self.r.wifi_profile,
+                        stereo,
+                        h.frame,
+                        ticks,
+                        &p[64..n - 4],
+                        |f| visit(us, Event::Usb(f)),
+                    )?;
                 } else {
                     visit(
                         us,
@@ -692,4 +710,29 @@ fn wireless_scan_reports_loss_without_counting_it_as_received_depth() {
     assert!(r.verify().is_err());
     r.pause_pair = None;
     assert!(r.verify().is_err());
+}
+
+#[test]
+fn wireless_rate_is_explicit_immutable_and_checked() {
+    let mut s = State::default();
+    let mut visit = |_, _: Event<'_>| Ok(());
+    assert_eq!(s.report().wifi_profile, crate::wifi::Profile::Full);
+    for (link, b) in [
+        (Link::RapidFill, [1, 25]),
+        (Link::WirelessScan, [1, 40]),
+        (Link::WirelessScan, [2, 25]),
+    ] {
+        assert!(s.feed(link, 7, &b, 0, &mut visit).is_err());
+    }
+    let link = Link::WirelessScan;
+    s.feed(link, 7, &[1, 25], 0, &mut visit).unwrap();
+    assert!(s.feed(link, 7, &[1, 20], 0, &mut visit).is_err());
+    s.r.link = Some(link);
+    for (id, t) in [(1, 0), (2, 400), (4, 1200)] {
+        s.image(1, id, t, 0).unwrap();
+    }
+    assert_eq!(s.r.missing[1], 1);
+    assert_eq!(s.r.timing_outliers[1], 0);
+    s.image(1, 5, 1700, 0).unwrap();
+    assert_eq!(s.r.timing_outliers[1], 1);
 }

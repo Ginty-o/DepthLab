@@ -1,6 +1,9 @@
 //! Attended IR + fill over the scanner's JPEG/IMU data connection.
 //! Keep the control socket independent, including during a blocking STOP.
-use super::{Scanner, Session};
+use super::{Profile, Rate, Scanner, Session};
+#[cfg(test)]
+#[path = "ambient_rate.rs"]
+mod ambient_rate;
 use crate::{
     Result,
     recording::Frame,
@@ -40,12 +43,16 @@ impl Metrics {
         at: Instant,
         backlog: Duration,
         pairs: u64,
+        cadence: Rate,
     ) {
         if window.1 == 0 {
             *window = (at, pairs);
             return;
         }
-        if at.saturating_duration_since(previous) > MS(150) || backlog > MS(200) {
+        if at.saturating_duration_since(previous)
+            > Duration::from_micros(3 * u64::from(cadence.period_us()))
+            || backlog > Duration::from_micros(4 * u64::from(cadence.period_us()))
+        {
             self.delayed.fetch_add(1, Release);
         }
         let span = at.saturating_duration_since(window.0);
@@ -56,6 +63,15 @@ impl Metrics {
         }
     }
 }
+// Color can start one delayed interval late. The stereo clock and individual
+// drops remain in the recording even when this short baseline passes.
+fn settled(report: &session::Report) -> bool {
+    report.timing_outliers[..2] == [0, 0]
+        && report.timing_outliers[2] <= 1
+        && report.missing[1] * 5 <= report.frames[1]
+        && report.frames[2] * 5 >= report.frames[1] * 4
+}
+
 struct Sample {
     at: Instant,
     bytes: Vec<u8>,
@@ -144,6 +160,7 @@ impl<F: FnMut(Frame<'_>) -> Result<()>> Stream<'_, F> {
                     sample.at,
                     sample.at.elapsed(),
                     report.frames[1],
+                    report.wifi_profile.rate(),
                 );
             }
             self.last[0] = sample.at;
@@ -275,6 +292,10 @@ impl<F: FnMut(Frame<'_>) -> Result<()>> Stream<'_, F> {
                 if self.last.iter().any(|t| t.elapsed() > MS(300)) || self.light[2] <= 0. {
                     return Err("Unsettled Wi-Fi camera baseline".into());
                 }
+                let report = self.state.report();
+                if report.wifi_profile.cropped() && !settled(report) {
+                    return Err("Unstable Wi-Fi camera cadence. Choose Full view or move closer to the access point.".into());
+                }
                 // Keep all potentially useful pairs after the ambient baseline.
                 // The independent light-response test still gates publication.
                 let mapping_start = self.n();
@@ -377,17 +398,61 @@ impl Scanner {
         path: &Path,
         sink: impl FnMut(Frame<'_>) -> Result<()>,
     ) -> Result<session::Report> {
+        self.record_with(Profile::Full, c, path, sink)
+    }
+    pub fn record_with(
+        &mut self,
+        profile: Profile,
+        c: &DepthControl,
+        path: &Path,
+        sink: impl FnMut(Frame<'_>) -> Result<()>,
+    ) -> Result<session::Report> {
         if !c.key_start.load(Acquire) || c.preview_only.load(Acquire) || c.stopped() {
             return Err("Wireless capture requires operator start".into());
         }
         session::write_buffered(Link::WirelessScan, 0, path, c.buffer.clone(), |writer| {
-            let result = acquire(&mut self.0, c, writer, sink);
+            if profile.cropped() {
+                writer.push(7, &profile.marker())?;
+            }
+            let mut scoped = Timing {
+                session: &mut self.0,
+                changed: profile.cropped(),
+            };
+            let result = acquire(scoped.session, c, writer, sink, profile);
             c.armed.store(false, Release);
             c.active_ir.store(false, Release);
             c.fill_ack.store(false, Release);
             c.stage.store(5, Release);
+            if let Err(e) = scoped.reset() {
+                return Err(format!(
+                    "Could not restore default camera timing ({e}). Capture result {result:?}"
+                )
+                .into());
+            }
             result
         })
+    }
+}
+// Restore after the light/camera stop guard, including cancellation while armed.
+struct Timing<'a> {
+    session: &'a mut Session,
+    changed: bool,
+}
+impl Timing<'_> {
+    fn reset(&mut self) -> Result<()> {
+        if self.changed {
+            let period = self.session.set(17, &Rate::Hz20.command());
+            let mode = self.session.set(20, &[0]);
+            period?;
+            mode?;
+            self.changed = false;
+        }
+        Ok(())
+    }
+}
+impl Drop for Timing<'_> {
+    fn drop(&mut self) {
+        let _ = self.reset();
     }
 }
 fn acquire(
@@ -395,6 +460,7 @@ fn acquire(
     c: &DepthControl,
     w: &Writer,
     sink: impl FnMut(Frame<'_>) -> Result<()>,
+    profile: Profile,
 ) -> Result<()> {
     c.mapping_floor.store(u64::MAX, Release);
     let mut edges = crate::exposure::Edges::default();
@@ -404,8 +470,8 @@ fn acquire(
     }
     s.ctrl.set_read_timeout(Some(MS(5000)))?;
     s.set(26, &[0, 0])?;
-    s.set(20, &[0])?;
-    s.set(17, &[8, 0, 0, 195, 80])?;
+    s.set(20, &[u8::from(profile.cropped())])?;
+    s.set(17, &profile.rate().command())?;
     s.dark()?;
     s.set(36, &[0])?;
     s.set(31, &[1])?;
@@ -442,6 +508,13 @@ fn acquire(
             last: [now; 2],
             rate: (now, 0),
         };
+        if profile.cropped() {
+            input
+                .state
+                .feed(Link::WirelessScan, 7, &profile.marker(), 0, &mut |_, _| {
+                    Ok(())
+                })?;
+        }
         let mut guard = Shutdown { s, done: false };
         let trial = (|| {
             input.health(guard.s)?;
@@ -527,13 +600,43 @@ fn delivery_measures_both_link_and_decoder_lag_without_inventing_missing_frames(
     let mut last = t;
     for i in 0..=20 {
         let at = t + MS(1450 + 50 * i);
-        net.arrival(&mut window, last, at, MS(12), 1 + i);
+        net.arrival(&mut window, last, at, MS(12), 1 + i, Rate::Hz20);
         last = at;
     }
     assert_eq!(net.fps.load(Acquire), 20);
     assert_eq!(net.delayed.load(Acquire), 0);
-    net.arrival(&mut window, last, last + MS(290), MS(10), 22);
-    net.arrival(&mut window, last + MS(290), last + MS(340), MS(230), 23);
+    net.arrival(&mut window, last, last + MS(290), MS(10), 22, Rate::Hz20);
+    net.arrival(
+        &mut window,
+        last + MS(290),
+        last + MS(340),
+        MS(230),
+        23,
+        Rate::Hz20,
+    );
     assert_eq!(net.delayed.load(Acquire), 2);
     assert_eq!(net.stereo_lost.load(Acquire), 0);
+}
+
+#[test]
+fn faster_baseline_checks_delivery_before_lighting() {
+    let mut r = session::Report {
+        frames: [35; 3],
+        timing_outliers: [0, 0, 1],
+        ..Default::default()
+    };
+    assert!(settled(&r));
+    r.missing[1] = 34;
+    assert!(!settled(&r));
+    r.missing[1] = 0;
+    r.frames[2] = 5;
+    assert!(!settled(&r));
+    r.frames[2] = 35;
+    r.timing_outliers[1] = 1;
+    assert!(!settled(&r));
+    let net = Metrics::default();
+    let start = Instant::now();
+    let mut window = (start, 1);
+    net.arrival(&mut window, start, start + MS(125), MS(1), 2, Rate::Hz25);
+    assert_eq!(net.delayed.load(Acquire), 1);
 }
