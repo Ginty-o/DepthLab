@@ -488,3 +488,7 @@ Replace the Python post-scan worker with in-process Rust so Studio can match and
 ## E174 / Fixed-pitch reconstruction
 
 Keep grid pitch independent from the physical depth scale for fixed-pitch experiments. A narrow band increased noise and holes in the same scene. Keep automatic defaults until multiple scenes show reliable quality. See [E174](e174.md).
+
+## E175 / RAM-first recording and fine meshes
+
+Prefer lossless compression and discardable derived matches over losing raw views that may be needed during recovery. Stop remains the automatic durability boundary. Keep an explicit disk option for crash recovery. Use measured memory headroom with a reserve and shrink batches before reducing quality. Keep Standard as default because the 0.20 mm trials still show missing edges. See [E175](e175.md).

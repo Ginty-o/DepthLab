@@ -1,5 +1,11 @@
 # DepthLab Studio · Acquisition and review
 
+## E175 / Choose recording and mesh quality
+
+**RAM first** compresses the continuous USB recording in memory and saves it automatically on Stop. It switches to disk if memory runs low. A crash can lose unsaved data. Choose **Disk** to write as you scan. Keep free space for the full original and the build. Wait for the save and verification to finish.
+
+Choose **Fast** for the base mesh or **Standard** for automatic stereo detail. For a single complete markerless pass choose **Adaptive** or **High** during setup or beside **Reprocess** for a 0.20 mm grid. Adaptive uses fewer measurements on flat regions. High samples the full grid. Check final pitch and confidence before measuring. See [E175](e175.md) for fallback behavior and comparison.
+
 ## E174 / Optional high density rebuild
 
 For a single markerless take, --finish-detail TAKE POSES NEW_DIR 0.20 0.48 uses a 0.20 mm grid and a 0.48 mm depth scale. Use --view NEW_DIR/scene.ply for inspection. Large surfaces can take several minutes and multiple GB. The original automatic settings remain in use for Finish and Reprocess. See [E174](e174.md) for comparisons and limitations.

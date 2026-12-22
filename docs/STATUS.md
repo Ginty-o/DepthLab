@@ -1,6 +1,10 @@
 # Handoff · 2026-12-22
 
-## Current handoff - E174
+## Current handoff - E175
+
+[RAM-first recording and fine meshes](e175.md) are installed in Studio. New continuous scans buffer losslessly in RAM by default, spill under pressure and automatically save the original on Stop. Use Disk when crash recovery matters. Complete single markerless jobs now have Fast, Standard (default), Adaptive and High. Both 0.20 mm modes are experimental. High rebuilt 59.79 million triangles from a real take and poses in 123 s. Adaptive reduced overlap with a coverage cost. PCB edge errors remain substantial. See the calibration comparison and supervised next checks. No new device runs.
+
+## Previous handoff - E174
 
 [Fixed 0.20 mm reconstruction](e174.md) is available as an explicit Studio command. A 373-view archive produced 65.25 million triangles using a 0.48 mm depth scale. More coverage but also more roughness and depth overlap than the 0.48 mm grid. Check the original before interpreting fine detail. No default change or physical capture.
 

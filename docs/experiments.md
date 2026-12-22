@@ -1002,3 +1002,7 @@ Two release replays of the same 4,687-pair recording with Python off PATH produc
 ## E174 / Fixed-pitch reconstruction
 
 Tiled 0.48 mm control matched the previous mesh and support exactly. At 0.20 mm, restoring the 0.48 mm depth scale raised projected PCB crop coverage from 68.49% to 87.50%. Both dense variants had greater roughness than the original. See the replay commands and validation results. See [E174](e174.md).
+
+## E175 / RAM-first recording and fine meshes
+
+A full 18.80 GB RAM round trip used about 10.18 GB for payload. Forced spill, interrupted capture and direct recording replay passed offline. The real High reconstruction produced 59,785,995 triangles. Adaptive reduced projected PCB overlap from 7.23% to 5.42% with less coverage. A saved EXStar comparison still shows a flatter rim. No new hardware trial. See [E175](e175.md).

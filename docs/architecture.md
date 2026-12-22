@@ -390,3 +390,7 @@ Studio detail/native and detail/inputs own progress, private observation files a
 ## E174 / Fixed-pitch reconstruction
 
 Fixed-pitch fusion reuses the census and dual-cell triangulator in spatial slabs. Confidence values follow shared vertex IDs through global cleanup. Saved PLY inspection has its own resource checks. See [E174](e174.md).
+
+## E175 / RAM-first recording and fine meshes
+
+The USB session writer owns packed RAM pages, disk spill and ordered save. Studio selects capture policy and passes derived matches directly to native matching by ownership. The stereo library owns local alignment, uncertainty weighting and tiled CPU/GPU fusion. Studio owns mesh quality selection, fallback and publication. See [E175](e175.md).
