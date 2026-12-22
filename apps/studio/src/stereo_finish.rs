@@ -194,11 +194,14 @@ pub fn build(
     trace: &Path,
     dir: &Path,
     limit: Option<session::Prefix>,
+    cached: bool,
     check: impl Fn() -> Result<()>,
 ) -> Result<String> {
     check()?;
     let model = crate::depth::model(root)?;
-    let cached = limit.is_none() && dir.join("matched.ready").is_file();
+    if cached && (limit.is_some() || !dir.join("matched.ready").is_file()) {
+        return Err("Expected a validated cache for a complete recording".into());
+    }
     if !cached {
         fs::write(
             dir.join("stage.txt"),
@@ -285,7 +288,11 @@ pub fn build(
         dir.join("stage.txt"),
         "9 Combining supported infrared views",
     )?;
-    let mut dest = BufWriter::new(File::create_new(dir.join("stereo.vol"))?);
+    let mut dest = BufWriter::new(File::create_new(dir.join(if cached {
+        "checked.vol"
+    } else {
+        "stereo.vol"
+    }))?);
     dest.write_all(b"DLVOL040")?;
     dest.write_all(&(n as u32).to_le_bytes())?;
     dest.write_all(&2u32.to_le_bytes())?;

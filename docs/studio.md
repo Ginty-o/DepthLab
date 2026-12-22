@@ -228,3 +228,8 @@ For an existing pose table use --finish-detail TAKE POSES NEW_DIR 0.38. To rerun
 ## E167 / Reprocessing a recovered markerless scan
 
 After **Recover scan** or **Reprocess**, Studio saves the standard mesh first. For a single markerless take it then checks the complete pairs again, compares overlapping infrared views and attempts a separate **Stereo detail** surface. A recovered take starts at 0.48 mm spacing. In the viewer switch between **Standard** and **Stereo detail** at the same viewpoint. Look for doubled edges, especially after a return to an earlier view. Missing surfaces are left open. For small parts, start with a clear near-square view, keep the object fixed and add shallow angles with substantial overlap. See [E167](e167.md) for limits.
+
+
+## E168 / If detail processing stops
+
+For automatic processing Studio can retry a failed color volume using stereo, regenerate failed stereo cache data from a complete recording, and increase spacing on a memory or viewer limit. The standard mesh stays available. Check the spacing label and the detail folder's build.log for the route and reasons. Cancel stops these attempts. No retry can create missing evidence. See [retry policy](e167.md#e168--automatic-retries).

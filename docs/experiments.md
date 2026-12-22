@@ -972,3 +972,8 @@ The first and fourth commands use DEPTHLAB_GAP_PREFIX. Set DEPTHLAB_INTERRUPTED,
 ## E167 / Interrupted PCB replay
 
 Four standard builds were byte-identical. On 258 sampled views the return pass median discrepancy on 3,855 common board cells fell from 2.07 to 0.26 mm. Fold density in the inspected region fell from 28.58 to 13.84 per thousand two-face edges. The released reader reopened 6,227,472 triangles. The original standard layer remained unchanged. Multiple surface hits still exceed the standard result. [Methods, variants and reproduction](e167.md). Synthetic coverage includes rigid offsets, already aligned and disconnected views, cancellation, regression vetoes, missing depths and occlusion. No hardware was operated.
+
+
+## E168 / Failure injection and replay
+
+Run cargo test --locked -p depthlab-studio detail::attempts. All five tests passed. An invalid header and a truncated second volume failed independently, then a six-view synthetic plane passed extraction with the expected height. The private E167 recording produced the same mesh bytes after E168 in a second fresh directory. The original standard mesh checksum stayed unchanged. See [limits](e167.md#e168--automatic-retries).

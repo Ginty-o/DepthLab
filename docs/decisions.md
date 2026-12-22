@@ -458,3 +458,8 @@ A failed color pose graph should not invalidate measured stereo depth. Keep the 
 ## E167 / Preserve the standard layer and validate depth revisits
 
 A finer lattice alone produced duplicate surfaces on the interrupted PCB replay. Permit a second layer from checked complete stereo pairs. Preserve the standard layer, original poses and capture. Restrict small rigid corrections to the independent depth finish, require out-of-fit sample improvement and screen foreground contradictions without filling gaps. Start recovered detail at 0.48 mm because the finer replay showed more sharp folds at similar coverage. Retain the primary color route on finalized sessions. See [E167 tradeoffs](e167.md).
+
+
+## E168 / Success requires an extracted mesh
+
+A worker exit code alone cannot guarantee usable geometry. Keep alternatives until extraction succeeds, then discard generated stereo intermediates. Never replace the primary surface or relax observation checks for completion. Prefer an explicitly labeled coarser layer on resource limits. Use only the trusted replay boundary for interrupted recordings.

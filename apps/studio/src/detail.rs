@@ -1,4 +1,5 @@
 //! Optional offline job. Keep the normal mesh even if the detail checks fail.
+mod attempts;
 use depthlab_stereo::tracking::Mesh;
 use depthlab_usb::{Result, session::Prefix};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -129,35 +130,71 @@ fn process(
         Ok(true)
     })();
     drop(scratch);
-    let result = (|| -> Result<_> {
-        check()?;
-        match primary {
-            Ok(true) => Ok(dest.join("depth.vol")),
-            Err(e) if !adapt => Err(format!("{e} See {}", log_path.display()).into()),
-            fallback => {
-                use std::io::Write;
-                let mut log = fs::OpenOptions::new().append(true).open(&log_path)?;
-                if let Err(e) = fallback {
-                    writeln!(log, "Optional color correction unavailable. {e}")?;
-                }
-                let note = super::stereo_finish::build(&root, take, trace, &dest, limit, check)
-                    .map_err(|why| {
-                        let _ = writeln!(log, "Stereo detail unavailable. {why}");
-                        format!(
-                            "Stereo detail unavailable. {why}. See {}",
-                            log_path.display()
-                        )
-                    })?;
-                writeln!(log, "{note}")?;
-                fs::write(dest.join("stereo.txt"), note)?;
-                Ok(dest.join("stereo.vol"))
-            }
-        }
-    })();
-    for name in ["matched.bin", "matched.ready", "stereo.bin", "stereo.rays"] {
+    use attempts::Source;
+    use std::io::Write;
+    let mut log = fs::OpenOptions::new().append(true).open(&log_path)?;
+    let cached = limit.is_none() && dest.join("matched.ready").is_file();
+    let result = attempts::finish(
+        primary,
+        adapt,
+        cached,
+        check,
+        |src| {
+            let note = match src {
+                Source::Color => None,
+                Source::Cached | Source::Native => Some(super::stereo_finish::build(
+                    &root,
+                    take,
+                    trace,
+                    &dest,
+                    limit,
+                    src == Source::Cached,
+                    check,
+                )?),
+            };
+            let volume = dest.join(src.volume());
+            let (mesh, spacing) = extract(&dest, &volume, pitch, adapt, check)?;
+            Ok((mesh, spacing, note))
+        },
+        |s| {
+            let _ = writeln!(log, "{s}");
+        },
+    );
+    // These are generated intermediates in a directory created for this attempt.
+    // No cache file, volume or mesh from an earlier run is touched.
+    for name in [
+        "matched.bin",
+        "matched.ready",
+        "stereo.bin",
+        "stereo.rays",
+        "checked.vol",
+        "stereo.vol",
+    ] {
         let _ = fs::remove_file(dest.join(name));
     }
-    let volume = result?;
+    let (mesh, spacing, note) = result.map_err(|e| format!("{e}. See {}", log_path.display()))?;
+    if let Some(note) = note {
+        let _ = writeln!(log, "{note}");
+        fs::write(dest.join("stereo.txt"), note)?;
+    }
+    fs::write(dest.join("pitch.txt"), format!("{spacing:.3}"))?;
+    check()?;
+    fs::write(dest.join("stage.txt"), "11 Saving the detail mesh")?;
+    let part = dest.join("scene.partial");
+    mesh.save(&part)?;
+    File::options().write(true).open(&part)?.sync_all()?;
+    fs::rename(part, dest.join("scene.ply"))?;
+    let _ = fs::write(dest.join("stage.txt"), "12 Preparing the viewer");
+    Ok(mesh)
+}
+
+fn extract(
+    dest: &Path,
+    volume: &Path,
+    pitch: f32,
+    adapt: bool,
+    check: impl Fn() -> Result<()> + Copy,
+) -> Result<(Mesh, f32)> {
     let mut spacing = pitch;
     let mesh = loop {
         check()?;
@@ -166,7 +203,7 @@ fn process(
             format!("10 Reconstructing the surface at {spacing:.2} mm"),
         )?;
         let result = depthlab_stereo::volume::detail::reconstruct_checked(
-            &mut File::open(&volume)?,
+            &mut File::open(volume)?,
             spacing,
             check,
         );
@@ -181,23 +218,15 @@ fn process(
             return Err(reason.into());
         };
         use std::io::Write;
-        if let Ok(mut log) = fs::OpenOptions::new().append(true).open(&log_path) {
+        if let Ok(mut log) = fs::OpenOptions::new()
+            .append(true)
+            .open(dest.join("build.log"))
+        {
             let _ = writeln!(log, "Surface retry {spacing:.2} to {next:.2} mm / {reason}");
         }
         spacing = next;
     };
-    fs::write(dest.join("pitch.txt"), format!("{spacing:.3}"))?;
-    check()?;
-    fs::write(dest.join("stage.txt"), "11 Saving the detail mesh")?;
-    let part = dest.join("scene.partial");
-    mesh.save(&part)?;
-    File::options().write(true).open(&part)?.sync_all()?;
-    fs::rename(part, dest.join("scene.ply"))?;
-    if volume == dest.join("stereo.vol") {
-        let _ = fs::remove_file(volume);
-    }
-    let _ = fs::write(dest.join("stage.txt"), "12 Preparing the viewer");
-    Ok(mesh)
+    Ok((mesh, spacing))
 }
 
 fn next_pitch(pitch: f32, reason: &str) -> Option<f32> {
@@ -211,7 +240,7 @@ fn next_pitch(pitch: f32, reason: &str) -> Option<f32> {
     ) {
         return None;
     }
-    [0.48, 0.60].into_iter().find(|&p| p > pitch)
+    [0.48, 0.60, 0.75, 0.90].into_iter().find(|&p| p > pitch)
 }
 
 #[derive(Default, Clone)]
@@ -254,7 +283,9 @@ fn only_resource_limits_can_trigger_an_adaptive_rebuild() {
     let why = "detail extraction exceeds six million edges, increase pitch";
     assert_eq!(next_pitch(0.38, why), Some(0.48));
     assert_eq!(next_pitch(0.48, why), Some(0.60));
-    assert_eq!(next_pitch(0.60, why), None);
+    assert_eq!(next_pitch(0.60, why), Some(0.75));
+    assert_eq!(next_pitch(0.75, why), Some(0.90));
+    assert_eq!(next_pitch(0.90, why), None);
     assert_eq!(next_pitch(0.38, "no supported surface"), None);
     assert_eq!(next_pitch(0.38, "Detail cancelled"), None);
 }

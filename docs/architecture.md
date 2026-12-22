@@ -360,3 +360,8 @@ Studio detail.rs owns the optional color worker, standard result isolation and a
 ## E167 / Independent depth alignment
 
 Studio project.rs owns single-take detail eligibility. interrupted.rs shares read-only bounds and post-replay checks between standard and dense stereo. detail.rs keeps recovered prefixes out of whole-file color processing. stereo_finish.rs selects connected cameras and streams screened depth in ordered batches of at most eight. The stereo library trajectory/depth.rs uses the anchored block solver to adjust only volume camera rows, validates held-out source samples and checks free space. See [E167](e167.md).
+
+
+## E168 / Ordered detail attempts
+
+detail/attempts.rs owns the finite source order, panic boundary and stop conditions. detail.rs applies resource-only spacing retries within each candidate and publishes only an extracted mesh. stereo_finish.rs explicitly separates checked cache and fresh recording paths. Recovered takes never use a complete-take cache.

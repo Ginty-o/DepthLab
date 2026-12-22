@@ -1,6 +1,10 @@
 # Handoff · 2026-12-21
 
-## Current handoff - E167
+## Current handoff - E168
+
+Studio now retries failed automatic surface extraction using independent inputs. The order for finalized single markerless acquisitions is color-assisted depth, validated cached stereo when available and one fresh native stereo replay. Recovered prefixes use the native path directly. The two private E167 and E168 finishes produced identical mesh bytes. See [retry policy and tests](e167.md#e168--automatic-retries). The updated regular release is installed. Repeated corruption, insufficient measurements, storage errors and hardware failures remain possible.
+
+## Previous handoff - E167
 
 [Recovered stereo detail and PCB inspection](e167.md) documents the finer independent finish for an interrupted single markerless scan. Rebuild checks the pinned boundary again. The depth-only route now validates rigid corrections on separate samples and rejects repeatedly contradicted foreground points. The private saved result opened in the regular Studio release beside its standard mesh. A representative PCB return improved from 2.07 to 0.26 mm median local height disagreement. Residual folds and overlapping layers remain. No live capture or absolute metrology was performed.
 
