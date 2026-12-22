@@ -109,3 +109,90 @@ fn waits_for_matching_quiet_imu_and_locks_once() {
     assert_eq!(level.locked, Some(V::x()));
     assert!(!Level::default().locked());
 }
+
+// One filter per continuous take. Gravity constrains two axes. No attempt
+// to derive yaw or position by integrating accelerometer measurements.
+#[derive(Default)]
+pub struct Tilt {
+    prior: Option<(u32, Pose)>,
+    gravity: Option<V>,
+    initial: Vec<V>,
+    bias: V,
+    pub updates: usize,
+}
+impl Tilt {
+    pub fn correct(
+        &mut self,
+        tick: u32,
+        spin: Option<[f32; 3]>,
+        samples: &[(u32, [i16; 6])],
+    ) -> Option<[f32; 3]> {
+        // A trailing window needs no future packets. Rotate its midpoint
+        // into the current camera frame with its own measured angular rate.
+        let mid = tick.wrapping_sub(450);
+        let measured = finish::accel(samples, mid).and_then(|a| {
+            let k = samples.partition_point(|(t, _)| (t.wrapping_sub(mid) as i32) < 0);
+            let s: Vec<_> = samples
+                .get(k.checked_sub(1)?..)?
+                .iter()
+                .take(40)
+                .map(|&(t, v)| (t, [v[3], v[4], v[5]]))
+                .collect();
+            let rot = depthlab_stereo::hybrid::rotation(&s, mid, tick)?;
+            Some(nalgebra::UnitQuaternion::from_scaled_axis(-rot) * a)
+        });
+        Some(self.adjust(tick, spin?.into(), measured).into())
+    }
+    pub fn observe(&mut self, tick: u32, pose: Option<Pose>) {
+        self.prior = pose.map(|p| (tick, p));
+    }
+    fn adjust(&mut self, tick: u32, spin: V, measured: Option<V>) -> V {
+        let Some((previous, pose)) = self.prior else {
+            return spin;
+        };
+        let dt = tick.wrapping_sub(previous);
+        if !matches!(dt,399..=401|499..=501) {
+            return spin;
+        }
+        let seconds = dt as f32 / 10000.;
+        let predicted = spin - self.bias * seconds;
+        let Some(local) = measured else {
+            return predicted;
+        };
+        let q = pose.rotation * nalgebra::UnitQuaternion::from_scaled_axis(predicted);
+        if self.gravity.is_none() {
+            if self.initial.len() == 16 {
+                self.initial.remove(0);
+            }
+            self.initial.push(q * local);
+            self.gravity = finish::gravity(&self.initial);
+            return predicted;
+        }
+        let expected = q.inverse() * self.gravity.unwrap();
+        let residual = local.cross(&expected);
+        if local.dot(&expected) < 0.97 {
+            return predicted;
+        }
+        // Limit the influence of sustained linear acceleration. Learn bias
+        // only from low residuals. Always preserve the measured turn.
+        self.updates += 1;
+        if residual.norm() < 0.08 {
+            self.bias = (self.bias - residual * (seconds * 0.045)).cap_magnitude(0.009);
+        }
+        predicted + (residual * 0.045).cap_magnitude(seconds * 0.021)
+    }
+}
+#[test]
+fn tilt_rejects_missing_frames_and_does_not_correct_yaw() {
+    let mut t = Tilt::default();
+    let mut p = Pose::identity();
+    for i in 1..=600 {
+        t.observe((i - 1) * 500, Some(p));
+        let spin = t.adjust(i * 500, V::new(0.0003, 0.0002, 0.), Some(V::y()));
+        p.rotation *= nalgebra::UnitQuaternion::from_scaled_axis(spin);
+    }
+    assert!((p.rotation * V::y() - V::y()).norm() < 0.01);
+    assert!((p.rotation.scaled_axis().y - 0.12).abs() < 0.002);
+    assert_eq!(t.adjust(400000, V::x(), Some(V::z())), V::x());
+    assert_eq!(t.correct(300000, None, &[]), None);
+}

@@ -71,6 +71,7 @@ enum FitWindow {
     RoomRetry,
     RoomSparse,
     RoomMotion,
+    RoomVisual,
 }
 // The extra Room attempt uses a larger independent sample for sparse clouds.
 fn held_out_ray(window: FitWindow, index: usize) -> bool {
@@ -387,8 +388,10 @@ impl Reference {
                 // disparity uncertainty in room_fit before returning a pose.
                 if rms > 1.1
                     || vals.min() < vals.max() * 0.00001
-                    || (matches!(window, FitWindow::Standard | FitWindow::RoomMotion)
-                        && !self.agrees(src, pose))
+                    || (matches!(
+                        window,
+                        FitWindow::Standard | FitWindow::RoomMotion | FitWindow::RoomVisual
+                    ) && !self.agrees(src, pose))
                 {
                     return None;
                 }
@@ -430,7 +433,9 @@ impl Reference {
             if inertial {
                 for i in 0..3 {
                     let w = count as f64
-                        * if matches!(window, FitWindow::RoomMotion | FitWindow::RoomSparse) {
+                        * if window == FitWindow::RoomVisual {
+                            0.55
+                        } else if matches!(window, FitWindow::RoomMotion | FitWindow::RoomSparse) {
                             0.12
                         } else {
                             0.004
@@ -440,7 +445,9 @@ impl Reference {
                 }
             }
             let weight = count as f64
-                * if matches!(window, FitWindow::RoomMotion | FitWindow::RoomSparse) {
+                * if window == FitWindow::RoomVisual {
+                    0.035
+                } else if matches!(window, FitWindow::RoomMotion | FitWindow::RoomSparse) {
                     0.002
                 } else {
                     0.00015
@@ -462,6 +469,7 @@ impl Reference {
 #[derive(Default, Clone)]
 pub struct Tracker {
     room_baseline: Option<f32>,
+    room_motion: Option<Pose>,
     atlas: natural::Atlas,
     evidence: natural::evidence::Guard,
     restarting: bool,
@@ -665,7 +673,7 @@ impl Tracker {
                 .step
                 .filter(|m| gyro_ok && m.translation.vector.norm() < prediction_limit)
                 .map_or(V::zeros(), |m| m.translation.vector * 0.85);
-            seed * Pose::new(shift, prior)
+            seed * self.room_motion.unwrap_or_else(|| Pose::new(shift, prior))
         } else {
             seed
         };
@@ -686,7 +694,9 @@ impl Tracker {
                 gyro_ok,
                 self.recovery.enabled(),
                 adaptive && points.len() < 22000,
-                if motion {
+                if motion && self.room_motion.is_some() {
+                    FitWindow::RoomVisual
+                } else if motion {
                     FitWindow::RoomMotion
                 } else {
                     FitWindow::Standard

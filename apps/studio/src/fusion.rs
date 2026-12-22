@@ -27,6 +27,7 @@ pub struct Output {
     pub frames: usize,
     pub revisions: usize,
     pub triangles: usize,
+    pub room_mesh_visible: bool,
     pub overlap: (usize, usize),
     pub withheld: usize,
     pub error: Option<String>,
@@ -72,6 +73,7 @@ impl Worker {
             let cadence = if dense { 4 } else { 2 };
             let mut next_publish = None;
             let mut published = 0;
+            let mut visible = false;
             let publish = |v: &Volume| {
                 let start = std::time::Instant::now();
                 let mesh = v.mesh(&m);
@@ -106,7 +108,11 @@ impl Worker {
                 count += 1;
                 feed.lock().unwrap().frames = count;
                 let due = if room {
-                    count <= 4 || next_publish.is_none_or(|t| std::time::Instant::now() >= t)
+                    let was_visible = visible;
+                    visible = feed.lock().unwrap().room_mesh_visible;
+                    count == 1
+                        || (visible && !was_visible)
+                        || next_publish.is_none_or(|t| std::time::Instant::now() >= t)
                 } else {
                     count.is_multiple_of(cadence) || count == 6
                 };
@@ -115,8 +121,15 @@ impl Worker {
                     publish(&map);
                     // Reserve processing time for integrating measurements as
                     // the map grows. The last revision is always flushed below.
-                    next_publish =
-                        Some(start + std::time::Duration::from_millis(70).max(start.elapsed() * 2));
+                    next_publish = Some(
+                        start
+                            + std::time::Duration::from_millis(if room && !visible {
+                                1000
+                            } else {
+                                70
+                            })
+                            .max(start.elapsed() * 2),
+                    );
                     published = count;
                 }
             }

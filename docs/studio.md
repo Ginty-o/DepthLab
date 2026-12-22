@@ -311,3 +311,7 @@ After **Recover scan** or **Reprocess**, Studio saves the standard mesh first. F
 ## E168 / If detail processing stops
 
 For automatic processing Studio can retry a failed color volume using stereo, regenerate failed stereo cache data from a complete recording, and increase spacing on a memory or viewer limit. The standard mesh stays available. Check the spacing label and the detail folder's build.log for the route and reasons. Cancel stops these attempts. No retry can create missing evidence. See [retry policy](e167.md#e168--automatic-retries).
+
+## E189 / Room tracking and point preview
+
+Room opens in **Points**. Warm colors mean nearer points. New points show the latest aligned view over accumulated coverage. **Mesh** previews the fused surface. **RGB** shows the current colored depth frame. During a loss the room map stays put and the inset shows the live view. After processing Studio opens the finished mesh. See [Room tracking](e189.md).

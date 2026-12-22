@@ -227,6 +227,7 @@ fn replay_with_stages(
         }
         let mut gyro = Vec::new();
         let mut motion = Vec::new();
+        let mut tilt = super::room::level::Tilt::default();
         let mut last = None;
         let mut zero = super::zero::Zero::default();
         let mut window = 0..usize::MAX;
@@ -239,7 +240,7 @@ fn replay_with_stages(
             if &header == b"DLFR0002" {
                 let audit = session::survey(src, limit, |_, ev| {
                     if let Event::Motion(m) = ev {
-                        if room_finish.enabled() {
+                        if project.room {
                             motion.push((m.ticks, m.axes));
                         }
                         gyro.push((m.ticks, [m.axes[3], m.axes[4], m.axes[5]]));
@@ -287,7 +288,9 @@ fn replay_with_stages(
         let mut color_clock = depthlab_usb::wifi::ColorClock::default();
         let mut supplemental =
             (project.room && zero.wifi_rate.is_some()).then(super::room::rows::Rows::prepare);
-        pairs.use_color = guarded;
+        let sync_room = project.room && zero.wifi_rate.is_some();
+        pairs.sync_room = sync_room;
+        pairs.use_color = guarded || sync_room;
         let mut file = open()?;
         let mut magic = [0; 8];
         file.read_exact(&mut magic)?;
@@ -415,6 +418,11 @@ fn replay_with_stages(
                     tracker.guided(&cloud, None, rotation)
                 } else {
                     let spin = from.and_then(|start| zero.step(&gyro, start, t));
+                    let spin = if sync_room {
+                        tilt.correct(t, spin, &motion)
+                    } else {
+                        spin
+                    };
                     if guarded {
                         let observation = depthlab_stereo::tracking::Observation {
                             tick: t,
@@ -426,7 +434,9 @@ fn replay_with_stages(
                             color: p.color.as_ref().map(|(t, y)| (*t, y.as_slice())),
                         };
                         if let Some(registration) = &mut registration {
-                            registration.register(&mut tracker, observation)
+                            let result = registration.register(&mut tracker, observation);
+                            tilt.observe(t, result.as_ref().map(|f| f.pose));
+                            result
                         } else {
                             tracker.verified(observation)
                         }
@@ -570,7 +580,7 @@ fn replay_with_stages(
             Ok(())
         };
         let mut accept = |f: Frame<'_>| -> Result<()> {
-            if cropped && f.channel == 2 && !color_clock.due(f.ticks) {
+            if !sync_room && cropped && f.channel == 2 && !color_clock.due(f.ticks) {
                 return Ok(());
             }
             if let Some(pair) = pairs.accept(f)? {
@@ -606,7 +616,7 @@ fn replay_with_stages(
                         index,
                     )?
                 } else {
-                    session::parallel_take(
+                    let report = session::parallel_take(
                         file,
                         limit,
                         |_, e| match e {
@@ -615,7 +625,11 @@ fn replay_with_stages(
                             _ => Ok(()),
                         },
                         index,
-                    )?
+                    )?;
+                    if let Some(pair) = pairs.pending.take() {
+                        process(pair, None)?;
+                    }
+                    report
                 };
                 crate::console::report!("{r:?}");
                 verify(&r)?;

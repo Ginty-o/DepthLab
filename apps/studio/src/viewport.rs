@@ -30,6 +30,7 @@ pub struct Scene {
     size: usize,
     clip: f32,
     clip_limit: f32,
+    pub room_points: bool,
     camera: Option<depthlab_stereo::View>,
     up: Option<Vec3d>,
     follow: bool,
@@ -163,6 +164,7 @@ impl Scene {
             open: vec![],
             size: 2,
             clip: clip_limit,
+            room_points: false,
             clip_limit,
             camera: None,
             up: None,
@@ -338,7 +340,7 @@ impl Scene {
             1. - p.xyz[2] / self.clip.min(8000.)
         } else if self.mode == 0 {
             // Fixed inverse-depth ramp keeps the foreground distinct as the background moves.
-            if self.clip_limit > 1000. {
+            if self.room_points || self.clip_limit > 1000. {
                 1. - p.xyz[2] / self.clip_limit
             } else if self.camera.is_some() {
                 (1. / p.xyz[2].max(1.) - 1. / 750.) / (1. / 180. - 1. / 750.)
@@ -466,7 +468,15 @@ impl Scene {
                 .as_ref()
                 .and_then(|s| s.tint(i, self.mode))
                 .or_else(|| colors.as_ref().map(|c| crate::tint::pixel(c[i])))
-                .unwrap_or_else(|| self.color(p));
+                .unwrap_or_else(|| {
+                    let mut sample = p;
+                    if self.room_points && eye.is_some() && self.mode == 0 {
+                        // In a room the camera can turn all the way around.
+                        // Depth is relative to the current view, not world Z.
+                        sample.xyz[2] = depth * self.clip_limit / 3400.;
+                    }
+                    self.color(sample)
+                });
             if let Some(s) = self.survey.as_ref().filter(|s| s.gaussian && !self.moving) {
                 splats.push(s.splat(i, pixel, depth, color, pitch));
                 continue;

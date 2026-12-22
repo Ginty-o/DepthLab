@@ -550,3 +550,7 @@ Prefer the 20 Hz full view by default. Offer 25 Hz cropped with 10 Hz live RGB o
 Use the existing centered 25 Hz crop for new wireless Room sessions. Keep the wider 20 Hz choice available. Object continues to default to 20 Hz and USB Rapid is unchanged. No faster or experimental clock requests in the UI. Room uses a 3.4 m working distance for the mesh as the user walks.
 
 For wireless Room, reserve additional depth samples to verify challenging fits. Keep a delayed image from vetoing a newer pose indefinitely. A fresh conflict still withholds geometry. Prioritize integration over republishing the entire growing mesh. Hold the map during a loss so raw depth cannot be mistaken for moved geometry. The timed walk replay still has an unresolved last turn and no verified loop closure. See [measurements](e188.md).
+
+## E189 / Room tracking and point preview
+
+Use gyro and color to propose motion on wireless Room. Confirm depth scale and overlapping measurements before publishing. Keep acceleration limited to tilt and residual gyro bias. A consistent turn does not establish position. Default Room to live points and let the operator select Mesh or RGB. [E189](e189.md) explains the range-dependent stereo check and tradeoffs.

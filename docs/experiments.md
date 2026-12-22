@@ -1062,3 +1062,7 @@ At 25 Hz cropped, 79/79 ambient and 147/147 stereo/color in a four-second superv
 ## E188 / Untethered Room walk
 
 Direct Wi-Fi logged 3,555 consecutive pairs and RGB frames. The 140.32 s mapping interval exposed sparse turns and a 40 Hz assumption in the tracking guard. Correcting the clock alone was insufficient. The final 25 Hz paced replay cut withheld positions from 337 to 162 and increased completed preview updates from 534 to 1,479. Private separate rebuild verified the same acceptance mask. See [E188](e188.md) for exclusions and mixed alignment results.
+
+## E189 / Room tracking and point preview
+
+The 623.35 s full-view walk improved from 10,060 to 11,968 placed frames. The earlier paced crop replay placed 3,461 of 3,508. Both stationary recordings passed mesh build and color review. [E189](e189.md) records a rejected three-minute loss, the revised range check and the remaining gaps. No new hardware session.

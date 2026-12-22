@@ -8,12 +8,24 @@ pub const PITCHES: &[f32] = &[15., 20., 30.];
 
 pub mod graph;
 mod overlap;
+mod visual;
+struct Anchor {
+    at: u32,
+    last: u32,
+    pose: Pose,
+    frame: visual::Frame,
+    rotation: nalgebra::UnitQuaternion<f32>,
+}
 
 pub struct Registration {
     model: Model,
     seed: Option<(Box<Tracker>, u32, usize)>,
     history: overlap::History,
     pub flat: usize,
+    anchor: Option<Anchor>,
+    pub visual_frames: usize,
+    pub visual_votes: usize,
+    pub visual_bridges: usize,
 }
 impl Registration {
     pub fn new(m: &Model) -> Self {
@@ -31,10 +43,15 @@ impl Registration {
             seed: None,
             history: Default::default(),
             flat: 0,
+            anchor: None,
+            visual_frames: 0,
+            visual_votes: 0,
+            visual_bridges: 0,
         }
     }
     /// Preserve inertial continuity, but never accept a view without depth.
     pub fn missing(&mut self, tracker: &mut Tracker, tick: u32, spin: Option<[f32; 3]>) {
+        self.anchor = None;
         self.history.step(tick, spin, tracker.evidence.clock);
         self.history.failed();
         self.seed = None;
@@ -43,7 +60,45 @@ impl Registration {
     pub fn register(&mut self, tracker: &mut Tracker, o: Observation<'_>) -> Option<Fix> {
         let clock = tracker.evidence.clock;
         self.history.step(o.tick, o.spin, clock);
-        if !has_relief(o.cloud) {
+        let frame = o
+            .color
+            .filter(|(t, _)| {
+                clock.wireless() && (t.wrapping_sub(o.tick) as i32).unsigned_abs() <= 60
+            })
+            .and_then(|(_, y)| visual::Frame::new(o.model, y, o.cloud));
+        self.visual_frames += usize::from(frame.is_some());
+        if self.anchor.as_ref().is_some_and(|a| {
+            tracker.restarting
+                || !clock.consecutive(o.tick, a.last)
+                || o.tick.wrapping_sub(a.at) > 2500
+                || o.spin.is_none()
+        }) {
+            self.anchor = None;
+        }
+        let vote = if let (Some(anchor), Some(spin)) = (&mut self.anchor, o.spin) {
+            anchor.rotation *= nalgebra::UnitQuaternion::from_scaled_axis(V::from(spin));
+            let velocity = tracker
+                .step
+                .filter(|_| anchor.at == anchor.last)
+                .map_or(V::zeros(), |s| s.translation.vector * SCALE * 0.75);
+            anchor.last = o.tick;
+            frame
+                .as_ref()
+                .and_then(|f| {
+                    anchor
+                        .frame
+                        .track(o.model, f, anchor.rotation, velocity, o.cloud)
+                })
+                .map(|mut v| {
+                    v.delta.translation.vector /= SCALE;
+                    (anchor.pose * v.delta, v)
+                })
+        } else {
+            None
+        };
+        self.visual_votes += usize::from(vote.is_some());
+        let relief = has_relief(o.cloud);
+        if !relief && vote.is_none() {
             self.flat += 1;
             self.history.failed();
             self.seed = None;
@@ -60,14 +115,26 @@ impl Registration {
         let cloud: Vec<_> = o.cloud.iter().map(|p| p / SCALE).collect();
         let observe = |t: &mut Tracker| {
             t.evidence.clock = clock;
+            if !relief {
+                t.evidence.report = Default::default();
+                t.missing(o.spin);
+                return None;
+            }
             t.room_baseline = Some(self.model.baseline as f32);
+            t.room_motion = vote
+                .as_ref()
+                .filter(|_| t.failures == 0)
+                .map(|(_, v)| v.delta);
             let result = t.verified(Observation {
+                // The object archive uses a different time and distance model.
+                color: if clock.wireless() { None } else { o.color },
                 model: &self.model,
                 points: &points,
                 cloud: &cloud,
                 ..o
             });
             t.room_baseline = None;
+            t.room_motion = None;
             result
         };
         // The first illuminated pair can contain only a fraction of the scene.
@@ -97,6 +164,12 @@ impl Registration {
             }
         } else if let Some(fix) = observe(tracker) {
             fix
+        } else if let Some((pose, v)) = &vote
+            && tracker.failures > 0
+            && !tracker.evidence.report.ambiguous
+        {
+            self.visual_bridges += 1;
+            tracker.visual_lock(&cloud, *pose, v)
         } else {
             if self
                 .history
@@ -106,6 +179,16 @@ impl Registration {
             }
             return None;
         };
+        if let Some((_, v)) = &vote {
+            tracker.evidence.report.color_links = v.links;
+        }
+        self.anchor = frame.map(|frame| Anchor {
+            at: o.tick,
+            last: o.tick,
+            pose: fix.pose,
+            frame,
+            rotation: nalgebra::UnitQuaternion::identity(),
+        });
         self.history.record(o.tick, fix.pose, &cloud);
         fix.pose.translation.vector *= SCALE;
         fix.rms *= SCALE;
@@ -113,6 +196,29 @@ impl Registration {
     }
 }
 impl Tracker {
+    fn visual_lock(&mut self, cloud: &[V], pose: Pose, motion: &visual::Motion) -> Fix {
+        let recovering = self.failures > 1;
+        // A previous take may already have a global correction. Keep
+        // references local and apply that correction exactly once.
+        let local = self.evidence.offset.inverse() * pose;
+        self.step = (!recovering).then_some(self.last.inverse() * local);
+        self.reference = Some(super::Reference::build(cloud, local, true));
+        self.last = local;
+        self.recent.clear();
+        self.recent.extend_from_slice(cloud);
+        self.tentative = None;
+        self.failures = 0;
+        self.lost = self.lost.saturating_sub(1);
+        self.accepted += 1;
+        self.bridged += 1;
+        self.evidence.break_chain();
+        self.evidence.report.recovered = recovering;
+        Fix {
+            pose,
+            support: motion.support,
+            rms: motion.rms / SCALE,
+        }
+    }
     // A thin crop is never a bootstrap or a blind return. Only continue from
     // the previous measured view with fresh gyro and an independent test.
     pub(super) fn sparse_room_step(&mut self, points: &[V], rotation: [f32; 3]) -> Option<Fix> {
@@ -229,11 +335,25 @@ pub fn observe(
     points: &[Point],
     far: f32,
 ) -> Vec<Point> {
+    let world = pose;
     pose.translation.vector /= SCALE;
     let mut preview = cache.observe(model, pose, &scaled(points), far / SCALE);
     for p in &mut preview {
         p.xyz = p.xyz.map(|x| x * SCALE);
     }
+    // Transient layer in the exact same world frame. Discard it on every
+    // refresh. It never votes in the cache or enters the exported volume.
+    let axes = model.axes.cast::<f32>();
+    let rot = axes * world.rotation.to_rotation_matrix().into_inner();
+    let offset = axes * world.translation.vector;
+    let stride = points.len().div_ceil(36000).max(1);
+    preview.extend(points.iter().step_by(stride).filter_map(|p| {
+        let q = axes.transpose() * V::from(p.xyz);
+        (q.z > 0. && q.z <= far && (0.72..=1.).contains(&p.confidence)).then(|| Point {
+            xyz: (rot * q + offset).into(),
+            ..*p
+        })
+    }));
     preview
 }
 
@@ -277,6 +397,22 @@ pub fn has_relief(cloud: &[V]) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn fresh_points_follow_pose_and_do_not_persist_unconfirmed() {
+        let m = Model::new(&depthlab_calibration::synthetic::reference()).unwrap();
+        let mut cache = Coverage::default();
+        let p = m.point(300 * crate::W + 310, 42., 0.95, 1.);
+        let pose = Pose::new(V::new(120., 0., -80.), V::new(0., 0.4, 0.));
+        for _ in 0..5 {
+            assert!(observe(&mut cache, &m, pose, &[], 3400.).is_empty());
+        }
+        let view = observe(&mut cache, &m, pose, &[p], 3400.);
+        assert_eq!(view.len(), 1);
+        let q = super::super::rectified(&m, &view)[0];
+        let actual = pose * super::super::rectified(&m, &[p])[0] + pose.translation.vector;
+        assert!((q - actual).norm() < 0.001);
+        assert!(observe(&mut cache, &m, pose, &[], 3400.).is_empty());
+    }
     #[test]
     fn complementary_samples_fill_only_empty_tracking_cells() {
         let m = Model::new(&depthlab_calibration::synthetic::reference()).unwrap();

@@ -448,3 +448,7 @@ Wi-Fi owns camera profiles, crop placement, scoped timing restoration and delive
 The Wi-Fi connection has separate camera choices for Room and Object. Setup and live capture use the same mode key, including continuations. The live delivery warning uses the rate frozen at acquisition. Saved profiles still control offline timing, independently of any current connection.
 
 The tracker consumes the nominal wireless rate separately from frame timestamps. A provisional seed inherits the same clock. Both Studio paths sample cropped RGB for poses without discarding the recorded color stream. Room can add checked odd-row measurements to empty cells and fit a weak view against its immediate predecessor, reserving one quarter of its rays for validation. The preview volume has a bounded queue, a variable publication budget and a final flush. See [E188](e188.md).
+
+## E189 / Room tracking and point preview
+
+Wireless Room now pairs by sensor time before release, tracks color patches with gyro and stereo scale, and uses bounded accelerometer tilt feedback. The visual solver works in full millimeters before the existing registration scaling. Both the live path and the standard rebuild use this estimate. Transient room points live entirely outside the mesh worker. See [E189](e189.md).

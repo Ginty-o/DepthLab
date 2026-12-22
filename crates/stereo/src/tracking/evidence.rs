@@ -37,7 +37,7 @@ pub(in crate::tracking) struct Guard {
     pub(in crate::tracking) clock: FrameClock,
     last: Option<(u32, Pose, Arc<Vec<Feature>>)>,
     atlas: color::Archive,
-    offset: Pose,
+    pub(in crate::tracking) offset: Pose,
     pub report: Assessment,
     paused: bool,
     room_gap: bool,

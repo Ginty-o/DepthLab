@@ -29,6 +29,8 @@ pub enum Source {
 #[derive(Default)]
 pub(crate) struct Pairer {
     pub(crate) use_color: bool,
+    pub(crate) sync_room: bool,
+    pub(crate) pending: Option<Pair>,
     color: Option<(u32, Vec<u8>)>,
     sides: [Option<Plane>; 2],
     count: usize,
@@ -70,6 +72,11 @@ impl Pair {
     }
 }
 
+// Observed mid-exposure offsets are 0.7 to 4 ms. The shortest supported
+// wireless Room frame interval is 40 ms.
+fn same_exposure(stereo: u32, color: u32) -> bool {
+    (color.wrapping_sub(stereo) as i32).unsigned_abs() <= 60
+}
 impl Pairer {
     fn enqueue(&mut self, tx: &mpsc::SyncSender<Pair>, pair: Pair) -> Result<()> {
         match tx.try_send(pair) {
@@ -89,6 +96,16 @@ impl Pairer {
                     .packet
                     .get(64..64 + 1920 * 1200)
                     .map(|y| (f.ticks, y.to_vec()));
+            }
+            // Wireless sends separate JPEGs, typically stereo first. Align by
+            // sensor time, never by arrival order. Hold at most one stereo pair.
+            if self.sync_room
+                && let (Some(pair), Some((tick, _))) = (&self.pending, &self.color)
+                && same_exposure(pair.left.tick, *tick)
+            {
+                let mut current = self.pending.take().unwrap();
+                current.color = self.color.take();
+                return Ok(Some(current));
             }
             return Ok(None);
         }
@@ -119,13 +136,21 @@ impl Pairer {
             self.first_tick.get_or_insert(l.tick);
             self.previous = Some((l.id, l.tick));
             self.count += 1;
-            return Ok(Some(Pair {
-                color: self.color.take(),
+            let tick = l.tick;
+            let pair = Pair {
+                color: self
+                    .color
+                    .take()
+                    .filter(|(t, _)| !self.sync_room || same_exposure(tick, *t)),
                 ordinal: self.count - 1,
                 left: self.sides[0].take().unwrap(),
                 right: self.sides[1].take().unwrap(),
                 at: Instant::now(),
-            }));
+            };
+            if self.sync_room && (pair.color.is_none() || self.pending.is_some()) {
+                return Ok(self.pending.replace(pair));
+            }
+            return Ok(Some(pair));
         }
         Ok(None)
     }
@@ -364,6 +389,7 @@ fn process(
     zero.wifi_rate = stats.lock().unwrap().wifi_rate;
     tracker.set_wireless_rate(zero.wifi_rate.map(|r| r.hz()));
     let mut gravity = super::room::level::Level::default();
+    let mut tilt = super::room::level::Tilt::default();
     let mut previous = None;
     let mut first = None;
     let mut stable = 0;
@@ -555,6 +581,11 @@ fn process(
                 tracker.guided(&cloud, None, hint)
             } else {
                 let spin = from.and_then(|t| zero.step(&gyro, t, tick));
+                let spin = if room_wifi {
+                    tilt.correct(tick, spin, &control.recent_imu())
+                } else {
+                    spin
+                };
                 estimate.used_gyro = spin.is_some();
                 if tracker.recovery == depthlab_stereo::tracking::Recovery::Guarded {
                     let observation = depthlab_stereo::tracking::Observation {
@@ -619,7 +650,7 @@ fn process(
                     if far > 0.
                         && (stable == 1
                             || accepted.is_multiple_of(if room {
-                                if backlogged { 4 } else { 2 }
+                                if backlogged { 3 } else { 1 }
                             } else if backlogged {
                                 12
                             } else {
@@ -692,7 +723,7 @@ fn process(
             && median > 0.
             && far > 0.
             && accumulated.is_none()
-            && (tracker.accepted == 0 || tracker.failures >= 3)
+            && (tracker.accepted == 0 || (!room && tracker.failures >= 3))
         {
             accumulated = Some(pts.clone());
             status = if tracker.accepted == 0 {
@@ -832,6 +863,9 @@ fn process(
                 backlogged || at.elapsed() > Duration::from_millis(50),
             );
         }
+        if room_wifi {
+            tilt.observe(tick, pose);
+        }
         if room && !gravity.locked() {
             gravity.observe(tick, pose, &control.recent_imu());
         }
@@ -969,7 +1003,14 @@ fn process(
         map
     });
     if let Some(r) = &registration {
-        crate::console::report!("Room insufficient relief {}", r.flat);
+        crate::console::report!("Room tilt updates {}", tilt.updates);
+        crate::console::report!(
+            "Room insufficient relief {} synchronized RGB {} motion votes {} independent bridges {}",
+            r.flat,
+            r.visual_frames,
+            r.visual_votes,
+            r.visual_bridges
+        );
     }
     let integrated = prefix.and_then(super::warm_standard::Worker::finish);
     let cache = warm
@@ -1082,8 +1123,11 @@ fn run(
     let worker = thread::spawn(move || {
         process(&base, rx, worker_stats, ready, control, true, true).map_err(|e| e.to_string())
     });
+    let sync_room = wireless && stats.lock().unwrap().room;
     let mut p = Pairer {
-        use_color: stats.lock().unwrap().recovery == depthlab_stereo::tracking::Recovery::Guarded,
+        sync_room,
+        use_color: sync_room
+            || stats.lock().unwrap().recovery == depthlab_stereo::tracking::Recovery::Guarded,
         rate: if !wireless
             && matches!(
                 source,
@@ -1110,16 +1154,19 @@ fn run(
         if f.channel == 2 {
             color_received += 1;
             if wireless && profile.cropped() && !color_clock.due(f.ticks) {
-                return Ok(());
-            }
-            monitor.color(f.ticks, f.packet);
-            if let Ok(mut s) = stats.try_lock() {
-                s.rgb.camera(f.ticks, f.packet);
-            }
-            if show_sensors {
-                let data = super::sensors::Sample::texture(f.packet);
+                if !sync_room {
+                    return Ok(());
+                }
+            } else {
+                monitor.color(f.ticks, f.packet);
                 if let Ok(mut s) = stats.try_lock() {
-                    s.sensor_frames[2] = data;
+                    s.rgb.camera(f.ticks, f.packet);
+                }
+                if show_sensors {
+                    let data = super::sensors::Sample::texture(f.packet);
+                    if let Ok(mut s) = stats.try_lock() {
+                        s.sensor_frames[2] = data;
+                    }
                 }
             }
         }
@@ -1308,6 +1355,15 @@ fn run(
         }
         Ok(())
     })();
+    let tail: Result<()> = if let Some(pair) = p.pending.take() {
+        if complete {
+            tx.send(pair).map_err(|_| "GPU worker stopped".into())
+        } else {
+            p.enqueue(&tx, pair)
+        }
+    } else {
+        Ok(())
+    };
     drop(tx);
     {
         let mut state = stats.lock().unwrap();
@@ -1323,6 +1379,7 @@ fn run(
         job.join().map_err(|_| "revisit worker panic")?;
     }
     acquired?;
+    tail?;
     processed.map_err(|_| "GPU worker panic")??;
     let s = stats.lock().unwrap();
     let state = if complete {
@@ -2343,8 +2400,9 @@ impl Live {
             }
             Ok(result)
         });
+        let use_fused = !stats.lock().unwrap().room;
         Self {
-            use_fused: true,
+            use_fused,
             rgb: false,
             lift: true,
             leveled: true,
@@ -2738,6 +2796,7 @@ impl Live {
         }
         let (scene, err, fine, cached) = {
             let mut f = feed.lock().unwrap();
+            f.room_mesh_visible = self.use_fused && !self.rgb;
             (f.surface.take(), f.error.clone(), f.fine.clone(), f.cached)
         };
         if let Some(surface) = scene {
@@ -2819,8 +2878,19 @@ impl Live {
             if !building && (active || self.rgb_cloud.is_some()){
                 ui.horizontal(|ui|{
                     let old=self.rgb;
-                    ui.selectable_value(&mut self.rgb,false,"Map").on_hover_text("Accumulated surface and tracking");
-                    ui.selectable_value(&mut self.rgb,true,"RGB depth").on_hover_text("Current depth points with synchronized camera colors. Mapping continues in the background.");
+                    if room_view {
+                        if ui.selectable_label(!self.rgb && !self.use_fused,"Points").on_hover_text("Live depth points over accumulated room coverage").clicked(){
+                            self.use_fused=false;
+                            self.rgb=false;
+                        }
+                        if ui.selectable_label(!self.rgb && self.use_fused,"Mesh").on_hover_text("Show the fused surface as it updates").clicked(){
+                            self.use_fused=true;
+                            self.rgb=false;
+                        }
+                    } else {
+                        ui.selectable_value(&mut self.rgb,false,"Map").on_hover_text("Accumulated surface and tracking");
+                    }
+                    ui.selectable_value(&mut self.rgb,true,if room_view{"RGB"}else{"RGB depth"}).on_hover_text("Current depth points with synchronized camera colors. Mapping continues in the background.");
                     if self.rgb!=old{
                         self.stats.lock().unwrap().rgb.enable(self.rgb);
                         self.rgb_last=None;
@@ -2835,6 +2905,13 @@ impl Live {
                 }
                 let (room,far,hint) = {let s=self.stats.lock().unwrap(); (s.room,s.far,s.range_hint)};
                 if room {
+                    if !self.rgb {
+                        if self.use_fused && self.fused.is_none() {
+                            ui.small("Showing points until the first mesh is ready.");
+                        } else if !self.use_fused {
+                            ui.small("Live points over the room map. Warm colors are closer.");
+                        }
+                    }
                     ui.add_enabled(up.is_some(),Checkbox::new(&mut self.leveled,"Gravity")).on_hover_text("Level the map and RGB depth using the scanner IMU.").on_disabled_hover_text("Hold steady briefly while tracking to establish vertical.");
                 }
                 if room && far==super::room::EXTENDED {
@@ -2861,7 +2938,7 @@ impl Live {
                 ui.vertical(|ui| {
                     ui.strong(if track.valid {
                         "Scanner view"
-                    } else if room_view && self.use_fused && self.fused.is_some() && !self.rgb && !building && !final_mesh {
+                    } else if room_view && track.locked>0 && !self.rgb && !building && !final_mesh {
                         "Map held / live depth below"
                     } else {
                         "Tracking interrupted"
@@ -2887,7 +2964,7 @@ impl Live {
                     }
                     let summary=self.stats.lock().unwrap().quality.clone();
                     if !summary.is_empty(){ui.colored_label(super::MUTED,summary);}
-                    if !self.rgb && self.fused.is_some(){ui.checkbox(&mut self.use_fused,"Show live surface");}
+                    if !room_view && !self.rgb && self.fused.is_some(){ui.checkbox(&mut self.use_fused,"Show live surface");}
                     if active && !building && cached>0 {
                         ui.small(format!("{cached} depth maps prepared")).on_hover_text("Finish rechecks each pair and its calibration before using this work.");
                     }
@@ -2990,6 +3067,7 @@ impl Live {
             &mut self.scene
         } {
             if instant {scene.show_bright_rgb(self.lift);}
+            scene.room_points = room_view && !instant && !show_mesh && !final_mesh;
             if !final_mesh{
                 scene.set_up(if !self.leveled{None}else if instant{self.rgb_up}else{up});
             }
@@ -3168,6 +3246,39 @@ mod tests {
                 assert_eq!(p.gaps, usize::from(i >= 3));
             }
         }
+    }
+    #[test]
+    fn room_sync_handles_reordering_rollover_and_missing_color() {
+        let packet = vec![0; 64 + 1920 * 1200];
+        let mut p = Pairer {
+            sync_room: true,
+            use_color: true,
+            ..Default::default()
+        };
+        let mut push = |channel, id, ticks| {
+            p.accept(Frame {
+                channel,
+                id,
+                ticks,
+                packet: &packet,
+            })
+            .unwrap()
+        };
+        let t = u32::MAX - 10;
+        assert!(push(0, 1, t).is_none() && push(1, 1, t).is_none());
+        let first = push(2, 55, 29).unwrap();
+        assert_eq!(first.color.unwrap().0, 29);
+        assert!(push(2, 56, 509).is_none());
+        assert!(push(0, 2, 489).is_none());
+        assert_eq!(push(1, 2, 489).unwrap().color.unwrap().0, 509);
+        assert!(push(0, 3, 989).is_none() && push(1, 3, 989).is_none());
+        assert!(push(0, 4, 1489).is_none());
+        let expired = push(1, 4, 1489).unwrap();
+        assert!(expired.color.is_none());
+        assert_eq!(expired.left.id, 3);
+        assert!(push(2, 57, 1029).is_none());
+        assert_eq!(push(2, 58, 1529).unwrap().left.id, 4);
+        assert!(p.pending.is_none());
     }
     #[test]
     fn pairing_requires_id_and_tick() {
