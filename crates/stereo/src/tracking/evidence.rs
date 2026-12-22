@@ -34,6 +34,7 @@ pub struct Assessment {
 }
 #[derive(Clone, Default)]
 pub(in crate::tracking) struct Guard {
+    pub(in crate::tracking) clock: FrameClock,
     last: Option<(u32, Pose, Arc<Vec<Feature>>)>,
     atlas: color::Archive,
     offset: Pose,
@@ -140,7 +141,24 @@ fn gyro_conflict(radians: Option<f32>) -> bool {
     radians.is_some_and(|v| !v.is_finite() || v > 0.014)
 }
 
+/// A sensor tick is 100 us. Use the declared capture profile. A dropped
+/// USB pair and an ordinary 20 Hz Wi-Fi interval are both 500 ticks.
+#[derive(Clone, Copy, Default)]
+pub(in crate::tracking) struct FrameClock(Option<u32>);
+impl FrameClock {
+    pub(in crate::tracking) fn wireless(self) -> bool {
+        self.0.is_some()
+    }
+    pub(in crate::tracking) fn consecutive(self, now: u32, old: u32) -> bool {
+        let hz = u64::from(self.0.unwrap_or(40));
+        (u64::from(now.wrapping_sub(old)) * hz).abs_diff(10000) <= hz
+    }
+}
 impl Tracker {
+    /// Set from the session header before the first frame of each take.
+    pub fn set_wireless_rate(&mut self, hz: Option<u32>) {
+        self.evidence.clock = FrameClock(hz);
+    }
     pub fn assessment(&self) -> Assessment {
         self.evidence.report
     }
@@ -159,10 +177,13 @@ impl Tracker {
             self.evidence.last = None;
             // A lost local tracker may resume from distinct archived color
             // views, with independent depth and inertial checks.
-            let Decision::Verified(world) =
-                self.evidence
-                    .atlas
-                    .check(&o, Pose::identity(), &mut result, true)?
+            let Decision::Verified(world) = self.evidence.atlas.check(
+                &o,
+                Pose::identity(),
+                &mut result,
+                true,
+                self.evidence.clock,
+            )?
             else {
                 return None;
             };
@@ -194,7 +215,7 @@ impl Tracker {
         let f = corners(&o.images.0, o.cloud, false);
         let mut speed = 0.;
         if let Some((tick, old, prior)) = &g.last
-            && o.tick.wrapping_sub(*tick).abs_diff(250) <= 1
+            && g.clock.consecutive(o.tick, *tick)
         {
             let delta = old.inverse() * fix.pose;
             speed = delta.translation.vector.norm();
@@ -212,19 +233,24 @@ impl Tracker {
             Decision::Unknown
         } else {
             g.atlas
-                .check(&o, proposed, &mut result, false)
+                .check(&o, proposed, &mut result, false, g.clock)
                 .unwrap_or_default()
         };
         let mut applied = Pose::identity();
         let inconsistent = gyro_conflict(result.gyro_error);
         let uncertain = g.sliding(&mut result, speed);
-        if interrupted && !result.recovered && g.atlas.established() {
+        // In wireless Room captures a delayed JPEG is useful for checking
+        // overlap, but cannot unpause the current pose. Do not latch a
+        // transient gyro rejection until an unavailable same-frame JPEG.
+        // Conflicting positions still pause. Every rejected frame stays out.
+        let wireless_room = self.room_baseline.is_some() && g.clock.wireless();
+        if interrupted && !result.recovered && g.atlas.established() && !wireless_room {
             if !g.paused {
                 g.room_gap = true;
             }
             g.paused = true;
         }
-        if inconsistent || matches!(decision, Decision::Unresolved) {
+        if (inconsistent && !wireless_room) || matches!(decision, Decision::Unresolved) {
             g.paused = true;
             g.room_gap = false;
             result.ambiguous = matches!(decision, Decision::Unresolved);
@@ -245,10 +271,8 @@ impl Tracker {
             // Limit the incremental color correction on a continuous lock.
             // Measured stereo motion and verified recovery remain independent.
             let w = if self.room_baseline.is_some()
-                && !g.paused
-                && !interrupted
-                && !uncertain
-                && !result.underconstrained
+                && (g.clock.wireless()
+                    || (!g.paused && !interrupted && !uncertain && !result.underconstrained))
             {
                 let camera = proposed.translation.vector;
                 let excursion = (transform(d, camera) - camera).norm().max(shift.norm());
@@ -267,7 +291,8 @@ impl Tracker {
             g.paused = false;
             g.room_gap = false;
         }
-        result.held = g.paused || (uncertain && result.color_links == 0);
+        result.held =
+            g.paused || inconsistent || (uncertain && (wireless_room || result.color_links == 0));
         result.recovered |= g.uncertain && !result.held;
         g.uncertain = result.held;
         result.correction = g.offset.translation.vector;
@@ -284,6 +309,20 @@ impl Tracker {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn adjacent_frames_use_the_declared_rate_even_at_rollover() {
+        let before = u32::MAX - 60;
+        for (hz, ticks) in [(40, 250), (25, 400), (20, 500), (30, 333)] {
+            let mut tracker = Tracker::default();
+            tracker.set_wireless_rate((hz != 40).then_some(hz));
+            let c = tracker.evidence.clock;
+            assert!(c.consecutive(before.wrapping_add(ticks), before));
+            assert!(c.consecutive(before.wrapping_add(ticks + 1), before));
+            assert!(!c.consecutive(before.wrapping_add(2 * ticks), before));
+            assert!(!c.consecutive(before, before));
+        }
+        assert!(!FrameClock::default().consecutive(500, 0));
+    }
     #[test]
     fn flat_surface_slides_need_motion_or_consistent_disagreement() {
         let mut g = Guard::default();

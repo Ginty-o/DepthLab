@@ -544,3 +544,9 @@ Keep the saved direct AP and a private two-port route separate. Report radio qua
 ## E187 / Wi-Fi camera profiles
 
 Prefer the 20 Hz full view by default. Offer 25 Hz cropped with 10 Hz live RGB on the PC. Keep the delivered JPEGs. Keep 30 and 40 Hz requests diagnostic because sustained stereo and RGB delivery failed in short tests. No automatic rate switching while illuminated. See [E187](e187.md).
+
+## E188 / Room at 25 fps
+
+Use the existing centered 25 Hz crop for new wireless Room sessions. Keep the wider 20 Hz choice available. Object continues to default to 20 Hz and USB Rapid is unchanged. No faster or experimental clock requests in the UI. Room uses a 3.4 m working distance for the mesh as the user walks.
+
+For wireless Room, reserve additional depth samples to verify challenging fits. Keep a delayed image from vetoing a newer pose indefinitely. A fresh conflict still withholds geometry. Prioritize integration over republishing the entire growing mesh. Hold the map during a loss so raw depth cannot be mistaken for moved geometry. The timed walk replay still has an unresolved last turn and no verified loop closure. See [measurements](e188.md).

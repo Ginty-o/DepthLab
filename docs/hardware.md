@@ -135,3 +135,7 @@ Home connection cue ca.pcm and green indicator heartbeat acknowledged over USB a
 ## E187 / Wi-Fi camera profiles
 
 On 1.71 over direct Wi-Fi, mode 1 delivered a centered 1280 x 1024 crop in each stereo eye. A 40,000 microsecond period before start delivered 25 Hz. With both cameras on, selector 16 period 100,000 slowed both streams to 10 Hz. There is no confirmed independent cap. Supervised lit trial acknowledged both off commands, verified the dark tail and restored timing. End state idle USB. See [E187](e187.md).
+
+## E188 / Room at 25 fps
+
+A supervised untethered Room walk on direct Wi-Fi ran with IR and white fill. Studio acknowledged shutdown and published a complete recording. Both streams delivered 3,555 consecutive images at 25 Hz (one stereo image holds both eyes). Live preview used 1,422 RGB frames. The PC sampled 79 to 92 percent Wi-Fi signal during the walk. See [the room walk](e188.md).

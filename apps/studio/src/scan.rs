@@ -249,6 +249,7 @@ fn replay_with_stages(
                 verify(&audit)?;
                 zero.wifi_rate = (audit.link == Some(session::Link::WirelessScan))
                     .then_some(audit.wifi_profile.rate());
+                tracker.set_wireless_rate(zero.wifi_rate.map(|r| r.hz()));
                 received += audit.frames[1];
                 missing += audit.missing[0];
                 if audit.link.is_some_and(session::Link::rapid) {
@@ -282,6 +283,10 @@ fn replay_with_stages(
         let mut pairs = super::live::Pairer::default();
         let guarded = project.recovery == depthlab_stereo::tracking::Recovery::Guarded;
         pairs.rate = zero.rate();
+        let cropped = zero.wifi_rate == Some(depthlab_usb::wifi::Rate::Hz25);
+        let mut color_clock = depthlab_usb::wifi::ColorClock::default();
+        let mut supplemental =
+            (project.room && zero.wifi_rate.is_some()).then(super::room::rows::Rows::prepare);
         pairs.use_color = guarded;
         let mut file = open()?;
         let mut magic = [0; 8];
@@ -375,6 +380,9 @@ fn replay_with_stages(
             } else {
                 gpu.borrowed(&model, &planes)?
             };
+            if let Some(rows) = &mut supplemental {
+                rows.sample(&model, &planes, &mut pts);
+            }
             if live_depth && !guided && (2500..4000).contains(&pts.len()) {
                 let more = gpu.borrowed(&model, &planes)?;
                 if agrees(&model, &pts, &more) {
@@ -385,7 +393,9 @@ fn replay_with_stages(
                 tracker.exposure_change();
             }
             let mut row = "weak,0,,,,,,,,".to_string();
-            if pts.len() >= 4000 {
+            if pts.len() >= 4000
+                || (supplemental.is_some() && tracker.accepted > 0 && pts.len() >= 2500)
+            {
                 let cloud = rectified(&model, &pts);
                 let t = p.left.tick;
                 let from = last.replace(t);
@@ -544,6 +554,8 @@ fn replay_with_stages(
                         let spin = last.and_then(|t| zero.step(&gyro, t, p.left.tick));
                         if tracker.recovery.enabled() && live_depth && pts.len() >= 2500 {
                             tracker.sparse_hint(&rectified(&model, &pts), spin);
+                        } else if let Some(r) = &mut registration {
+                            r.missing(&mut tracker, p.left.tick, spin);
                         } else {
                             tracker.missing(spin);
                         }
@@ -558,6 +570,9 @@ fn replay_with_stages(
             Ok(())
         };
         let mut accept = |f: Frame<'_>| -> Result<()> {
+            if cropped && f.channel == 2 && !color_clock.due(f.ticks) {
+                return Ok(());
+            }
             if let Some(pair) = pairs.accept(f)? {
                 process(pair, None)?;
             }

@@ -1,8 +1,10 @@
 # DepthLab Studio · Acquisition and review
 
-## E187 / Wi-Fi scanning
+## E188 / Wi-Fi scanning
 
-Use Home > Scanner connection > Direct Wi-Fi > Join scanner Wi-Fi, or specify a private router endpoint. In project setup choose Full view (20 fps, default) or Center crop (25 fps, narrower stereo view and 10 fps color preview). Both retain every delivered color image. USB Rapid stays at 40 fps. See [profile performance and limitations](e187.md). Keep the operator within reach to power off if shutdown is unconfirmed. See [wireless setup, warnings and validation](e186.md).
+Use Home > Scanner connection > Direct Wi-Fi > Join scanner Wi-Fi, or specify a private router endpoint. On a new wireless connection, Room defaults to Center crop (25 fps, 10 fps live color), and Object defaults to Full view (20 fps). You can change either independently during setup. A changed camera choice clears the ready check. Keep a corner or furniture centered in the narrower Room view. Both retain every delivered color image. USB Rapid stays at 40 fps. See [profile performance and limitations](e187.md). Keep the operator within reach to power off if shutdown is unconfirmed. See [wireless setup, warnings and validation](e186.md).
+
+Room keeps the last measured surface on screen while alignment is uncertain. The inset shows incoming depth. Slow down and return to a familiar corner. See [the walk and replay comparison](e188.md).
 
 ## E185 / Room views and illumination
 

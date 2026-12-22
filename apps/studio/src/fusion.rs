@@ -70,6 +70,8 @@ impl Worker {
             });
             let mut count: usize = 0;
             let cadence = if dense { 4 } else { 2 };
+            let mut next_publish = None;
+            let mut published = 0;
             let publish = |v: &Volume| {
                 let start = std::time::Instant::now();
                 let mesh = v.mesh(&m);
@@ -103,11 +105,22 @@ impl Worker {
                 feed.lock().unwrap().compute += start.elapsed();
                 count += 1;
                 feed.lock().unwrap().frames = count;
-                if count.is_multiple_of(cadence) || count == 6 {
+                let due = if room {
+                    count <= 4 || next_publish.is_none_or(|t| std::time::Instant::now() >= t)
+                } else {
+                    count.is_multiple_of(cadence) || count == 6
+                };
+                if due {
+                    let start = std::time::Instant::now();
                     publish(&map);
+                    // Reserve processing time for integrating measurements as
+                    // the map grows. The last revision is always flushed below.
+                    next_publish =
+                        Some(start + std::time::Duration::from_millis(70).max(start.elapsed() * 2));
+                    published = count;
                 }
             }
-            if count > 0 && !count.is_multiple_of(cadence) {
+            if count > published {
                 publish(&map);
             }
             Some(map)

@@ -440,7 +440,7 @@ impl Studio {
                 ui.label(RichText::new(self.setup.heading()).strong().size(26.));
                 if let Some(link)=&self.home.connection{
                     link.status(ui);
-                    if link.route.is_some(){link.scan_settings(ui);}
+                    if link.route.is_some() && link.scan_settings(ui,self.setup.mode==3){self.ready=false;}
                 }else{
                     ui.colored_label(MUTED,"USB   /   Infrared depth and white fill   /   Continuous capture");
                     ui.small("For Wi-Fi, choose Scanner connection on Home before starting.");

@@ -69,7 +69,18 @@ fn constraint(normals: &[V]) -> (f32, usize) {
 enum FitWindow {
     Standard,
     RoomRetry,
+    RoomSparse,
+    RoomMotion,
 }
+// The extra Room attempt uses a larger independent sample for sparse clouds.
+fn held_out_ray(window: FitWindow, index: usize) -> bool {
+    if window == FitWindow::RoomSparse {
+        index % 4 == 2
+    } else {
+        index % 17 == 8
+    }
+}
+
 #[derive(Clone)]
 struct Reference {
     center: V,
@@ -286,7 +297,7 @@ impl Reference {
             if (pair[1].x / pair[1].z - pair[0].x / pair[0].z) * 660. > 12. {
                 for (p, dir) in [(pair[0], 1isize), (pair[1], -1)] {
                     // A validation ray must not be a silhouette constraint either.
-                    if robust && (idx + usize::from(dir < 0)) % 17 == 8 {
+                    if robust && held_out_ray(window, idx + usize::from(dir < 0)) {
                         continue;
                     }
                     if p.z < 420. && project(p).is_some_and(|j| (24..W - 24).contains(&(j % W))) {
@@ -302,13 +313,13 @@ impl Reference {
             let mut count = 0;
             let gate = if iter < 4 {
                 10.
-            } else if iter >= 7 && window == FitWindow::RoomRetry {
+            } else if iter >= 7 && matches!(window, FitWindow::RoomRetry | FitWindow::RoomSparse) {
                 2.1
             } else {
                 3.
             };
             // For sparse views retain the same disjoint validation rays (8 mod 17).
-            let stride = if inertial && src.len() < 9000 {
+            let stride = if window == FitWindow::RoomSparse || (inertial && src.len() < 9000) {
                 1
             } else if inertial && src.len() < 22000 {
                 3
@@ -318,7 +329,7 @@ impl Reference {
                 17
             };
             for (k, &s) in src.iter().step_by(stride).enumerate() {
-                if stride != 17 && (k * stride) % 17 == 8 {
+                if stride != 17 && held_out_ray(window, k * stride) {
                     continue;
                 }
                 let p = pose * s + pose.translation.vector;
@@ -376,7 +387,8 @@ impl Reference {
                 // disparity uncertainty in room_fit before returning a pose.
                 if rms > 1.1
                     || vals.min() < vals.max() * 0.00001
-                    || (window == FitWindow::Standard && !self.agrees(src, pose))
+                    || (matches!(window, FitWindow::Standard | FitWindow::RoomMotion)
+                        && !self.agrees(src, pose))
                 {
                     return None;
                 }
@@ -417,12 +429,22 @@ impl Reference {
             let pull = SVector::<f32, 6>::new(a.x, a.y, a.z, t.x, t.y, t.z).cast::<f64>();
             if inertial {
                 for i in 0..3 {
-                    let w = count as f64 * 0.004;
+                    let w = count as f64
+                        * if matches!(window, FitWindow::RoomMotion | FitWindow::RoomSparse) {
+                            0.12
+                        } else {
+                            0.004
+                        };
                     h[(i, i)] += w;
                     rhs[i] += w * pull[i];
                 }
             }
-            let weight = count as f64 * 0.00015;
+            let weight = count as f64
+                * if matches!(window, FitWindow::RoomMotion | FitWindow::RoomSparse) {
+                    0.002
+                } else {
+                    0.00015
+                };
             rhs += pull * weight;
             h += SMatrix::identity() * weight;
             let x = h.cholesky()?.solve(&rhs).cast::<f32>();
@@ -572,7 +594,11 @@ impl Tracker {
     ) -> Option<Fix> {
         self.tentative = None;
         let fix = if points.len() < 4000 {
-            None
+            if inertial && self.room_baseline.is_some() && self.evidence.clock.wireless() {
+                self.sparse_room_step(points, rotation)
+            } else {
+                None
+            }
         } else {
             self.solve(points, model, rotation, inertial)
         };
@@ -643,21 +669,28 @@ impl Tracker {
         } else {
             seed
         };
+        let motion = gyro_ok && self.room_baseline.is_some() && self.evidence.clock.wireless();
         let bounded = |(p, _, _): &(Pose, usize, f32)| {
             let change = seed.inverse() * p;
-            change.translation.vector.norm() <= 14.
+            (!motion || (change.rotation.scaled_axis() - prior).norm() < 0.014)
+                && change.translation.vector.norm() <= 14.
                 && (change.rotation.angle() <= 0.06
                     || (adaptive
                         && gyro_ok
                         && (change.rotation.scaled_axis() - prior).norm() < 0.015))
         };
         let fit = r
-            .fit(
+            .fit_window(
                 points,
                 guess,
                 gyro_ok,
                 self.recovery.enabled(),
                 adaptive && points.len() < 22000,
+                if motion {
+                    FitWindow::RoomMotion
+                } else {
+                    FitWindow::Standard
+                },
             )
             .filter(bounded)
             .or_else(|| {
@@ -694,6 +727,16 @@ impl Tracker {
         if fit.is_none() && gyro_ok && !self.recent.is_empty() {
             let last = Reference::build(&self.recent, self.last, true);
             let init = seed.inverse() * guess;
+            if let Some(baseline) = self.room_baseline
+                && self.evidence.clock.wireless()
+                && let Some((delta, support, rms)) = last.sparse_room_fit(points, init, baseline)
+                && delta.translation.vector.norm() < 14.
+            {
+                let pose = self.last * delta;
+                self.reference = Some(Reference::build(points, pose, true));
+                self.bridged += 1;
+                return Some(Fix { pose, support, rms });
+            }
             if let Some((delta, support, rms)) =
                 last.fit(points, init, true, self.recovery.enabled(), adaptive)
             {
@@ -759,7 +802,13 @@ impl Tracker {
                 return None;
             }
             let guess = seed * Pose::new(shift, rot.scaled_axis());
-            let (p, n, e) = r.fit(points, guess, true, true, true)?;
+            let (p, n, e) = r.fit(points, guess, true, true, true).or_else(|| {
+                if self.evidence.clock.wireless() {
+                    r.sparse_room_fit(points, guess, self.room_baseline?)
+                } else {
+                    None
+                }
+            })?;
             let correction = guess.inverse() * p;
             if correction.rotation.angle() > 0.025
                 || correction.translation.vector.norm() > 8.

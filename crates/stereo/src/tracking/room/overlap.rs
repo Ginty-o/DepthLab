@@ -1,5 +1,6 @@
 //! Room-only re-entry after a short featureless interval. Never integrate a
 //! single-plane observation or use a gyro prediction as a depth measurement.
+use super::super::natural::evidence::FrameClock;
 use super::super::{H, N, Pose, V, W, project};
 use nalgebra::UnitQuaternion;
 use std::collections::VecDeque;
@@ -57,16 +58,15 @@ pub(super) struct History {
     votes: u8,
 }
 impl History {
-    pub(super) fn step(&mut self, tick: u32, spin: Option<[f32; 3]>) {
-        self.heading = if tick.wrapping_sub(self.prior).abs_diff(250) <= 1
-            && tick.wrapping_sub(self.last) <= 40000
-        {
-            self.heading
-                .zip(spin)
-                .map(|(q, s)| q * UnitQuaternion::from_scaled_axis(V::from(s)))
-        } else {
-            None
-        };
+    pub(super) fn step(&mut self, tick: u32, spin: Option<[f32; 3]>, clock: FrameClock) {
+        self.heading =
+            if clock.consecutive(tick, self.prior) && tick.wrapping_sub(self.last) <= 40000 {
+                self.heading
+                    .zip(spin)
+                    .map(|(q, s)| q * UnitQuaternion::from_scaled_axis(V::from(s)))
+            } else {
+                None
+            };
         self.prior = tick;
     }
     pub(super) fn failed(&mut self) {
@@ -143,18 +143,18 @@ mod tests {
         h.record(0, second, &other);
         assert_eq!(h.anchors.len(), 2);
         for k in 1..=3 {
-            h.step(k * 250, Some([0.; 3]));
+            h.step(k * 250, Some([0.; 3]), FrameClock::default());
             assert_eq!(h.verify(k * 250, Some(pose), &frame), k == 3);
         }
         assert!(!h.verify(750, Some(Pose::translation(0., 0., 10.)), &frame));
-        h.step(1000, None);
+        h.step(1000, None, FrameClock::default());
         assert!(!h.verify(1000, Some(pose), &frame));
         assert!(h.heading.is_none());
         h.record(1000, pose, &frame);
-        h.step(1500, Some([0.; 3]));
+        h.step(1500, Some([0.; 3]), FrameClock::default());
         assert!(h.heading.is_none());
         h.record(1500, pose, &frame);
-        h.step(1750, Some([0., 0., 0.1]));
+        h.step(1750, Some([0., 0., 0.1]), FrameClock::default());
         assert!(!h.verify(1750, Some(pose), &frame));
         assert_eq!(h.votes, 0);
     }

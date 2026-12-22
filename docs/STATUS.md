@@ -1,6 +1,10 @@
 # Handoff · 2026-12-22
 
-## Current handoff - E187
+## Current handoff - E188
+
+[Wi-Fi Room walk and tracking replay](e188.md). Room defaults to 25 Hz crop, Object to 20 Hz full. Both choices remain available. Owner walked about half the room on direct Wi-Fi. The original capture ended idle. No further hardware test active. The updated Studio release is installed in place. Private W25 remains unchanged. Paced replay tracked 3,346/3,508 instead of 3,171 and published 1,479 surfaces instead of 534 in 140.32 s. Last 2.32 s still unplaced. No verified full loop. Investigate delayed RGB returns and verify a fresh repeat before drawing conclusions about room dimensions.
+
+## Previous handoff - E187
 
 [Camera profile results](e187.md). Default full view 20 Hz and optional 25 Hz crop with 10 Hz live color. Saved RGB stays at the delivered rate. On the direct AP the stationary trial passed at 25 Hz. The 40 Hz target remains unmet. The owner skipped physical motion. Do not infer motion or routed performance from synthetic replay. No active device test pending. Returned to wired channel 0, idle. Next useful investigation is camera-side scheduling, alongside pose stability at the initial exposure change.
 

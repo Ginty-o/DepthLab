@@ -13,6 +13,7 @@ pub struct Registration {
     model: Model,
     seed: Option<(Box<Tracker>, u32, usize)>,
     history: overlap::History,
+    pub flat: usize,
 }
 impl Registration {
     pub fn new(m: &Model) -> Self {
@@ -29,11 +30,21 @@ impl Registration {
             },
             seed: None,
             history: Default::default(),
+            flat: 0,
         }
     }
+    /// Preserve inertial continuity, but never accept a view without depth.
+    pub fn missing(&mut self, tracker: &mut Tracker, tick: u32, spin: Option<[f32; 3]>) {
+        self.history.step(tick, spin, tracker.evidence.clock);
+        self.history.failed();
+        self.seed = None;
+        tracker.missing(spin);
+    }
     pub fn register(&mut self, tracker: &mut Tracker, o: Observation<'_>) -> Option<Fix> {
-        self.history.step(o.tick, o.spin);
+        let clock = tracker.evidence.clock;
+        self.history.step(o.tick, o.spin, clock);
         if !has_relief(o.cloud) {
+            self.flat += 1;
             self.history.failed();
             self.seed = None;
             tracker.evidence.report = super::Assessment {
@@ -48,6 +59,7 @@ impl Registration {
         let points = scaled(o.points);
         let cloud: Vec<_> = o.cloud.iter().map(|p| p / SCALE).collect();
         let observe = |t: &mut Tracker| {
+            t.evidence.clock = clock;
             t.room_baseline = Some(self.model.baseline as f32);
             let result = t.verified(Observation {
                 model: &self.model,
@@ -63,8 +75,8 @@ impl Registration {
         // must register before any pose, surface or history reaches the map.
         let mut fix = if tracker.accepted == 0 {
             let confirm = self.seed.take().and_then(|(mut seed, tick, n)| {
-                let dt = o.tick.wrapping_sub(tick);
-                if !(1..=500).contains(&dt) || n.max(points.len()) > 2 * n.min(points.len()) {
+                if !clock.consecutive(o.tick, tick) || n.max(points.len()) > 2 * n.min(points.len())
+                {
                     return None;
                 }
                 let fix = observe(&mut seed)?;
@@ -100,6 +112,28 @@ impl Registration {
         Some(fix)
     }
 }
+impl Tracker {
+    // A thin crop is never a bootstrap or a blind return. Only continue from
+    // the previous measured view with fresh gyro and an independent test.
+    pub(super) fn sparse_room_step(&mut self, points: &[V], rotation: [f32; 3]) -> Option<Fix> {
+        if self.failures != 0
+            || self.restarting
+            || self.recent.is_empty()
+            || V::from(rotation).norm() > 0.065
+        {
+            return None;
+        }
+        let seed = Pose::new(self.step?.translation.vector * 0.85, rotation.into());
+        let r = super::Reference::build(&self.recent, self.last, true);
+        let (delta, support, rms) = r.sparse_room_fit(points, seed, self.room_baseline?)?;
+        if delta.translation.vector.norm() > 9. {
+            return None;
+        }
+        let pose = self.last * delta;
+        self.bridged += 1;
+        Some(Fix { pose, support, rms })
+    }
+}
 impl super::Reference {
     pub(super) fn room_fit(
         &self,
@@ -110,8 +144,29 @@ impl super::Reference {
         if points.len() < 12000 {
             return None;
         }
-        let (pose, count, rms) =
-            self.fit_window(points, seed, true, true, true, super::FitWindow::RoomRetry)?;
+        self.checked_room_fit(points, seed, baseline, super::FitWindow::RoomRetry, 8, 17)
+    }
+    pub(super) fn sparse_room_fit(
+        &self,
+        points: &[V],
+        seed: Pose,
+        baseline: f32,
+    ) -> Option<(Pose, usize, f32)> {
+        if points.len() < 2500 {
+            return None;
+        }
+        self.checked_room_fit(points, seed, baseline, super::FitWindow::RoomSparse, 2, 4)
+    }
+    fn checked_room_fit(
+        &self,
+        points: &[V],
+        seed: Pose,
+        baseline: f32,
+        window: super::FitWindow,
+        skip: usize,
+        stride: usize,
+    ) -> Option<(Pose, usize, f32)> {
+        let (pose, count, rms) = self.fit_window(points, seed, true, true, true, window)?;
         let d = seed.inverse() * pose;
         if d.rotation.angle() >= 0.010 || d.translation.vector.norm() >= 2.5 {
             return None;
@@ -123,7 +178,7 @@ impl super::Reference {
         let mut compared = 0;
         let mut consistent = 0;
         let mut tiles = 0u16;
-        for &v in points.iter().skip(8).step_by(17) {
+        for &v in points.iter().skip(skip).step_by(stride) {
             let p = pose * v + pose.translation.vector;
             let Some(i) = super::project(p) else { continue };
             let z = self.grid[i].z;
@@ -141,6 +196,22 @@ impl super::Reference {
         (consistent >= 200 && consistent * 100 >= compared * 65 && tiles.count_ones() >= 6)
             .then_some((pose, count, rms))
     }
+}
+
+/// The tracking grid is half-height. On weak frames, keep the regular
+/// samples and fill only empty cells from independently checked odd rows.
+/// Do not double the support of a patch by counting the same cell twice.
+pub fn supplement(model: &Model, points: &mut Vec<Point>, extra: Vec<Point>) {
+    let mut occupied = vec![false; super::N];
+    let axes = model.axes.transpose().cast::<f32>();
+    let mut novel = |p: &Point| {
+        let ray = axes * V::from(p.xyz);
+        super::project(ray).is_some_and(|j| !std::mem::replace(&mut occupied[j], true))
+    };
+    for p in points.iter() {
+        novel(p);
+    }
+    points.extend(extra.into_iter().filter(&mut novel));
 }
 
 fn scaled(pts: &[Point]) -> Vec<Point> {
@@ -207,6 +278,18 @@ pub fn has_relief(cloud: &[V]) -> bool {
 mod tests {
     use super::*;
     #[test]
+    fn complementary_samples_fill_only_empty_tracking_cells() {
+        let m = Model::new(&depthlab_calibration::synthetic::reference()).unwrap();
+        let point = |x: usize, y: usize| m.point(y * crate::W + x, 42., 0.95, 1.);
+        let mut cloud = vec![point(211, 300)];
+        let original = cloud[0].xyz;
+        let novel = point(214, 301);
+        supplement(&m, &mut cloud, vec![point(211, 300), novel, novel]);
+        assert_eq!(cloud.len(), 2);
+        assert_eq!(cloud[0].xyz, original);
+        assert_eq!(cloud[1].xyz, novel.xyz);
+    }
+    #[test]
     fn wall_noise_is_not_a_corner() {
         let mut wall = Vec::new();
         let mut corner = Vec::new();
@@ -258,6 +341,21 @@ mod tests {
                 assert!(r.room_fit(&c, Pose::identity(), baseline).is_some());
                 assert!(
                     r.room_fit(&c[..11999], Pose::identity(), baseline)
+                        .is_none()
+                );
+                // A quarter of the samples are reserved from the sparse solve.
+                // Keep the fitted points fixed and corrupt only the checking set.
+                let mut sparse: Vec<_> = c.iter().step_by(30).copied().collect();
+                assert!((2500..4000).contains(&sparse.len()));
+                assert!(
+                    r.sparse_room_fit(&sparse, Pose::identity(), baseline)
+                        .is_some()
+                );
+                for v in sparse.iter_mut().skip(2).step_by(4) {
+                    *v *= 1. + 6. / v.z;
+                }
+                assert!(
+                    r.sparse_room_fit(&sparse, Pose::identity(), baseline)
                         .is_none()
                 );
                 let mut noisy = c.clone();

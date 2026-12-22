@@ -356,10 +356,13 @@ fn process(
             room,
         )
     });
+    let room_wifi = room && stats.lock().unwrap().wifi_rate.is_some();
+    let mut rows = room_wifi.then(super::room::rows::Rows::prepare);
     ready.send(())?;
     let blackout = stats.lock().unwrap().blackout.clone();
     let mut zero = super::zero::Zero::default();
     zero.wifi_rate = stats.lock().unwrap().wifi_rate;
+    tracker.set_wireless_rate(zero.wifi_rate.map(|r| r.hz()));
     let mut gravity = super::room::level::Level::default();
     let mut previous = None;
     let mut first = None;
@@ -409,6 +412,9 @@ fn process(
             } else {
                 gpu.borrowed(&model, &planes).map_err(|e| e.to_string())?
             };
+            if let Some(rows) = &mut rows {
+                transfer += rows.sample(&model, &planes, &mut pts);
+            }
             if (2500..4000).contains(&pts.len())
                 && let Some(second) = detail.as_mut()
             {
@@ -529,7 +535,8 @@ fn process(
         if track && lit && control.exposure.changed_at(ordinal) {
             tracker.exposure_change();
         }
-        if track && lit && pts.len() >= 4000 && median > 0. {
+        let enough = pts.len() >= 4000 || (room_wifi && tracker.accepted > 0 && pts.len() >= 2500);
+        if track && lit && enough && median > 0. {
             let cloud = depthlab_stereo::tracking::rectified(&m, &pts);
             let gyro = control.recent_motion();
             let from = previous.replace(tick);
@@ -596,6 +603,7 @@ fn process(
                     matched = f.support;
                     monitor.depth(tick, f.pose, &pts, tracker.constraint().0);
                     if (stable == 1
+                        || (room && (!backlogged || accepted.is_multiple_of(3)))
                         || (!backlogged && accepted <= 12)
                         || accepted.is_multiple_of(if backlogged { 12 } else { 3 }))
                         && let Some(w) = worker.as_mut()
@@ -609,7 +617,14 @@ fn process(
                             .get_or_init(|| start.elapsed().as_millis());
                     }
                     if far > 0.
-                        && (stable == 1 || accepted.is_multiple_of(if backlogged { 12 } else { 3 }))
+                        && (stable == 1
+                            || accepted.is_multiple_of(if room {
+                                if backlogged { 4 } else { 2 }
+                            } else if backlogged {
+                                12
+                            } else {
+                                3
+                            }))
                         && show.try_send((f.pose, pts.clone())).is_err()
                     {
                         display_skipped += 1;
@@ -637,7 +652,7 @@ fn process(
                 }
             };
         }
-        if lit && track && tracker.accepted > 0 && (pts.len() < 4000 || median <= 0.) {
+        if lit && track && tracker.accepted > 0 && (!enough || median <= 0.) {
             if fixed {
                 tracker.failures += 1;
             } else if !hybrid || auto {
@@ -649,6 +664,8 @@ fn process(
                     && median > 0.
                 {
                     tracker.sparse_hint(&depthlab_stereo::tracking::rectified(&m, &pts), spin)
+                } else if let Some(r) = &mut registration {
+                    r.missing(&mut tracker, tick, spin);
                 } else {
                     tracker.missing(spin);
                 }
@@ -699,6 +716,8 @@ fn process(
         if room && lit && track && pose.is_none() {
             status = if extended && tracker.accepted == 0 {
                 "Hold still for a range view. Include a nearby corner to map."
+            } else if tracker.accepted > 0 && misses < 3 {
+                "Checking alignment. Hold steady."
             } else if tracker.accepted > 0 {
                 "Tracking lost · return to a nearby corner or doorway"
             } else {
@@ -709,7 +728,16 @@ fn process(
         let mut camera = None;
         if lit && track {
             trajectory.push(pose);
-            if !fixed && !hybrid && id.is_multiple_of(if backlogged { 12 } else { 3 }) {
+            if !fixed
+                && !hybrid
+                && id.is_multiple_of(if room && !backlogged {
+                    2
+                } else if backlogged {
+                    12
+                } else {
+                    3
+                })
+            {
                 camera = Some(super::navigation::depth_camera(&m, &pts, room));
             }
         }
@@ -837,6 +865,7 @@ fn process(
         }
         if stable == 1
             && (s.tracking.starts_with("Tracking lost")
+                || (room && s.tracking.starts_with("Checking alignment."))
                 || s.tracking.starts_with("Waiting for a unique")
                 || s.tracking.starts_with("Fusion paused"))
         {
@@ -939,6 +968,9 @@ fn process(
         );
         map
     });
+    if let Some(r) = &registration {
+        crate::console::report!("Room insufficient relief {}", r.flat);
+    }
     let integrated = prefix.and_then(super::warm_standard::Worker::finish);
     let cache = warm
         .map(super::precompute::Worker::finish)
@@ -1037,7 +1069,10 @@ fn run(
         matches!(source, Source::Usb(_)) && connection.as_ref().is_some_and(|l| l.route.is_some());
     let wireless = live_wifi || session == Some(6);
     if live_wifi {
-        profile = connection.as_ref().unwrap().profile();
+        profile = connection
+            .as_ref()
+            .unwrap()
+            .profile(stats.lock().unwrap().room);
     }
     let mut color_clock = ColorClock::default();
     let mut color_received = 0usize;
@@ -1074,7 +1109,7 @@ fn run(
     let mut submit = |f: Frame<'_>| -> Result<()> {
         if f.channel == 2 {
             color_received += 1;
-            if live_wifi && profile.cropped() && !color_clock.due(f.ticks) {
+            if wireless && profile.cropped() && !color_clock.due(f.ticks) {
                 return Ok(());
             }
             monitor.color(f.ticks, f.packet);
@@ -1393,7 +1428,7 @@ fn room_preview_replay() {
         } else {
             super::room::FAR
         };
-        s.complete_replay = true;
+        s.complete_replay = std::env::var_os("DEPTHLAB_ROOM_PACED").is_none();
     }
     run(
         root,
@@ -2019,8 +2054,14 @@ impl Live {
             matches!(source, Source::Replay(_)) && !playback_only && project.takes.is_empty();
         let title = match &source {
             Source::Usb(_) if connection.as_ref().is_some_and(|l| l.route.is_some()) => format!(
-                "{}Wi-Fi / IR + white",
-                if project.room { "Room / " } else { "" }
+                "{}Wi-Fi / {} fps / IR + white",
+                if project.room { "Room / " } else { "" },
+                connection
+                    .as_ref()
+                    .unwrap()
+                    .profile(project.room)
+                    .rate()
+                    .hz()
             ),
             Source::Replay(_) if recovering => "Recover scan".to_owned(),
             Source::Replay(p) if project.takes.contains(p) => "Offline rebuild".into(),
@@ -2402,6 +2443,7 @@ impl Live {
             && let Some(link) = &self.connection
             && link.route.is_some()
         {
+            let target = self.stats.lock().unwrap().wifi_rate;
             let net = &self.control.network;
             if net.shutdown_fault.load(Acquire) {
                 ui.colored_label(
@@ -2420,9 +2462,9 @@ impl Live {
                     link.radio(ui);
                     let fps=net.fps.load(Acquire);
                     let delay=net.roundtrip.load(Acquire);
-                    if stage==4 && (delay>150 || (fps>0 && link.profile().rate().slow(fps))){
+                    if stage==4 && (delay>150 || (fps>0 && target.is_some_and(|rate|rate.slow(fps)))){
                         ui.colored_label(Color32::YELLOW,format!("Slow delivery  {fps} fps / {delay} ms status"));
-                    }else if fps>0 {ui.small(format!("{fps} / {} fps stereo   {delay} ms status",link.profile().rate().hz()));}
+                    }else if fps>0 && let Some(rate)=target {ui.small(format!("{fps} / {} fps stereo   {delay} ms status",rate.hz()));}
                 }
                 if late>0{ui.colored_label(Color32::YELLOW,format!("{late} late stereo deliveries"));}
                 if missing+rgb>0{
@@ -2676,7 +2718,7 @@ impl Live {
             self.detail_info = super::detail::Info::load(&self.dest.with_extension("detail"));
             self.showing_detail = true;
         }
-        let (feed, track, camera, building, view, up) = {
+        let (feed, track, camera, building, view, up, room_view) = {
             let mut s = self.stats.lock().unwrap();
             (
                 s.fusion.clone(),
@@ -2685,6 +2727,7 @@ impl Live {
                 s.building,
                 s.view,
                 s.room_up,
+                s.room,
             )
         };
         if let Some(img) = camera {
@@ -2818,6 +2861,8 @@ impl Live {
                 ui.vertical(|ui| {
                     ui.strong(if track.valid {
                         "Scanner view"
+                    } else if room_view && self.use_fused && self.fused.is_some() && !self.rgb && !building && !final_mesh {
+                        "Map held / live depth below"
                     } else {
                         "Tracking interrupted"
                     });
@@ -2938,7 +2983,7 @@ impl Live {
         }
         let instant=self.rgb && self.rgb_cloud.is_some() && !final_mesh;
         let show_mesh =
-            !instant && self.use_fused && self.fused.is_some() && !final_mesh && (track.valid || building);
+            !instant && self.use_fused && self.fused.is_some() && !final_mesh && (track.valid || building || room_view);
         if let Some(scene) = if instant { &mut self.rgb_cloud } else if show_mesh {
             &mut self.fused
         } else {
@@ -3207,7 +3252,7 @@ fn wireless_studio_trial() -> Result<()> {
             &root,
             Some(depthlab_usb::wifi::Route::DIRECT),
         )?);
-        s.connection.as_ref().unwrap().set_profile(profile);
+        s.connection.as_ref().unwrap().set_profile(true, profile);
         s.room = true;
         s.rapid = true;
         s.rgb.enable(true);

@@ -442,3 +442,9 @@ Home owns an optional connection across projects. Idle heartbeats and live captu
 ## E187 / Wi-Fi camera profiles
 
 Wi-Fi owns camera profiles, crop placement, scoped timing restoration and delivery metrics. Timeline carries the profile through survey, recovery and replay. Studio freezes the connection choice before capture and samples color for preview after validation and recording. Pose estimates and warnings use the selected or recorded cadence. See [E187](e187.md).
+
+## E188 / Room at 25 fps
+
+The Wi-Fi connection has separate camera choices for Room and Object. Setup and live capture use the same mode key, including continuations. The live delivery warning uses the rate frozen at acquisition. Saved profiles still control offline timing, independently of any current connection.
+
+The tracker consumes the nominal wireless rate separately from frame timestamps. A provisional seed inherits the same clock. Both Studio paths sample cropped RGB for poses without discarding the recorded color stream. Room can add checked odd-row measurements to empty cells and fit a weak view against its immediate predecessor, reserving one quarter of its rays for validation. The preview volume has a bounded queue, a variable publication budget and a final flush. See [E188](e188.md).

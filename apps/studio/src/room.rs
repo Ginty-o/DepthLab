@@ -10,6 +10,7 @@ mod long_test;
 pub mod plan;
 mod planes;
 mod range;
+pub mod rows;
 use depthlab_stereo::{
     Model, Point,
     gpu::{Preview, Rectified},

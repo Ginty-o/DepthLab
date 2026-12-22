@@ -1058,3 +1058,7 @@ With USB attached, the supervised 4 s physical trigger over Wi-Fi captured 127 p
 ## E187 / Wi-Fi camera profiles
 
 At 25 Hz cropped, 79/79 ambient and 147/147 stereo/color in a four-second supervised Room trial including baseline and tail. Zero missing IDs. Mapping accepted 99/100 with 18,682 triangles on rebuild. Measured 30 Hz cropped with color off only, and about 20 Hz on 40 Hz requests. Physical moving test skipped by owner. See [E187](e187.md).
+
+## E188 / Untethered Room walk
+
+Direct Wi-Fi logged 3,555 consecutive pairs and RGB frames. The 140.32 s mapping interval exposed sparse turns and a 40 Hz assumption in the tracking guard. Correcting the clock alone was insufficient. The final 25 Hz paced replay cut withheld positions from 337 to 162 and increased completed preview updates from 534 to 1,479. Private separate rebuild verified the same acceptance mask. See [E188](e188.md) for exclusions and mixed alignment results.

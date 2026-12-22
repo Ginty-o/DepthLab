@@ -57,6 +57,7 @@ impl Archive {
         pose: Pose,
         report: &mut Assessment,
         blind: bool,
+        clock: super::FrameClock,
     ) -> Option<Decision> {
         self.pending = None;
         let (ct, y) = o.color?;
@@ -68,7 +69,7 @@ impl Archive {
             (pose, o.points, o.cloud)
         } else {
             let old = self.previous.as_ref()?;
-            if old.tick.abs_diff(ct) > 25 || o.tick.wrapping_sub(old.tick).abs_diff(250) > 1 {
+            if old.tick.abs_diff(ct) > 25 || !clock.consecutive(o.tick, old.tick) {
                 return None;
             }
             (old.pose, old.points.as_slice(), old.cloud.as_slice())
@@ -142,6 +143,11 @@ impl Archive {
         report.color_links = votes.len();
         // A blind query proposes absolute poses. Never mix these with the
         // odometry-relative hypotheses retained between ordinary frames.
+        // Delayed wireless RGB describes the previous, already decided pose.
+        // Keep its measured links as evidence, never a veto on a newer frame.
+        if !current && clock.wireless() {
+            return Some(Decision::Unknown);
+        }
         if blind {
             Some(Choices::default().choose(ct, pivot, &votes, true))
         } else {

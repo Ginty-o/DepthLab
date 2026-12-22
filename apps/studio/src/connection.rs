@@ -23,7 +23,7 @@ pub struct Connection {
     pub device: Mutex<Option<Scanner>>,
     summary: Mutex<String>,
     failed: AtomicBool,
-    motion: AtomicBool,
+    camera: CameraChoices,
     signal: AtomicU8,
 }
 pub type Link = Arc<Connection>;
@@ -121,34 +121,65 @@ if((netsh wlan show interfaces) -match '^\s+SSID\s+:\s*Einstar2_\w+\s*$'){throw 
         thread::sleep(Duration::from_millis(200));
     }
 }
+// A Room pass must not silently inherit the last Object crop, or vice versa.
+struct CameraChoices {
+    object: AtomicBool,
+    room: AtomicBool,
+}
+impl Default for CameraChoices {
+    fn default() -> Self {
+        Self {
+            object: AtomicBool::new(false),
+            room: AtomicBool::new(true),
+        }
+    }
+}
+impl CameraChoices {
+    fn cropped(&self, room: bool) -> &AtomicBool {
+        if room { &self.room } else { &self.object }
+    }
+}
 impl Connection {
-    pub fn profile(&self) -> Profile {
-        if self.route.is_some() && self.motion.load(std::sync::atomic::Ordering::Acquire) {
+    pub fn profile(&self, room: bool) -> Profile {
+        if self.route.is_some()
+            && self
+                .camera
+                .cropped(room)
+                .load(std::sync::atomic::Ordering::Acquire)
+        {
             Profile::Motion
         } else {
             Profile::Full
         }
     }
-    pub fn set_profile(&self, profile: Profile) {
-        self.motion.store(
+    pub fn set_profile(&self, room: bool, profile: Profile) {
+        self.camera.cropped(room).store(
             profile == Profile::Motion,
             std::sync::atomic::Ordering::Release,
         );
     }
-    pub fn scan_settings(&self, ui: &mut Ui) {
-        let mut selected = self.profile();
+    pub fn scan_settings(&self, ui: &mut Ui, room: bool) -> bool {
+        let current = self.profile(room);
+        let mut selected = current;
         ui.horizontal_wrapped(|ui| {
             ui.label("Wi-Fi camera");
             ui.selectable_value(&mut selected, Profile::Full, "Full view  20 fps");
             ui.selectable_value(&mut selected, Profile::Motion, "Center crop  25 fps");
         });
-        self.set_profile(selected);
+        if current != selected {
+            self.set_profile(room, selected);
+        }
         if selected.cropped() {
-            ui.small("Keep the subject centered. Live color updates at 10 fps. All received color frames are saved.");
+            if room {
+                ui.small("Narrower view. Keep a corner or furniture in view as you move. Live color updates at 10 fps.");
+            } else {
+                ui.small("Keep the subject centered. Live color updates at 10 fps.");
+            }
         } else {
             ui.small("Widest stereo view. Color updates at 20 fps.");
         }
         ui.small("Power off the scanner if the link fails and lights stay on.");
+        current != selected
     }
 
     #[cfg(windows)]
@@ -171,7 +202,7 @@ impl Connection {
             device: Mutex::new(device),
             summary: Mutex::new(text),
             failed: AtomicBool::new(false),
-            motion: AtomicBool::new(false),
+            camera: CameraChoices::default(),
             signal: AtomicU8::new(255),
         });
         let weak = Arc::downgrade(&link);
@@ -340,15 +371,23 @@ fn camera_profile_is_connection_local_and_wireless_only() {
         device: Mutex::new(None),
         summary: Mutex::new(String::new()),
         failed: AtomicBool::new(false),
-        motion: AtomicBool::new(false),
+        camera: CameraChoices::default(),
         signal: AtomicU8::new(255),
     };
     let wifi = link(Some(Route::DIRECT));
-    assert_eq!(wifi.profile(), Profile::Full);
-    wifi.set_profile(Profile::Motion);
-    assert_eq!(wifi.profile(), Profile::Motion);
+    assert_eq!(wifi.profile(false), Profile::Full);
+    assert_eq!(wifi.profile(true).rate().hz(), 25);
+    wifi.set_profile(true, Profile::Full);
+    wifi.set_profile(false, Profile::Motion);
+    assert_eq!(wifi.profile(true), Profile::Full);
+    assert_eq!(wifi.profile(false), Profile::Motion);
     let usb = link(None);
-    usb.set_profile(Profile::Motion);
-    assert_eq!(usb.profile(), Profile::Full);
-    assert_eq!(link(Some(Route::DIRECT)).profile(), Profile::Full);
+    assert_eq!(usb.profile(true), Profile::Full);
+    for room in [true, false] {
+        usb.set_profile(room, Profile::Motion);
+        assert_eq!(usb.profile(room), Profile::Full);
+    }
+    let fresh = link(Some(Route::DIRECT));
+    assert_eq!(fresh.profile(false), Profile::Full);
+    assert_eq!(fresh.profile(true), Profile::Motion);
 }
