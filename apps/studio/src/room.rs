@@ -1,6 +1,12 @@
 //! Offline range check for stationary --ir-pulse-plane recordings.
 #[cfg(test)]
+mod audit;
+pub mod finish;
+#[cfg(test)]
 mod illumination;
+pub mod plan;
+mod planes;
+mod range;
 use depthlab_stereo::{
     Model, Point,
     gpu::{Preview, Rectified},
@@ -115,6 +121,7 @@ pub struct Dwell {
     start: Option<(u32, tracking::Pose)>,
     frames: Vec<Rectified>,
     pub count: usize,
+    pub far: range::Far,
 }
 impl Dwell {
     pub fn push(
@@ -141,6 +148,7 @@ impl Dwell {
         }
         let mean = Rectified::stationary_mean(&self.frames)?;
         self.start = None;
+        self.far.prepare(&self.frames);
         self.frames.clear();
         self.count += 1;
         Ok(Some(mean))

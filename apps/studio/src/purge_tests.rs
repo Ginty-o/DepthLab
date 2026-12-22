@@ -77,6 +77,7 @@ fn removes_complete_scan_including_detail_and_failed_processing_files() {
         "csv",
         "largest.ply",
         "largest.png",
+        "room",
         "recovered.audit.csv",
         "detail/scene.ply",
         "detail/capture.rays",

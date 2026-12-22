@@ -1,6 +1,10 @@
 # Handoff · 2026-12-22
 
-## Current handoff - E178
+## Current handoff - E179
+
+[Room finish and floor plan](e179.md) installed. Open local/E179/Room03.ply with its .room and .rgb companions. Test / Scan 03 and its source are unchanged. Room now checks and refines accepted poses before fusion, blends RGB and offers Coverage and Floor plan beside Front. Independent odd-row mean disagreement fell from 17.054 to 15.027 mm on the same rays. Live acceptance stayed at 1577/1703. A measured physical loop is still needed. No scanner commands were issued.
+
+## Previous handoff - E178
 
 [Room and camera RGB](e178.md) installed. Select New scan > Room. Map and RGB depth switch during capture. Use RGB beside Front on a saved mesh. The operator ran Test / Scan 03 during development. Its first weak pair stranded tracking at 1/1703 mapping poses. The final replay retained 1577/1703, withheld a flat interval, returned with two archived views and gyro agreement, and matched the offline pose IDs and translations. Open local/E178/Room03.ply with --view, keeping Room03.rgb alongside. Room03-color.ply embeds the colors for import. The original project is unchanged. Next validate a second, independent, measured room loop on the installed build. Do not infer drift or dimensions from the acceptance rate.
 

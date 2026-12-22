@@ -508,3 +508,7 @@ The projected pattern improves close coverage. Combining off and lit views added
 ## E178 / Room acquisition and color review
 
 Promote Room to a scan type with guarded startup and independent recovery from short, plane-induced interruptions. Keep uncertain frames out of the map. Prefer repeatable, checked complementary scanlines over the all-ray view. Offer real camera color independently of surface shading. On-demand projection adds one verified read to first use and requires keeping a small companion file. It preserves existing geometry, defers storage cost and avoids blocking the ordinary reconstruction. See [E178](e178.md).
+
+## E179 / Room finish and measured sections
+
+Keep live pose admission unchanged. Apply room graph corrections only after scoring unused depth patches. Restrict loop closure to nearby, well-constrained returns and keep the original trajectory on insufficient evidence or memory pressure. The cost is a post-scan fusion stage and a finite correction basin. Preserve gaps in suggested wall outlines. Repeated far rays may have systematic errors and remain contextual. See [E179](e179.md).

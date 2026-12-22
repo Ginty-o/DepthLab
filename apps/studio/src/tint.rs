@@ -64,6 +64,7 @@ pub(super) fn thumbnail(data: &[u8]) -> ColorImage {
 struct Paint {
     colors: Vec<[u8; 4]>,
     score: Vec<u16>,
+    blend: Vec<u32>,
     front: Vec<f32>,
 }
 impl Paint {
@@ -71,6 +72,7 @@ impl Paint {
         Self {
             colors: vec![UNKNOWN; n],
             score: vec![0; n],
+            blend: vec![],
             front: vec![f32::INFINITY; W * H / 4],
         }
     }
@@ -105,13 +107,48 @@ impl Paint {
                 0
             };
             let score = exposure + 2000 - (x.abs_diff(W / 2) + y.abs_diff(H / 2)) as u16;
-            if score > self.score[i] {
+            if !self.blend.is_empty() {
+                blend(
+                    c,
+                    &mut self.score[i],
+                    &mut self.blend[i],
+                    crate::photo::color(bytes, offset),
+                    score,
+                );
+            } else if score > self.score[i] {
                 self.score[i] = score;
                 let [r, g, b] = crate::photo::color(bytes, offset);
                 *c = [r, g, b, 255];
             }
         }
     }
+}
+
+// Avoid averaging across sharp color changes or mixing clipped views
+// into well exposed ones. A stronger inconsistent sample starts a new group.
+fn blend(c: &mut [u8; 4], best: &mut u16, total: &mut u32, rgb: [u8; 3], score: u16) {
+    let weight = u32::from(score);
+    if *total > 0 && score >= 4000 && *best >= 4000 && (0..3).all(|j| rgb[j].abs_diff(c[j]) <= 36) {
+        let n = *total + weight;
+        for j in 0..3 {
+            c[j] = ((u32::from(c[j]) * *total + u32::from(rgb[j]) * weight + n / 2) / n) as u8;
+        }
+        *total = n;
+        *best = score.max(*best);
+    } else if score > *best {
+        *best = score;
+        *total = weight;
+        *c = [rgb[0], rgb[1], rgb[2], 255];
+    }
+}
+#[test]
+fn compatible_views_blend_but_dark_and_foreground_do_not() {
+    let (mut c, mut best, mut total) = (UNKNOWN, 0, 0);
+    for (v, w) in [(90, 5000), (110, 5000), (3, 1800), (211, 4700)] {
+        blend(&mut c, &mut best, &mut total, [v; 3], w);
+    }
+    assert_eq!(c, [100, 100, 100, 255]);
+    assert_eq!(total, 10000);
 }
 
 type Depth = (u32, Vec<Point>, Arc<Model>);

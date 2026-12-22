@@ -1,0 +1,232 @@
+//! Bounded, offline, accepted frames only. Fall back to causal integration
+//! when a complete graph and its raw measurements cannot be kept in RAM.
+use depthlab_stereo::{
+    tracking::{
+        Fix, Pose,
+        room::graph::{Graph, Report},
+    },
+    volume::Volume,
+};
+use depthlab_usb::Result;
+use nalgebra::Vector3;
+type V = Vector3<f32>;
+pub mod metadata;
+mod surface;
+struct Frame {
+    part: usize,
+    row: usize,
+    fix: Fix,
+    cloud: Vec<V>,
+    up: Option<V>,
+    far: Vec<V>,
+}
+#[derive(Default)]
+pub struct Finish {
+    frames: Vec<Frame>,
+    bytes: usize,
+    limit: usize,
+    streamed: usize,
+    stride: usize,
+    pub report: Report,
+    pub up: Option<V>,
+}
+impl Finish {
+    pub fn new(enabled: bool) -> Self {
+        let free = crate::fair::detail_memory();
+        Self {
+            limit: if enabled {
+                (free / 4).min(6 << 30) as usize
+            } else {
+                0
+            },
+            stride: 1,
+            ..Default::default()
+        }
+    }
+    pub fn enabled(&self) -> bool {
+        self.limit > 0
+    }
+    pub fn push(
+        &mut self,
+        map: &mut Volume,
+        at: (usize, usize),
+        fix: Fix,
+        cloud: Vec<V>,
+        up: Option<V>,
+        far: Vec<V>,
+    ) -> Result<()> {
+        self.bytes += 12 * (cloud.capacity() + far.capacity()) + 8192;
+        if self.streamed == 0 && (self.bytes > self.limit || self.frames.len() >= 24000) {
+            crate::console::report!("Room memory budget reached. Keeping guarded poses.");
+            // Flush once, then keep only a time-distributed subset for review.
+            for f in &self.frames {
+                map.integrate(f.fix.pose, &f.cloud)?;
+            }
+            self.streamed = self.frames.len();
+            self.stride = 1;
+        }
+        if self.bytes > self.limit || self.streamed > 0 {
+            map.integrate(fix.pose, &cloud)?;
+            let ordinal = self.streamed;
+            self.streamed += 1;
+            while self.frames.len() >= 128 || self.stride == 1 {
+                self.frames = std::mem::take(&mut self.frames)
+                    .into_iter()
+                    .step_by(2)
+                    .collect();
+                self.stride *= 2;
+            }
+            if !ordinal.is_multiple_of(self.stride) {
+                return Ok(());
+            }
+        }
+        self.frames.push(Frame {
+            part: at.0,
+            row: at.1,
+            fix,
+            cloud,
+            up,
+            far,
+        });
+        Ok(())
+    }
+    pub fn integrate(
+        &mut self,
+        map: &mut Volume,
+        mut update: impl FnMut(usize, usize, &Fix),
+        mut progress: impl FnMut(usize, usize) -> Result<()>,
+    ) -> Result<()> {
+        if self.frames.is_empty() {
+            return Ok(());
+        }
+        if self.streamed > 0 {
+            self.up = gravity(
+                &self
+                    .frames
+                    .iter()
+                    .filter_map(|f| f.up.map(|u| f.fix.pose * u))
+                    .collect::<Vec<_>>(),
+            );
+            return Ok(());
+        }
+        let mut g = Graph::default();
+        let mut poses: Vec<Pose> = vec![];
+        for (i, f) in self.frames.iter().enumerate() {
+            g.add(i, f.fix.pose, &f.cloud);
+            poses.push(f.fix.pose);
+        }
+        self.report = g.solve(&mut poses);
+        drop(g);
+        crate::console::report!("Room graph {:?}", self.report);
+        let mut up = vec![];
+        let total = self.frames.len();
+        for (i, (f, p)) in self.frames.iter_mut().zip(poses).enumerate() {
+            if i % 10 == 0 {
+                progress(i, total)?;
+            }
+            f.fix.pose = p;
+            update(f.part, f.row, &f.fix);
+            map.integrate(p, &f.cloud)?;
+            if let Some(a) = f.up {
+                up.push(p * a);
+            }
+        }
+        self.up = gravity(&up);
+        crate::console::report!(
+            "Room gravity {:?} from {} quiet samples, {} far pairs",
+            self.up,
+            up.len(),
+            self.frames.iter().map(|f| f.far.len()).sum::<usize>()
+        );
+        Ok(())
+    }
+}
+pub fn accel(samples: &[(u32, [i16; 6])], t: u32) -> Option<V> {
+    let k = samples.partition_point(|(tick, _)| (tick.wrapping_sub(t) as i32) < 0);
+    let window = samples.get(k.checked_sub(35)?..k + 35)?;
+    if (window[0].0.wrapping_sub(t) as i32) < -455
+        || window[69].0.wrapping_sub(t) > 455
+        || window
+            .windows(2)
+            .any(|p| !matches!(p[1].0.wrapping_sub(p[0].0), 12 | 13))
+    {
+        return None;
+    }
+    let mut sum = V::zeros();
+    let mut energy = 0.;
+    for &(_, a) in window {
+        if a[3..].iter().any(|v| v.unsigned_abs() > 1200) {
+            return None;
+        }
+        let p = V::new(-(a[1] as f32), a[0] as f32, a[2] as f32) / 16384.;
+        sum += p;
+        energy += p.norm_squared();
+    }
+    let m = sum / 70.;
+    ((0.95..1.05).contains(&m.norm()) && energy / 70. - m.norm_squared() < 0.0009)
+        .then(|| m.normalize())
+}
+fn gravity(u: &[V]) -> Option<V> {
+    if u.len() < 8 {
+        return None;
+    }
+    let m = u.iter().copied().sum::<V>().try_normalize(1e-6)?;
+    let mut sum = V::zeros();
+    let mut n = 0;
+    for &p in u {
+        if p.dot(&m) > 0.998 {
+            sum += p;
+            n += 1;
+        }
+    }
+    if n * 4 < u.len() * 3 {
+        return None;
+    }
+    sum.try_normalize(1e-6)
+}
+#[test]
+fn streaming_fallback_preserves_every_observation_once() {
+    let mut map = Volume::new(15.).unwrap();
+    let mut run = Finish {
+        limit: 8192 * 2 + 1200,
+        stride: 1,
+        ..Default::default()
+    };
+    for i in 0..801 {
+        let fix = Fix {
+            pose: Pose::identity(),
+            support: 1,
+            rms: 0.,
+        };
+        run.push(
+            &mut map,
+            (0, i),
+            fix,
+            vec![V::z() * 1400.],
+            Some(V::y()),
+            vec![],
+        )
+        .unwrap();
+    }
+    run.integrate(
+        &mut map,
+        |_, _, _| panic!("already integrated"),
+        |_, _| Ok(()),
+    )
+    .unwrap();
+    assert!(run.frames.len() <= 128);
+    assert!(run.frames.last().unwrap().row >= 790);
+    assert_eq!(run.streamed, 801);
+    assert_eq!(run.up, Some(V::y()));
+}
+#[test]
+fn quiet_gravity_rejects_motion_and_disagreement() {
+    let mut data: Vec<_> = (0..120u32)
+        .map(|i| (i * 25 / 2, [0, -16384, 0, 0, 0, 0]))
+        .collect();
+    assert_eq!(accel(&data, 750), Some(V::x()));
+    data[48].1[4] = 2000;
+    assert!(accel(&data, 750).is_none());
+    assert!(gravity(&[V::x(), V::y()].repeat(10)).is_none());
+    assert_eq!(gravity(&[V::x(); 10]), Some(V::x()));
+}

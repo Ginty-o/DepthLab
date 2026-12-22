@@ -25,6 +25,7 @@ const OUTPUTS: &[&str] = &[
     "consistent.png",
     "largest.ply",
     "largest.png",
+    "room",
     "smooth.ply",
     "smooth.png",
     "object.ply",

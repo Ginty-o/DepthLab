@@ -165,6 +165,7 @@ fn replay_with_stages(
     for suffix in [
         "ply",
         "poses.csv",
+        "room",
         "geometry.csv",
         "poses.landmarks.csv",
         "poses.tracking.csv",
@@ -195,6 +196,7 @@ fn replay_with_stages(
     let mut tracker = Tracker::default();
     let mut map = Volume::new(project.voxel)?;
     let available = super::fair::free_ram();
+    let mut room_finish = super::room::finish::Finish::new(project.room && stages.is_empty());
     map.reserve_for_extraction(available);
     let mut all = vec![];
     // Single-take assist can run the historical, tick-indexed refinement pass.
@@ -223,6 +225,7 @@ fn replay_with_stages(
             journal.nav.new_take();
         }
         let mut gyro = Vec::new();
+        let mut motion = Vec::new();
         let mut last = None;
         let mut zero = super::zero::Zero::default();
         let mut window = 0..usize::MAX;
@@ -238,6 +241,9 @@ fn replay_with_stages(
                     limit,
                     |_, ev| {
                         if let Event::Motion(m) = ev {
+                            if room_finish.enabled() {
+                                motion.push((m.ticks, m.axes));
+                            }
                             gyro.push((m.ticks, [m.axes[3], m.axes[4], m.axes[5]]));
                         }
                         Ok(())
@@ -500,7 +506,19 @@ fn replay_with_stages(
                         };
                         let filtered: Vec<_> =
                             cloud.into_iter().filter(|p| p.z <= project.far).collect();
-                        map.integrate(fix.pose, &filtered)?;
+                        if room_finish.enabled() {
+                            let up = super::room::finish::accel(&motion, t);
+                            room_finish.push(
+                                &mut map,
+                                (part, rows.len()),
+                                fix,
+                                filtered,
+                                up,
+                                dwell.far.take(&model),
+                            )?;
+                        } else {
+                            map.integrate(fix.pose, &filtered)?;
+                        }
                     }
                 }
             } else if tracker.accepted > 0 && project.layout.is_none() {
@@ -591,6 +609,11 @@ fn replay_with_stages(
         }
         all.push((rows, times, texture));
     }
+    room_finish.integrate(
+        &mut map,
+        |part, i, f| all[part].0[i].3 = super::trajectory::row(f),
+        |n, total| progress(0, n, total),
+    )?;
     progress(0, 0, 0)?;
     let poses = out.with_extension("poses.csv");
     let raw = if hybrid {
@@ -720,6 +743,8 @@ fn replay_with_stages(
             "No surface supported by fixed markers. Keep at least five markers visible.".into(),
         );
     }
+    let mut mesh = mesh;
+    let support = room_finish.detail(&mut mesh, &model, project.voxel);
     let mut msg = format!(
         "{} tracked / {} lost / {} excluded · {} triangles · {}",
         tracker.accepted,
@@ -733,6 +758,12 @@ fn replay_with_stages(
         return Err("No supported surface in the recovered interval. Original kept.".into());
     }
     super::layers::publish(&mesh, out)?;
+    if !support.is_empty()
+        && let Err(e) = room_finish.save(out, &model, &support)
+    {
+        msg.push_str(&format!(" / Room overlays unavailable. {e}"));
+    }
+    drop(room_finish);
     let largest = mesh.largest();
     if let Err(e) = largest
         .save(&out.with_extension("largest.ply"))

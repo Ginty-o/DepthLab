@@ -1,5 +1,9 @@
 # DepthLab Studio · Acquisition and review
 
+## E179 / Room review
+
+After a Room scan or rebuild, try **Coverage** beside Front. Orange areas have little repeat support. **Floor plan** opens a level section if enough quiet motion samples were available. Set the slice height, drag the teal handles and use **Export SVG** to keep a millimeter-scale draft. Furniture may appear as a wall. Keep the original PLY and its .room and .rgb files together. See [Room review, limits and verification](e179.md).
+
 ## E178 / Object, Room and RGB
 
 Choose **New scan > Room** for a markerless 15 mm grid. Keep a corner or nearby furniture in view, move slowly and pause at useful angles. **Map** shows coverage. **RGB depth** shows a current camera-colored point cloud during scanning. In review click **RGB** beside Front on the standard or detail mesh. Try **Lift shadows** in dim rooms. Gray indicates a missing camera match. First use needs the recording and writes an optional RGB companion. See [Room and RGB](e178.md) for coverage, recovery limits and import formats.

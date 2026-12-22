@@ -406,3 +406,7 @@ Stereo owns the full-height forward search and interleaved checks. Studio burst 
 ## E178 / Room acquisition and color review
 
 Studio tint handles bounded time pairing, sensor color and calibrated per-vertex projection. Its saved module runs outside reconstruction and binds optional DLRGB1 layers to the exact PLY. The same vertex order feeds the CPU and GPU views. Room owns provisional startup and an archive of measured depth maps. The evidence guard distinguishes an interruption from a contradictory observation. Stereo owns both checked row sets. See [Room and RGB](e178.md).
+
+## E179 / Room finish and measured sections
+
+Stereo room/graph solves relative plane constraints between accepted keyframes in rectified millimeters. Studio room/finish defers fusion within a memory budget and publishes accepted poses, a native mesh and a geometry-bound DLROOM1 sidecar. Studio room/planes and room/plan produce gravity-level sections from measured surfaces. Optional distant context and RGB stay outside the solver. See [E179](e179.md).

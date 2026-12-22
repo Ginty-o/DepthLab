@@ -140,6 +140,9 @@ fn build(
     )?;
     let stamps = stamps(csv, project.takes.len())?;
     let mut paint = Paint::new(n);
+    if project.room {
+        paint.blend = vec![0; n];
+    }
     let budget = (48_000_000 / n.max(1)).clamp(4, 24);
     let mut views = 0;
     for (part, (path, rows)) in project.takes.iter().zip(stamps.iter()).enumerate() {
@@ -193,6 +196,12 @@ fn build(
         return Err("No synchronized RGB coverage".into());
     }
     crate::console::report!("RGB review: {views} synchronized camera views");
+    if project.room {
+        crate::console::report!(
+            "Blended {} vertices",
+            paint.blend.iter().filter(|&&w| w > 6000).count()
+        );
+    }
     Ok(paint.colors)
 }
 

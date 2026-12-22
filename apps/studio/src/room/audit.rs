@@ -1,0 +1,128 @@
+//! Check against independent odd rows from non-key frames. Never used
+//! to construct or accept graph links. Compare exactly the same source rays.
+use depthlab_stereo::{
+    H, W,
+    gpu::Preview,
+    tracking::{Pose, rectified},
+};
+use depthlab_usb::{
+    Result,
+    session::{self, Event},
+};
+use nalgebra::Vector3;
+use std::{fs, path::PathBuf};
+type V = Vector3<f32>;
+struct View {
+    poses: [Pose; 2],
+    z: Vec<f32>,
+    index: usize,
+}
+impl View {
+    fn error(&self, p: V) -> Option<f32> {
+        let u = (660. * p.x / p.z + 384.).round() as isize;
+        let v = (330. * p.y / p.z + 157.5).round() as isize;
+        if !(0..W as isize).contains(&u) || !(0..H as isize / 2).contains(&v) || p.z <= 0. {
+            return None;
+        }
+        let z = self.z[v as usize * W + u as usize];
+        (z > 0.).then_some((p.z - z).abs())
+    }
+}
+#[test]
+#[ignore = "Private Scan 03 DLFR plus baseline and adjusted pose CSVs"]
+fn independent_room_depth() -> Result<()> {
+    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let path = |s| PathBuf::from(std::env::var_os(s).unwrap());
+    let m = crate::depth::model(&root)?;
+    let take = path("DEPTHLAB_ROOM_TAKE");
+    let first = fs::read_to_string(path("DEPTHLAB_ROOM_BASE"))?;
+    let second = fs::read_to_string(path("DEPTHLAB_ROOM_OUTPUT").with_extension("poses.csv"))?;
+    let mut rows = first.lines().skip(1).zip(second.lines().skip(1));
+    let mut gpu = Preview::room_interleaved()?;
+    let mut pairer = crate::live::Pairer::default();
+    let mut views: Vec<View> = vec![];
+    let mut scores = [[0u64; 5]; 2];
+    let mut last: Option<(usize, Pose)> = None;
+    let mut n = 0;
+    let r = session::parallel_take(
+        fs::File::open(take)?,
+        None,
+        |_, e| {
+            let Event::Usb(f) = e else { return Ok(()) };
+            let Some(pair) = pairer.accept(f)? else {
+                return Ok(());
+            };
+            let (a, b) = rows.next().ok_or("Missing poses")?;
+            let read = |row: &str| crate::fine::row_for_take(row, pair.left.id, pair.left.tick, 1);
+            let (before, after) = (read(a)?, read(b)?);
+            assert_eq!(before.is_some(), after.is_some());
+            let (Some(p), Some(q)) = (before, after) else {
+                return Ok(());
+            };
+            let i = n;
+            n += 1;
+            if last.is_none_or(|(j, k)| {
+                i - j >= 6
+                    && (i - j >= 20
+                        || k.rotation.angle_to(&p.rotation) >= 0.06
+                        || (k.translation.vector - p.translation.vector).norm() >= 45.)
+            }) {
+                last = Some((i, p));
+                return Ok(());
+            }
+            if i % 23 != 4 {
+                return Ok(());
+            }
+            let pair = m.prepare(&pair.left.data, &pair.right.data)?;
+            let points = gpu.borrowed(&m, &pair)?;
+            let cloud = rectified(&m, &points);
+            let mut z = vec![0.; W * H / 2];
+            for s in &cloud {
+                let x = (s.x / s.z * 660. + 384.).round() as usize;
+                let y = (s.y / s.z * 330. + 157.5).round() as usize;
+                if x < W && y < H / 2 {
+                    z[x + y * W] = s.z;
+                }
+            }
+            for v in &views {
+                if i - v.index < 200 || v.poses[0].rotation.angle_to(&p.rotation) > 0.65 {
+                    continue;
+                }
+                let a = v.poses[0].inverse() * p;
+                let b = v.poses[1].inverse() * q;
+                for &s in cloud.iter().step_by(5) {
+                    if let (Some(d), Some(e)) = (
+                        v.error(a * s + a.translation.vector),
+                        v.error(b * s + b.translation.vector),
+                    ) {
+                        for (score, err) in scores.iter_mut().zip([d, e]) {
+                            score[0] += 1;
+                            score[1] += (err.min(50.) * 1000.).round() as u64;
+                            for (j, cutoff) in [5., 15., 30.].iter().enumerate() {
+                                score[2 + j] += u64::from(err <= *cutoff);
+                            }
+                        }
+                    }
+                }
+            }
+            views.push(View {
+                poses: [p, q],
+                z,
+                index: i,
+            });
+            Ok(())
+        },
+        |_| Ok(()),
+    )?;
+    crate::interrupted::verify_take(&r, None)?;
+    assert!(rows.next().is_none());
+    for [count, total, five, fifteen, thirty] in scores {
+        println!(
+            "{} held-out frames / {count} common rays / {:.3} mm capped mean / 5,15,30 mm inliers {five} {fifteen} {thirty}",
+            views.len(),
+            total as f64 / count as f64 / 1000.
+        );
+    }
+    assert!(scores[0][0] > 1000 && scores[0][0] == scores[1][0]);
+    Ok(())
+}

@@ -6,6 +6,7 @@ use nalgebra::Matrix3;
 const SCALE: f32 = 8.;
 pub const PITCHES: &[f32] = &[15., 20., 30.];
 
+pub mod graph;
 mod overlap;
 
 pub struct Registration {

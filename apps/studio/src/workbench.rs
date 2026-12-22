@@ -109,6 +109,7 @@ enum Tool {
     Section,
 }
 pub struct Bench {
+    room: crate::room::plan::Review,
     rgb: crate::tint::Review,
     pub view: View,
     g: Arc<Geometry>,
@@ -179,6 +180,7 @@ impl Bench {
             max,
             tool: Tool::Orbit,
             material: 0,
+            room: Default::default(),
             rgb: Default::default(),
             evidence: scene.evidence,
             confidence: false,
@@ -324,7 +326,8 @@ impl Bench {
                 (Tool::Measure, "Measure"),
                 (Tool::Section, "Section"),
             ] {
-                if ui.selectable_value(&mut self.tool, tool, title).changed() {
+                if ui.selectable_value(&mut self.tool, tool, title).clicked() {
+                    self.room.open=false;
                     self.drag = Default::default();
                     self.notice.clear();
                 }
@@ -337,11 +340,19 @@ impl Bench {
                 || (ui.memory(|m| m.focused().is_none())
                     && ui.input(|i| i.key_pressed(Key::F) && i.modifiers.is_none()))
             {
+                self.room.open=false;
                 self.view.yaw = 0.;
                 self.view.pitch = 0.;
                 self.view.fit(self.min, self.max);
             }
+            self.room.buttons(ui,path,&self.g,self.history.states.contains(&REMOVED));
+            if self.room.open {
+                if ui.button("Back to 3D").clicked(){self.room.open=false;}
+                return;
+            }
+            if self.room.coverage{self.rgb.active=false;}
             self.rgb.toolbar(ui,path,||self.g.clone());
+            if self.rgb.active{self.room.coverage=false;}
             if self.rgb.active {self.confidence=false;}
             if self.evidence {
                 let hint="Color by repeated depth support and consistency. Strong areas can still have systematic error.";
@@ -359,7 +370,7 @@ impl Bench {
                     .into_iter()
                     .enumerate()
                 {
-                    if ui.selectable_value(&mut self.material, i as i32, v).clicked(){self.confidence=false;self.rgb.active=false;}
+                    if ui.selectable_value(&mut self.material, i as i32, v).clicked(){self.room.coverage=false;self.confidence=false;self.rgb.active=false;}
                 }
                 ui.separator();
                 ui.checkbox(&mut self.wire, "Wireframe");
@@ -381,6 +392,9 @@ impl Bench {
                 self.tool == Tool::Section,
             );
         });
+        if self.room.open {
+            return;
+        }
         match self.tool {
             Tool::Select => self.edit(ui),
             Tool::Measure => {
@@ -521,7 +535,11 @@ impl Bench {
     }
     pub fn ui(&mut self, ui: &mut Ui, path: &Path, device: Device) {
         self.toolbar(ui, path);
-        self.canvas(ui, device, false);
+        if self.room.open {
+            self.room.show(ui, path, &self.g);
+        } else {
+            self.canvas(ui, device, false);
+        }
     }
     fn canvas(&mut self, ui: &mut Ui, device: Device, landmarks: bool) {
         let (r, response) = ui.allocate_exact_size(
@@ -577,7 +595,7 @@ impl Bench {
             r,
             Draw {
                 model: self.g.clone(),
-                colors: self.rgb.selected(),
+                colors: self.room.layer().or_else(|| self.rgb.selected()),
                 faces: self.buf.clone(),
                 matrix: m,
                 rotation: rotation.into_inner(),

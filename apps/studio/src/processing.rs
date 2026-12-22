@@ -72,7 +72,8 @@ impl Progress {
         let mut ratio = 0.;
         if !detail && let Some((take, n, total)) = standard {
             self.label = match (take, total) {
-                (0, _) => "Extracting and saving standard mesh".into(),
+                (0, 0) => "Extracting and saving standard mesh".into(),
+                (0, _) => format!("Fusing room surfaces   /   {n} of {total} poses"),
                 (_, 0) => format!("Checking take {take}"),
                 _ => format!("Standard mesh  /  take {take}  /  {n} of {total} pairs"),
             };

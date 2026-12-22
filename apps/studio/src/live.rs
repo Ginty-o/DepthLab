@@ -1776,7 +1776,8 @@ fn worker_failure(stats: &Stats, offline: bool, reason: &str) -> String {
     }
     if stats.building {
         let stage = match stats.standard_progress {
-            Some((0, _, _)) => "extracting the standard mesh".into(),
+            Some((0, 0, 0)) => "extracting the standard mesh".into(),
+            Some((0, n, total)) => format!("fusing room surfaces ({n} of {total} poses)"),
             Some((take, _, 0)) => format!("checking take {take}"),
             Some((take, n, total)) => format!("rebuilding take {take} ({n} of {total} pairs)"),
             None => "preparing the rebuild".into(),

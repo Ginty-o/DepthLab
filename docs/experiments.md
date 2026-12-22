@@ -1022,3 +1022,7 @@ Replayed three recorded E176 flashes. In the hallway 84,035 lit and 44,194 ambie
 ## E178 / Room registration and camera review
 
 The operator ran Test / Scan 03. The recording was complete. From a baseline of 1/1703 accepted mapping frames, provisional startup retained 822. Two-view depth and continuous gyro corroboration after a flat interval restored another 755. Final preview and offline mapping agreed on 1577 pose IDs and translations. The recovered surface contains 151026 faces and 81713/83579 camera-colored vertices. No ground truth for motion, dimensions or closure. Verified Studio controls and RGB shading, 349 default tests, release builds, clippy, GPU room sweep, room preview and rebuild plus real object standard and detail color replays. See [E178](e178.md).
+
+## E179 / Room finish and measured sections
+
+Scan 03 retained 1577/1703 mapping frames. Six revisit links, 3386 unused patch comparisons, mean 2.648 to 1.956 mm. On 67 non-key frames the capped depth difference fell from 17.054 to 15.027 mm. Synthetic endpoint error fell from 24.062 to 0.987 mm. A flat control admitted no links. Verified 357 default tests, release builds, clippy, stored Room reconstruction, independent odd-row audit, hallway burst, floor plan and portable RGB geometry. A real measured loop remains open. See [E179](e179.md).
