@@ -386,3 +386,7 @@ Studio pairs color luma with stereo and forwards the same observations to the na
 ## E173 / Native surface matching
 
 Studio detail/native and detail/inputs own progress, private observation files and publication. The stereo refinement module owns feature detection, 3D correspondence, revisit screening, gyro integration and joint adjustment. The old Python entry point is now a research tool. See [E173](e173.md).
+
+## E174 / Fixed-pitch reconstruction
+
+Fixed-pitch fusion reuses the census and dual-cell triangulator in spatial slabs. Confidence values follow shared vertex IDs through global cleanup. Saved PLY inspection has its own resource checks. See [E174](e174.md).

@@ -11,13 +11,23 @@ use std::{
     fs::{self, File},
     path::Path,
 };
-pub fn finish(root: &Path, take: &Path, trace: &Path, out: &Path, pitch: f32) -> Result<Mesh> {
+pub fn finish(
+    root: &Path,
+    take: &Path,
+    trace: &Path,
+    out: &Path,
+    pitch: f32,
+    scale: f32,
+) -> Result<Mesh> {
+    if !(pitch..=(pitch * 2.5).min(1.)).contains(&scale) {
+        return Err("Depth scale must be between pitch and min(2.5 pitches, 1 mm)".into());
+    }
     process(
         root,
         take,
         trace,
         out,
-        Mode::Fixed(pitch),
+        Mode::Fixed(pitch, scale),
         &AtomicBool::new(false),
         Default::default(),
     )
@@ -40,7 +50,7 @@ pub fn controlled(
 }
 enum Mode<'a> {
     Auto(Job<'a>),
-    Fixed(f32),
+    Fixed(f32, f32),
 }
 fn process(
     root: &Path,
@@ -51,15 +61,16 @@ fn process(
     cancel: &AtomicBool,
     warm: super::precompute::Cache,
 ) -> Result<Mesh> {
-    let (pitch, adapt, limit) = match &mode {
-        Mode::Fixed(p) => (*p, false, None),
+    let (pitch, fixed_scale, limit) = match &mode {
+        Mode::Fixed(p, s) => (*p, Some(*s), None),
         // A conservative first spacing for recovered stereo detail. The finer
         // grid amplified residual disagreement on the interrupted replay.
         Mode::Auto(Job {
             limit: Some(limit), ..
-        }) => (0.48, true, Some(*limit)),
-        Mode::Auto(_) => (0.38, true, None),
+        }) => (0.48, None, Some(*limit)),
+        Mode::Auto(_) => (0.38, None, None),
     };
+    let adapt = fixed_scale.is_none();
     let check = || -> Result<()> {
         if cancel.load(Ordering::Acquire) {
             Err("Detail cancelled".into())
@@ -93,7 +104,9 @@ fn process(
                 dest.join("stage.txt"),
                 "9 Resuming verified depth measurements",
             );
-            if let Ok((mesh, support, spacing)) = extract(&dest, &saved.path, pitch, adapt, check) {
+            if let Ok((mesh, support, spacing)) =
+                extract(&dest, &saved.path, pitch, fixed_scale, check)
+            {
                 fs::write(
                     dest.join("build.log"),
                     "Resumed verified depth measurements\n",
@@ -167,7 +180,7 @@ fn process(
             {
                 let _ = writeln!(&mut file, "Depth checkpoint unavailable. {e}");
             }
-            let (mesh, support, spacing) = extract(&dest, &volume, pitch, adapt, check)?;
+            let (mesh, support, spacing) = extract(&dest, &volume, pitch, fixed_scale, check)?;
             Ok((mesh, support, spacing, note))
         },
         |s| {
@@ -228,9 +241,10 @@ fn extract(
     dest: &Path,
     volume: &Path,
     pitch: f32,
-    adapt: bool,
+    fixed_scale: Option<f32>,
     check: impl Fn() -> Result<()> + Copy,
 ) -> Result<(Mesh, Vec<u8>, f32)> {
+    let adapt = fixed_scale.is_none();
     let mut spacing = pitch;
     let mesh = loop {
         check()?;
@@ -238,11 +252,19 @@ fn extract(
             dest.join("stage.txt"),
             format!("10 Reconstructing the surface at {spacing:.2} mm"),
         )?;
-        let result = depthlab_stereo::volume::detail::reconstruct_supported(
-            &mut File::open(volume)?,
-            spacing,
-            check,
-        );
+        let mut file = File::open(volume)?;
+        let result = if let Some(scale) = fixed_scale {
+            fs::write(dest.join("depth-scale.txt"), format!("{scale:.3}"))?;
+            depthlab_stereo::volume::detail::reconstruct_tiled(
+                &mut file,
+                spacing,
+                scale,
+                super::fair::detail_memory(),
+                check,
+            )
+        } else {
+            depthlab_stereo::volume::detail::reconstruct_supported(&mut file, spacing, check)
+        };
         let reason = match result {
             Ok((m, s)) if !adapt || super::fair::fits(m.vertices.len(), m.faces.len()) => {
                 break (m, s);
@@ -432,13 +454,8 @@ fn inspect_reconstruction() -> Result<()> {
     let dest =
         std::path::PathBuf::from(env::var_os("DEPTHLAB_RECOVERED_DETAIL").ok_or("missing dest")?);
     fs::create_dir(&dest)?;
-    let (mesh, s, p) = extract(
-        &dest,
-        &path,
-        env::var("DEPTHLAB_PITCH")?.parse()?,
-        false,
-        || Ok(()),
-    )?;
+    let pitch = env::var("DEPTHLAB_PITCH")?.parse()?;
+    let (mesh, s, p) = extract(&dest, &path, pitch, Some(pitch), || Ok(()))?;
     eprintln!("{} faces", mesh.faces.len());
     publish(&dest, mesh, s, p, None, || Ok(()))?;
     Ok(())

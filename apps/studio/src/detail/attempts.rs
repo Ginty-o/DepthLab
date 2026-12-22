@@ -103,7 +103,7 @@ mod tests {
             true,
             true,
             || Ok(()),
-            |src| super::super::extract(&dir, &dir.join(src.volume()), 0.48, true, || Ok(())),
+            |src| super::super::extract(&dir, &dir.join(src.volume()), 0.48, None, || Ok(())),
             |s| errors.push(s.to_owned()),
         )?;
         assert_eq!(errors.len(), 2);

@@ -484,3 +484,7 @@ Keep local motion estimates separate from poses admitted to the visible map. A l
 ## E173 / Native surface matching
 
 Replace the Python post-scan worker with in-process Rust so Studio can match and verify surfaces without a Python environment. Accept a different feature selection only under coverage and held-out checks. Weight smoothness by elapsed camera interval to avoid abrupt corrections between adjacent samples. Preserve stereo and standard fallbacks. See [E173](e173.md).
+
+## E174 / Fixed-pitch reconstruction
+
+Keep grid pitch independent from the physical depth scale for fixed-pitch experiments. A narrow band increased noise and holes in the same scene. Keep automatic defaults until multiple scenes show reliable quality. See [E174](e174.md).

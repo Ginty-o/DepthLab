@@ -919,12 +919,16 @@ pub struct Mesh {
     pub faces: Vec<[usize; 3]>,
 }
 impl Mesh {
-    pub(crate) fn compact(mut self) -> Self {
+    pub(crate) fn compact(self) -> Self {
+        self.compact_with(|_| {})
+    }
+    fn compact_with(mut self, mut keep: impl FnMut(usize)) -> Self {
         let mut remap = vec![usize::MAX; self.vertices.len()];
         let mut v = Vec::new();
         for i in self.faces.iter_mut().flatten() {
             if remap[*i] == usize::MAX {
                 remap[*i] = v.len();
+                keep(*i);
                 v.push(self.vertices[*i])
             }
             *i = remap[*i];
@@ -937,22 +941,47 @@ impl Mesh {
     /// Never smooth, displace or weld the remaining measurements.
     pub fn without_collapsed_faces(mut self) -> Self {
         let before = self.faces.len();
-        self.faces.retain(|face| {
-            let [a, b, c] =
-                face.map(|i| self.vertices[i].map(|v| (f64::from(v) * 100_000.).round_ties_even()));
-            (b - a).cross(&(c - a)).norm_squared() > 0.
-        });
+        self.discard_collapsed();
         if self.faces.len() == before {
             self
         } else {
             self.compact()
         }
     }
+    fn discard_collapsed(&mut self) {
+        self.faces.retain(|face| {
+            let [a, b, c] =
+                face.map(|i| self.vertices[i].map(|v| (f64::from(v) * 100_000.).round_ties_even()));
+            (b - a).cross(&(c - a)).norm_squared() > 0.
+        });
+    }
+    /// Filter once after joining slabs so components crossing a cut count as one.
+    pub(crate) fn clean_supported(mut self, evidence: &[u8], minimum: usize) -> (Self, Vec<u8>) {
+        self.discard_collapsed();
+        let keep = self.component_filter(Some(minimum));
+        self.faces.retain(keep);
+        let mut support = Vec::with_capacity(evidence.len());
+        let mesh = self.compact_with(|i| support.push(evidence[i]));
+        (mesh, support)
+    }
     /// Largest surface by triangle count. Keep the full scan separately.
     pub fn largest(&self) -> Self {
         self.components(None)
     }
     pub fn components(&self, minimum: Option<usize>) -> Self {
+        let faces = self
+            .faces
+            .iter()
+            .copied()
+            .filter(self.component_filter(minimum))
+            .collect();
+        Self {
+            vertices: self.vertices.clone(),
+            faces,
+        }
+        .compact()
+    }
+    fn component_filter(&self, minimum: Option<usize>) -> impl FnMut(&[usize; 3]) -> bool + use<> {
         fn root(p: &mut [usize], mut i: usize) -> usize {
             while p[i] != i {
                 p[i] = p[p[i]];
@@ -977,20 +1006,10 @@ impl Mesh {
             .enumerate()
             .max_by_key(|(_, n)| *n)
             .map(|(i, _)| i);
-        let faces = self
-            .faces
-            .iter()
-            .copied()
-            .filter(|t| {
-                let i = root(&mut parents, t[0]);
-                minimum.map_or(Some(i) == keep, |n| counts[i] >= n)
-            })
-            .collect();
-        Self {
-            vertices: self.vertices.clone(),
-            faces,
+        move |t| {
+            let i = root(&mut parents, t[0]);
+            minimum.map_or(Some(i) == keep, |n| counts[i] >= n)
         }
-        .compact()
     }
 
     pub fn save(&self, path: &std::path::Path) -> super::Result<()> {

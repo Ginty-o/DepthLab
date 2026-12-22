@@ -998,3 +998,7 @@ An 85.375 s recovered take yielded 3,164 admitted poses, 97 fewer than the origi
 ## E173 / Native surface matching
 
 Two release replays of the same 4,687-pair recording with Python off PATH produced byte-identical 0.48 mm meshes, support and pitch in 48.717 and 47.512 seconds. The final solution met IR coverage exactly. The synthetic image test and real calibration fixture test passed. Raw IR outliers persist. For commands, thresholds and limitations see the replay notes. See [E173](e173.md).
+
+## E174 / Fixed-pitch reconstruction
+
+Tiled 0.48 mm control matched the previous mesh and support exactly. At 0.20 mm, restoring the 0.48 mm depth scale raised projected PCB crop coverage from 68.49% to 87.50%. Both dense variants had greater roughness than the original. See the replay commands and validation results. See [E174](e174.md).

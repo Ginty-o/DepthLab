@@ -1,5 +1,9 @@
 # DepthLab Studio · Acquisition and review
 
+## E174 / Optional high density rebuild
+
+For a single markerless take, --finish-detail TAKE POSES NEW_DIR 0.20 0.48 uses a 0.20 mm grid and a 0.48 mm depth scale. Use --view NEW_DIR/scene.ply for inspection. Large surfaces can take several minutes and multiple GB. The original automatic settings remain in use for Finish and Reprocess. See [E174](e174.md) for comparisons and limitations.
+
 ## E173 / Native surface matching
 
 Finish or Reprocess a single markerless take to use [native detail processing](e173.md). Studio saves the standard mesh first. Stereo, color feature matching, infrared verification and gyro refinement run in Rust without Python packages. If joint alignment cannot be verified, Studio tries stereo detail and retains the standard mesh. Check build.log for coverage, retries and spacing. The 7,200-pair limit applies to joint refinement. Larger or recovered takes can still use bounded stereo.

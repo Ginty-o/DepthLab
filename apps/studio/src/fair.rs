@@ -52,6 +52,13 @@ pub fn fits(nv: usize, nf: usize) -> bool {
     free_ram() > (2u64 << 30) + nv as u64 * 320 + nf as u64 * 200
 }
 pub fn free_ram() -> u64 {
+    memory().0
+}
+pub fn detail_memory() -> u64 {
+    let (physical, commit) = memory();
+    physical.min(commit)
+}
+fn memory() -> (u64, u64) {
     #[cfg(windows)]
     {
         #[repr(C)]
@@ -60,7 +67,9 @@ pub fn free_ram() -> u64 {
             load: u32,
             phys: u64,
             free: u64,
-            other: [u64; 5],
+            total_commit: u64,
+            free_commit: u64,
+            other: [u64; 3],
         }
         #[link(name = "kernel32")]
         unsafe extern "system" {
@@ -71,15 +80,28 @@ pub fn free_ram() -> u64 {
             load: 0,
             phys: 0,
             free: 0,
-            other: [0; 5],
+            total_commit: 0,
+            free_commit: 0,
+            other: [0; 3],
         };
         // SAFETY: repr(C) MEMORYSTATUSEX with length set, valid for the call.
         if unsafe { GlobalMemoryStatusEx(&mut state) } != 0 {
-            return state.free;
+            return (state.free, state.free_commit);
         }
     }
-    0
+    (0, 0)
 }
+// A saved PLY can be inspected without the additional copies needed for
+// merging layers. Leave the ordinary project and edit limits unchanged.
+fn fits_large_view(nv: usize, nf: usize, free: u64, file_bytes: u64) -> bool {
+    nv <= 40_000_000
+        && nf <= 80_000_000
+        && file_bytes >= nv as u64 * 6 + nf as u64 * 8
+        // CPU points, normals, packed geometry and GPU staging. Per face,
+        // allow for usize indices, two u32 copies, upload and selection.
+        && free > (2u64 << 30) + nv as u64 * 144 + nf as u64 * 96
+}
+
 pub fn read(src: &Path) -> Result<Mesh> {
     parse(src, false)
 }
@@ -116,13 +138,21 @@ fn parse(src: &Path, viewer: bool) -> Result<Mesh> {
         }
     }
     let [nv, nf] = counts;
-    if nv < 3 || nf == 0 || !fits(nv, nf) {
+    if nv < 3
+        || nf == 0
+        || !(fits(nv, nf)
+            || viewer && fits_large_view(nv, nf, detail_memory(), src.metadata()?.len()))
+    {
         return Err("mesh size outside inspection limits".into());
     }
     let mut mesh = Mesh {
         vertices: vec![],
         faces: vec![],
     };
+    if viewer && (nv > 8_000_000 || nf > 16_000_000) {
+        mesh.vertices.try_reserve_exact(nv)?;
+        mesh.faces.try_reserve_exact(nf)?;
+    }
     for _ in 0..nv {
         let s = line()?;
         let mut it = s.split_whitespace();
@@ -154,4 +184,13 @@ fn parse(src: &Path, viewer: bool) -> Result<Mesh> {
         return Err("unexpected trailing data".into());
     }
     Ok(mesh)
+}
+
+#[test]
+fn large_inspection_needs_plausible_bytes_and_ram() {
+    assert!(fits_large_view(25_000_000, 49_000_000, 32 << 30, 2 << 30));
+    assert!(!fits_large_view(25_000_000, 49_000_000, 8 << 30, 2 << 30));
+    assert!(!fits_large_view(25_000_000, 49_000_000, 32 << 30, 128));
+    assert!(!fits_large_view(41_000_000, 49_000_000, 64 << 30, 2 << 30));
+    assert!(!fits(25_000_000, 49_000_000));
 }

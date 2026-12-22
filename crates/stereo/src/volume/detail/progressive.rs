@@ -25,6 +25,7 @@ impl Default for Progressive {
                 fine: vec![],
                 data: vec![],
                 pitch: PITCH,
+                vote_pitch: PITCH,
             },
             recent: VecDeque::new(),
             ages: vec![],
@@ -83,7 +84,7 @@ impl Progressive {
         screen(&mut frame.depth, views.len() - 1, &views, &poses)?;
         // Prefer the work area near the optical axis. Keep earlier tiles until
         // space is needed so a small sweep can accumulate additional evidence.
-        let mut keys = frame.tiles(PITCH).into_keys().collect::<Vec<_>>();
+        let mut keys = frame.tiles(PITCH, PITCH).into_keys().collect::<Vec<_>>();
         if keys.len() > PER_VIEW {
             let rank = |k: &Key| {
                 let p = r * ((vec(*k) + V::repeat(0.5)) * (8. * PITCH)) + v;

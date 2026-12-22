@@ -9,7 +9,9 @@ use std::{
 #[path = "fusion.rs"]
 mod fusion;
 mod progressive;
+mod slabs;
 pub use progressive::Progressive;
+pub use slabs::reconstruct_tiled;
 type V = Vector3<f32>;
 #[derive(Default, Clone, Copy)]
 struct Vote {
@@ -52,6 +54,16 @@ struct Grid {
     data: Vec<Vec<Vote>>,
     fine: Vec<bool>,
     pitch: f32,
+    // Distance scale for depth evidence can exceed the output cell pitch.
+    vote_pitch: f32,
+}
+fn is_fine(census: &HashMap<Key, (u16, u16)>, k: Key) -> bool {
+    let detail = |k: &Key| {
+        census
+            .get(k)
+            .is_some_and(|&(seen, sharp)| sharp >= 3 && sharp * 2 >= seen)
+    };
+    detail(&k) || (0..3).any(|axis| detail(&shift(k, axis, -1)) || detail(&shift(k, axis, 1)))
 }
 fn slot(i: usize, fine: bool) -> usize {
     if fine {
@@ -75,12 +87,12 @@ impl Grid {
             };
             let fine = self.fine[id];
             let v = self.data[id][slot(i, fine)];
-            if v.valid(self.pitch).is_none() {
+            if v.valid(self.vote_pitch).is_none() {
                 continue;
             }
             let strength = (v.sum / 14.).min(1.).sqrt();
             let near = (v.near as f32 / v.hits as f32).sqrt();
-            let stable = 1. / (1. + v.scatter / (self.pitch * self.pitch));
+            let stable = 1. / (1. + v.scatter / (self.vote_pitch * self.vote_pitch));
             confidence += strength * near * stable * if fine { 1. } else { 0.90 };
             count += 1;
         }
@@ -90,13 +102,13 @@ impl Grid {
     fn measured(&self, k: Key) -> Option<f32> {
         let (block, i) = address(k);
         let id = *self.idx.get(&block)?;
-        self.data[id][slot(i, self.fine[id])].valid(self.pitch)
+        self.data[id][slot(i, self.fine[id])].valid(self.vote_pitch)
     }
     fn get(&self, k: Key) -> Option<f32> {
         let (block, i) = address(k);
         let id = *self.idx.get(&block)?;
         if self.fine[id] || i & 73 == 0 {
-            return self.data[id][slot(i, self.fine[id])].valid(self.pitch);
+            return self.data[id][slot(i, self.fine[id])].valid(self.vote_pitch);
         }
         // Even lattice nodes span neighboring tiles. Require all interpolation endpoints.
         let mut total = 0.;
@@ -119,9 +131,10 @@ impl Grid {
             .iter()
             .filter_map(|k| self.idx.get(k).map(|&id| (id, *k)))
             .collect();
+        let vote_pitch = self.vote_pitch;
         if jobs.len() < 3000 {
             for (id, key) in jobs {
-                Self::integrate_tile(key, &mut self.data[id], f, self.pitch);
+                Self::integrate_tile(key, &mut self.data[id], f, self.pitch, vote_pitch);
             }
             return;
         }
@@ -139,14 +152,14 @@ impl Grid {
                 if !batch.is_empty() {
                     scope.spawn(move || {
                         for &(id, k) in batch {
-                            Self::integrate_tile(k, &mut blocks[id - start], f, pitch);
+                            Self::integrate_tile(k, &mut blocks[id - start], f, pitch, vote_pitch);
                         }
                     });
                 }
             }
         });
     }
-    fn integrate_tile(tile: Key, block: &mut [Vote], f: &Frame, pitch: f32) {
+    fn integrate_tile(tile: Key, block: &mut [Vote], f: &Frame, pitch: f32, vote_pitch: f32) {
         let scale = f.scale as f32;
         let origin = f.r * (vec(tile) * (8. * pitch)) + f.v;
         let step = if block.len() == 512 { 1 } else { 2 };
@@ -169,13 +182,13 @@ impl Grid {
                     }
                     let (x, y) = (x as usize, y as usize);
                     let d = f.depth[x + f.w * y] - z;
-                    if d.abs() > pitch * 2.75 {
+                    if d.abs() > vote_pitch * 2.75 {
                         continue;
                     }
                     block[slot(i + 8 * j + 64 * k, step == 1)].observe(
                         d,
                         (280. / z).powi(2).clamp(0.4, 1.2) * f.light(x, y),
-                        pitch,
+                        vote_pitch,
                         step == 2,
                     );
                 }
@@ -184,6 +197,13 @@ impl Grid {
     }
     fn extract(&self) -> Result<Mesh> {
         let blocks = self.idx.keys().copied().collect::<Vec<_>>();
+        let edges = self.edges(&blocks)?;
+        let mut v = Volume::import_fine(self.pitch);
+        v.quality = true;
+        Ok(v.triangulate(edges, |k| self.get(k))
+            .without_collapsed_faces())
+    }
+    fn edges(&self, blocks: &[Key]) -> Result<Vec<(Key, usize, bool)>> {
         let workers = std::thread::available_parallelism().map_or(4, |n| n.get().clamp(1, 12));
         let count = std::sync::atomic::AtomicUsize::new(0);
         // Budget edges independently from votes. Keep more for small or mainly coarse grids.
@@ -239,10 +259,7 @@ impl Grid {
             Ok(edges)
         })?;
         edges.sort_unstable();
-        let mut v = Volume::import_fine(self.pitch);
-        v.quality = true;
-        Ok(v.triangulate(edges, |k| self.get(k))
-            .without_collapsed_faces())
+        Ok(edges)
     }
 }
 struct Frame {
@@ -321,7 +338,7 @@ impl Frame {
             h,
         })
     }
-    fn tiles(&self, pitch: f32) -> HashMap<Key, bool> {
+    fn tiles(&self, pitch: f32, vote_pitch: f32) -> HashMap<Key, bool> {
         let mut touched = HashMap::new();
         let scale = self.scale as f32;
         let stride = 2 * self.scale;
@@ -340,7 +357,7 @@ impl Frame {
                 // Include the signed band on both sides of a tile boundary.
                 for delta in [0., -2.25, 2.25] {
                     let tile =
-                        ((p + ray * (delta * pitch)) / (pitch * 8.)).map(|x| x.floor() as i32);
+                        ((p + ray * (delta * vote_pitch)) / (pitch * 8.)).map(|x| x.floor() as i32);
                     *touched.entry(tile.into()).or_insert(false) |= edge;
                 }
             }
@@ -362,7 +379,15 @@ pub fn reconstruct_checked(
 pub fn reconstruct_supported(
     reader: &mut (impl Read + Seek),
     pitch: f32,
+    check: impl FnMut() -> Result<()>,
+) -> Result<(Mesh, Vec<u8>)> {
+    reconstruct_mode(reader, pitch, check, None)
+}
+fn reconstruct_mode(
+    reader: &mut (impl Read + Seek),
+    pitch: f32,
     mut check: impl FnMut() -> Result<()>,
+    slabs: Option<slabs::Limits>,
 ) -> Result<(Mesh, Vec<u8>)> {
     check()?;
     let mut magic = [0; 8];
@@ -381,6 +406,7 @@ pub fn reconstruct_supported(
     let mut census = HashMap::<Key, (u16, u16)>::new();
     let mut schedule = vec![];
     let mut entries = 0usize;
+    let vote_pitch = slabs.as_ref().map_or(pitch, |s| s.vote_pitch);
     // A small batch overlaps tile lookup for adjacent views. Consume the
     // resulting schedules in camera order. Do not retain decoded depth maps.
     for first in (0..n).step_by(6) {
@@ -389,12 +415,17 @@ pub fn reconstruct_supported(
             let mut batch = vec![];
             for _ in first..(first + 6).min(n) {
                 let f = Frame::read(reader, scale, lit)?;
-                batch.push(scope.spawn(move || f.tiles(pitch)));
+                batch.push(scope.spawn(move || f.tiles(pitch, vote_pitch)));
             }
             for task in batch {
                 let tiles = task.join().map_err(|_| "tile census failed")?;
                 entries += tiles.len();
-                if census.len() + tiles.len() > 1_250_000 || entries > 24_000_000 {
+                let (max_keys, max_entries) = if slabs.is_some() {
+                    (5_000_000, 80_000_000)
+                } else {
+                    (1_250_000, 24_000_000)
+                };
+                if census.len() + tiles.len() > max_keys || entries > max_entries {
                     return Err("excessive sparse volume footprint".into());
                 }
                 for (&k, &fine) in &tiles {
@@ -410,19 +441,18 @@ pub fn reconstruct_supported(
     if reader.read(&mut [0; 1])? != 0 {
         return Err("trailing depth data".into());
     }
+    if let Some(limits) = slabs {
+        return slabs::run(reader, pitch, (scale, lit), census, schedule, limits, check);
+    }
     let mut grid = Grid {
         idx: HashMap::new(),
         data: vec![],
         fine: vec![],
         pitch,
+        vote_pitch,
     };
     // Preserve a one-block margin on either side of recurring relief.
     // Flat interiors remain on the coarser sub-lattice.
-    let detail = |k: &Key| {
-        census
-            .get(k)
-            .is_some_and(|&(seen, sharp)| sharp >= 3 && sharp * 2 >= seen)
-    };
     for (&k, &(seen, _)) in &census {
         if seen < 4 {
             continue;
@@ -431,8 +461,7 @@ pub fn reconstruct_supported(
             return Err("detail tile budget exceeded, increase pitch".into());
         }
         grid.idx.insert(k, grid.fine.len());
-        let fine = detail(&k)
-            || (0..3).any(|axis| detail(&shift(k, axis, -1)) || detail(&shift(k, axis, 1)));
+        let fine = is_fine(&census, k);
         grid.fine.push(fine);
         grid.data
             .push(vec![Vote::default(); if fine { 512 } else { 64 }]);
@@ -494,6 +523,7 @@ mod tests {
     fn coarse_samples_cross_into_fine_without_duplicate_nodes() {
         let mut g = Grid {
             pitch: 0.5,
+            vote_pitch: 0.5,
             idx: HashMap::from([([-1, 0, 0], 0), ([0, 0, 0], 1)]),
             fine: vec![false, true],
             data: vec![vec![Vote::default(); 64], vec![Vote::default(); 512]],
@@ -551,6 +581,68 @@ mod tests {
         }
         d
     }
+    #[test]
+    fn slab_cuts_preserve_topology_geometry_and_confidence() {
+        let raw = data(10);
+        let mut archive = b"DLVOL041".to_vec();
+        archive.extend(&raw[8..16]);
+        let luma = (0..768 * 632).map(|i| (i % 256) as u8).collect::<Vec<_>>();
+        for frame in raw[16..].chunks_exact(48 + 4 * 768 * 632) {
+            archive.extend(frame);
+            archive.extend(&luma);
+        }
+        // One X column per job cuts through both surfaces, a step and X=0.
+        for (pitch, bytes) in [(0.35, &raw), (0.20, &archive)] {
+            let (whole, expected) =
+                reconstruct_supported(&mut Cursor::new(bytes), pitch, || Ok(())).unwrap();
+            let limits = slabs::Limits {
+                vote_pitch: pitch,
+                tiles: 1,
+                output_bytes: 64 << 20,
+            };
+            let (joined, actual) =
+                reconstruct_mode(&mut Cursor::new(bytes), pitch, || Ok(()), Some(limits)).unwrap();
+            assert!(whole.faces.len() > 300);
+            assert_eq!(whole.vertices.len(), joined.vertices.len());
+            assert!(whole.vertices == joined.vertices);
+            assert!(whole.faces == joined.faces);
+            assert!(expected == actual);
+        }
+    }
+
+    #[test]
+    fn slab_output_budget_and_cancellation_are_enforced() {
+        let raw = data(10);
+        let limits = slabs::Limits {
+            vote_pitch: 0.2,
+            tiles: 4,
+            output_bytes: 1,
+        };
+        let failure = reconstruct_mode(&mut Cursor::new(&raw), 0.2, || Ok(()), Some(limits));
+        assert!(
+            failure
+                .err()
+                .unwrap()
+                .to_string()
+                .contains("output exceeds")
+        );
+        for scale in [0.19, 0.51, f32::NAN] {
+            assert!(
+                reconstruct_tiled(&mut Cursor::new(&raw), 0.2, scale, 16 << 30, || Ok(())).is_err()
+            );
+        }
+        assert!(reconstruct_tiled(&mut Cursor::new(&raw), 0.2, 0.48, 1 << 30, || Ok(())).is_err());
+        let mut checks = 0;
+        let stopped = reconstruct_tiled(&mut Cursor::new(&raw), 0.2, 0.2, 16 << 30, || {
+            checks += 1;
+            if checks > 15 {
+                return Err("interrupted".into());
+            }
+            Ok(())
+        });
+        assert_eq!(stopped.err().unwrap().to_string(), "interrupted");
+    }
+
     #[test]
     fn tilted_plane_spike_and_step_get_distinct_treatment() {
         let raw = data(10);
@@ -634,8 +726,10 @@ mod tests {
             raw.extend(bytemuck::cast_slice::<_, u8>(&depth));
             raw.extend(&light);
         }
-        for pitch in [0.38, 0.48] {
-            let (m, _) = reconstruct_supported(&mut Cursor::new(&raw), pitch, || Ok(())).unwrap();
+        for (pitch, scale) in [(0.20, 0.20), (0.20, 0.48), (0.38, 0.38), (0.48, 0.48)] {
+            let (m, _) =
+                reconstruct_tiled(&mut Cursor::new(&raw), pitch, scale, 16 << 30, || Ok(()))
+                    .unwrap();
             let levels = [-16., 0., 16.].map(|x| {
                 let mut z: Vec<_> = m
                     .vertices
@@ -649,7 +743,7 @@ mod tests {
                 z[z.len() / 2]
             });
             let heights = [levels[0] - levels[1], levels[0] - levels[2]];
-            eprintln!("grid {pitch}, synthetic step estimates {heights:?}");
+            eprintln!("grid {pitch} depth scale {scale}, synthetic step estimates {heights:?}");
             assert!((heights[0] - 0.50).abs() < 0.05 && (heights[1] - 2.).abs() < 0.05);
         }
     }

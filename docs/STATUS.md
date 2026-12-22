@@ -1,6 +1,10 @@
 # Handoff · 2026-12-22
 
-## Current handoff - E173
+## Current handoff - E174
+
+[Fixed 0.20 mm reconstruction](e174.md) is available as an explicit Studio command. A 373-view archive produced 65.25 million triangles using a 0.48 mm depth scale. More coverage but also more roughness and depth overlap than the 0.48 mm grid. Check the original before interpreting fine detail. No default change or physical capture.
+
+## Previous handoff - E173
 
 [Native surface matching](e173.md) is installed in Studio. Color and IR feature matching, revisit checks and gyro refinement run in Rust. Two Python-free detail replays produced identical meshes and support at 0.48 mm in 48.7 and 47.5 seconds. The joint solution passed on a recording previously limited to stereo. Screened IR coverage just met its threshold, and older unscreened matches still contain outliers. Check additional scenes and measured references before making accuracy claims. No changes to live capture or existing projects.
 

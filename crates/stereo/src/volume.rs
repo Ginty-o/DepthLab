@@ -429,9 +429,23 @@ impl Volume {
         edges: Vec<(Key, usize, bool)>,
         get: impl Fn(Key) -> Option<f32>,
     ) -> Mesh {
-        let mut ids = HashMap::new();
-        let mut vertices = vec![];
-        let mut faces = vec![];
+        let mut mesh = Mesh {
+            vertices: vec![],
+            faces: vec![],
+        };
+        self.append_edges(edges, get, &mut HashMap::new(), &mut mesh);
+        mesh.compact()
+    }
+    // Fixed-pitch reconstruction carries the cells touching a slab cut forward.
+    // Key by integer lattice cell, never by the rounded vertex position.
+    fn append_edges(
+        &self,
+        edges: Vec<(Key, usize, bool)>,
+        get: impl Fn(Key) -> Option<f32>,
+        ids: &mut HashMap<Key, usize>,
+        mesh: &mut Mesh,
+    ) {
+        let Mesh { vertices, faces } = mesh;
         for (k, a, negative) in edges {
             let u = (a + 1) % 3;
             let v = (a + 2) % 3;
@@ -474,7 +488,6 @@ impl Volume {
                 faces.extend([[i, j, k], [i, k, l]]);
             }
         }
-        Mesh { vertices, faces }.compact()
     }
     /// Preserve supplied world coordinates when registration already used surveyed poses.
     pub fn world_mesh(&self) -> Mesh {
