@@ -185,7 +185,7 @@ fn build(
                 )?;
                 interrupted::verify_take(&audit, limit)?;
             }
-            _ => return Err("RGB requires a native USB recording".into()),
+            _ => return Err("RGB requires a supported camera recording".into()),
         }
         if sample.cursor != rows.len() {
             return Err("RGB poses do not match the recording".into());

@@ -150,6 +150,7 @@ impl Studio {
             live::Source::Replay(file),
             p,
             live::Options {
+                connection: None,
                 quality: self.quality,
                 disk_first: self.disk_first,
                 name: self.setup.name.clone(),
@@ -437,7 +438,13 @@ impl Studio {
         Frame::NONE.inner_margin(Margin::symmetric(margin,18)).show(ui,|ui|{
             ScrollArea::vertical().show(ui,|ui|{
                 ui.label(RichText::new(self.setup.heading()).strong().size(26.));
-                ui.colored_label(MUTED,"USB   /   Infrared depth and white fill   /   Continuous capture");
+                if let Some(link)=&self.home.connection{
+                    link.status(ui);
+                    if link.route.is_some(){ui.label("20 fps wireless scan. Power off the scanner if the link fails and lights stay on.");}
+                }else{
+                    ui.colored_label(MUTED,"USB   /   Infrared depth and white fill   /   Continuous capture");
+                    ui.small("For Wi-Fi, choose Scanner connection on Home before starting.");
+                }
                 ui.add_space(10.);
                 let w=ui.available_width().min(width);
                 ui.horizontal_top(|ui|{
@@ -545,7 +552,7 @@ impl Studio {
                         if !valid{ui.colored_label(Color32::YELLOW,"Enter a scan name.");}
                         let can_start=continuing || self.setup.mode!=2 || self.setup.layout.is_some();
                         ui.add_space(4.);
-                        if super::home::primary(ui,"Prepare scanner",self.ready && valid && can_start){
+                        if super::home::primary(ui,"Prepare scanner",self.ready && valid && can_start && self.home.connection.as_ref().is_none_or(|link|link.ready())){
                             self.ready=false;
                             let p=match self.setup.checked_project(&dir) {
                                 Ok(p)=>p,
@@ -553,7 +560,7 @@ impl Studio {
                             };
                             let detail=!continuing && self.setup.mode==0;
                             let run=live::Live::start_in(self.root.clone(),live::Source::Usb(depthlab_usb::sdk::DepthMode::RapidFill(depthlab_usb::sdk::ScanLimit::UntilStop)),p,
-                                live::Options{dir,quality:self.quality,disk_first:self.disk_first,name:name.to_owned(),detail,key:true,feedback:self.sounds,playback_only:false});
+                                live::Options{connection:self.home.connection.clone(),dir,quality:self.quality,disk_first:self.disk_first,name:name.to_owned(),detail,key:true,feedback:self.sounds,playback_only:false});
                             self.live=Some(run);
                         }
                         ui.colored_label(MUTED,"Lights stay off until you press Scan.");

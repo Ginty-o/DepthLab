@@ -84,7 +84,7 @@ pub fn candidate(path: &Path) -> bool {
             .is_ok_and(|m| m.len() >= 8 + 36 * (1_941_504 + 1_941_505))
             && f.read_exact(&mut buf).is_ok()
             && &buf[..8] == b"DLFR0002"
-            && buf[8] == session::Link::RapidFill as u8
+            && matches!(buf[8], 5 | 6)
     })
 }
 pub fn restore(path: &Path) -> Result<(Project, String)> {

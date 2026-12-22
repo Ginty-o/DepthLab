@@ -434,3 +434,7 @@ The USB response watch tracks confirmed camera samples and requests white shutdo
 ## E185 / Room illumination and gravity
 
 The bounded motion buffer now carries all six channels. Room pairs quiet acceleration windows with poses to level the cameras and orbit basis. The RGB transfer curve runs on display copies. The optical watch only reports status, with separate frame freshness and brightness checks after verified Room startup. See [E185](e185.md).
+
+## E186 / Studio wireless scanning
+
+Home owns an optional connection across projects. Idle heartbeats and live capture serialize access. The USB crate owns Wi-Fi control, bounded reading, JPEG adaptation and DLFR0002 link 6. Studio shares calibrated pair processing, gyro, reconstruction and RGB review. A metadata survey avoids repeated decompression. See [E186](e186.md).

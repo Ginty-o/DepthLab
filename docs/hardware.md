@@ -127,3 +127,7 @@ Three fixed camera exposures and two four-second 40 Hz IR-only trials, first sti
 ## E176 / IR at room distances
 
 Three supervised plane pulses with camera requests 2000, 4000 and 4000. Stock protections, off acknowledgements and idle quiet USB on all three. The first and hallway brightness checks were inconclusive. See [E176](e176.md).
+
+## E186 / Studio wireless scanning
+
+Home connection cue ca.pcm and green indicator heartbeat acknowledged over USB and TCP. Prior physical observations apply. Ambient, short IR, then supervised combined IR/white Room capture with motion passed on the direct scanner AP with USB physically connected. Returned to idle wired channel and disconnected the AP. See [E186](e186.md).

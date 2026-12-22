@@ -5,6 +5,7 @@ type Samples = [(u32, [i16; 3])];
 #[derive(Default)]
 pub struct Zero {
     windows: Vec<V>,
+    pub wireless: bool,
 }
 impl Zero {
     pub fn observe(&mut self, ordinal: usize, t: u32, s: &Samples) {
@@ -58,7 +59,7 @@ impl Zero {
     }
     pub fn step(&self, s: &Samples, start: u32, end: u32) -> Option<[f32; 3]> {
         let dt = end.wrapping_sub(start);
-        if dt.abs_diff(250) > 1 {
+        if dt.abs_diff(if self.wireless { 500 } else { 250 }) > 1 {
             return None;
         }
         Some((rotation(s, start, end)? - self.bias() * (dt as f32 / 10000.)).into())

@@ -1,7 +1,7 @@
 //! Two repetitions of the EXStar green idle indication and passive timeout.
 use crate::{Result, button::open_hid, control::send, status::StatusClient};
 use std::{thread::sleep, time::Duration};
-const GREEN: &[u8] = &[48, 3, 16, 48, 14, 1, 0, 255, 1, 0, 0, 1, 0, 0, 83];
+pub(crate) const GREEN: &[u8] = &[48, 3, 16, 48, 14, 1, 0, 255, 1, 0, 0, 1, 0, 0, 83];
 pub fn check() -> Result<()> {
     for n in 1..=2 {
         let state = StatusClient::open()?.connection()?.0;

@@ -6,6 +6,7 @@ publish.workspace = true
 
 [dependencies]
 nusb = "0.2"
+zune-jpeg = "0.5.15"
 
 [target.'cfg(windows)'.dependencies]
 hidapi = { version = "2.6.7", default-features = false, features = ["windows-native"] }

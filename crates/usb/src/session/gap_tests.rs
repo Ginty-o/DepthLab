@@ -257,3 +257,65 @@ fn inspect_interruption() -> Result<()> {
     }
     Ok(())
 }
+
+#[test]
+#[ignore = "E186 private wireless Room trial, writes a fresh offline fixture"]
+fn wireless_mapping_boundary() -> Result<()> {
+    use crate::session::{Block, put};
+    let mut input = BufReader::new(File::open(std::env::var("DEPTHLAB_ROOM_TAKE")?)?);
+    header(&mut input)?;
+    let mut out = File::create_new(std::env::var("DEPTHLAB_WIFI_FIXTURE")?)?;
+    out.write_all(MAGIC)?;
+    let mut n = 0;
+    let mut p = Packet::default();
+    let mut inserted = false;
+    loop {
+        p.read(&mut input)?;
+        p.verify();
+        assert!(p.valid);
+        assert_eq!(p.buf[0], Link::WirelessScan as u8);
+        let us = u64::from_le_bytes(p.buf[10..18].try_into()?);
+        let kind = p.buf[1];
+        if kind == 6 && !inserted {
+            // The short attended test logged the first exposure change on
+            // the same iteration that both light responses were verified.
+            put(
+                &mut out,
+                Link::WirelessScan,
+                n,
+                Block {
+                    kind: 5,
+                    us,
+                    data: p.buf[22..30].to_vec(),
+                },
+            )?;
+            n += 1;
+            inserted = true;
+        }
+        put(
+            &mut out,
+            Link::WirelessScan,
+            n,
+            Block {
+                kind,
+                us,
+                data: p.buf[22..].to_vec(),
+            },
+        )?;
+        n += 1;
+        if p.end() {
+            break;
+        }
+    }
+    drop(out);
+    assert!(inserted);
+    let report = crate::session::survey(
+        File::open(std::env::var("DEPTHLAB_WIFI_FIXTURE")?)?,
+        None,
+        |_, _| Ok(()),
+    )?;
+    report.verify()?;
+    assert_eq!(report.mapping_start()..report.mapping_end(), 39..115);
+    assert_eq!(report.frames, [127; 3]);
+    Ok(())
+}

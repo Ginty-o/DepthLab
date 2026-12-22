@@ -6,6 +6,7 @@ mod capture;
 mod catalog;
 mod checkpoint;
 mod closure;
+mod connection;
 mod console;
 mod dense;
 mod depth;
@@ -68,6 +69,8 @@ mod trash;
 mod view_cube;
 mod viewport;
 mod warm_standard;
+#[cfg(test)]
+mod wireless_test;
 mod workbench;
 mod workspace;
 mod zero;

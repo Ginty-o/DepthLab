@@ -13,7 +13,7 @@ use eframe::egui::*;
 use std::{
     path::{Path, PathBuf},
     thread::{self, JoinHandle},
-    time::{Duration, Instant},
+    time::Duration,
 };
 
 pub enum Action {
@@ -46,7 +46,7 @@ enum Page {
 }
 enum ResultItem {
     Picked(Option<String>),
-    Link(String),
+    Link(super::connection::Link),
     Report(String),
     Review(Review),
     Deletion(Box<super::trash::Plan>),
@@ -70,7 +70,8 @@ pub struct Home {
     pair: Option<Pair>,
     task: Option<JoinHandle<Result<ResultItem, String>>>,
     doing: String,
-    connection: Option<(Instant, String)>,
+    pub connection: Option<super::connection::Link>,
+    network: super::connection::Settings,
     confirmed: bool,
     white: bool,
     earlier: bool,
@@ -252,10 +253,9 @@ impl Home {
                         self.import = p;
                     }
                 }
-                Ok(ResultItem::Link(s)) => self.connection = Some((Instant::now(), s)),
+                Ok(ResultItem::Link(s)) => self.connection = Some(s),
                 Ok(ResultItem::Report(m)) => {
                     self.message = m;
-                    self.connection = None;
                 }
                 Ok(ResultItem::Review(r)) => self.plan = Some(r),
                 Ok(ResultItem::Deletion(plan)) => self.deletion = Some(plan),
@@ -691,13 +691,11 @@ impl Home {
             .show(ui, |ui| {
                 ui.set_width(rail - 32.);
                 ui.label(RichText::new("EINSTAR 2").strong().size(18.));
-                let link = self
-                    .connection
-                    .as_ref()
-                    .map_or("USB not checked".to_string(), |(t, s)| {
-                        format!("{s}\nChecked {} s ago", t.elapsed().as_secs())
-                    });
-                ui.colored_label(MUTED, link);
+                if let Some(link) = &self.connection {
+                    link.status(ui)
+                } else {
+                    ui.colored_label(MUTED, "USB or Wi-Fi");
+                }
                 ui.add_space(6.);
                 if ui
                     .add_enabled(
@@ -950,23 +948,31 @@ impl Home {
             }
             Page::Link => {
                 ui.heading("Scanner connection");
-                ui.label("EINSTAR 2   /   USB");
-                ui.label("Close EXStar and leave the scanner powered on. The connection check reads link speed, idle status and health. Cameras stay off.");
-                if primary(ui, "Connect via USB", idle) {
-                    let root = root.to_owned();
-                    self.connection = None;
-                    self.run("Checking USB", move || {
-                        Ok(ResultItem::Link(station::check(&root)?))
-                    });
+                ui.label("Close EXStar first. Listen for a chirp and watch the connection light. Cameras stay off until you start a scan.");
+                if let Some(link) = &self.connection {
+                    link.status(ui);
+                    if ui.add_enabled(idle, Button::new(if link.ready() {"Disconnect scanner"} else {"Choose another connection"}))
+                        .on_hover_text("Release Studio control. The LED returns to waiting after the scanner timeout.")
+                        .clicked(){
+                        link.disconnect();
+                        self.message = if link.route.is_some_and(|r|r.direct()){
+                            "Scanner released. To leave the scanner network choose Connect via USB, or switch networks in Windows.".into()
+                        }else{String::new()};
+                        self.connection = None;
+                    }
+                } else if let Some(result) = self.network.choose(ui, idle) {
+                    match result {
+                        Err(e) => self.message = e.to_string(),
+                        Ok(route) => {
+                            let root = root.to_owned();
+                            self.run("Connecting scanner", move || {
+                                Ok(ResultItem::Link(super::connection::Connection::open(
+                                    &root, route,
+                                )?))
+                            });
+                        }
+                    }
                 }
-                if let Some((t, s)) = &self.connection {
-                    ui.colored_label(MINT, s);
-                    ui.label(format!("Checked {} seconds ago. The handle is released between operations. Scan checks the device again.",t.elapsed().as_secs()));
-                }
-                ui.colored_label(
-                    MUTED,
-                    "Connect directly to a SuperSpeed USB port for scanning.",
-                );
             }
             Page::Guide => {
                 ui.heading("Camera calibration");
@@ -979,7 +985,14 @@ impl Home {
                     &mut self.confirmed,
                     "EXStar closed, board centered, light path clear. I am monitoring the scanner.",
                 );
-                if primary(ui, "Launch guide", idle && self.confirmed) {
+                if self.connection.is_some() {
+                    ui.label("Disconnect in Scanner connection before starting USB calibration.");
+                }
+                if primary(
+                    ui,
+                    "Launch guide",
+                    idle && self.confirmed && self.connection.is_none(),
+                ) {
                     let white = self.white;
                     let root = root.to_owned();
                     self.confirmed = false;

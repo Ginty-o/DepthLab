@@ -293,6 +293,11 @@ fn gyro_history_survives_lag_and_rejects_overflow() {
 }
 #[derive(Default)]
 pub struct DepthControl {
+    #[cfg(windows)]
+    pub network: crate::wifi::Metrics,
+    /// Earliest received pair eligible for mapping. Zero keeps the USB policy.
+    pub mapping_floor: std::sync::atomic::AtomicU64,
+    pub connected_cue: std::sync::atomic::AtomicBool,
     // One pending edge per capture. Only the USB owner sends reports.
     tracking_cue: std::sync::atomic::AtomicU8,
     pub exposure: crate::exposure::Controls,
@@ -426,6 +431,7 @@ impl DepthControl {
         let mut edges = crate::exposure::Edges::default();
         let mut tick = self.ticks().0;
         let mut seen = start;
+        let mut led = start;
         let result = (|| {
             while !self.stopped() && start.elapsed() < Duration::from_secs(30) {
                 let now = self.ticks().0;
@@ -435,6 +441,10 @@ impl DepthControl {
                 }
                 if seen.elapsed() > Duration::from_millis(600) {
                     return Err("UI stalled while armed".into());
+                }
+                if led.elapsed() >= Duration::from_secs(1) {
+                    crate::control::send(h, crate::indicator::GREEN)?;
+                    led = std::time::Instant::now();
                 }
                 let keys = crate::status::read_keys(h)?;
                 if edges.scan(keys, &self.exposure) {

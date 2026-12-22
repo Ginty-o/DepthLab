@@ -1,6 +1,10 @@
 # Handoff · 2026-12-22
 
-## Current handoff - E185
+## Current handoff - E186
+
+[Wi-Fi scanning](e186.md) installed. Home selects USB, Direct Wi-Fi or a private routed address. Short attended Room capture passed with the cable attached and both shutdown acknowledgements. Rebuild accepted 77/80, no missing frames. PC left the AP and returned to idle USB. Next validation is a supervised moving pass with a physical stop. A separate router is untested.
+
+## Previous handoff - E185
 
 [Room light, gravity and drift](e185.md) installed. The 112 s recording recovered 96.4% of mapping poses. Weak returns now warn after verified startup. Leveling and display brightness default on. The chair under the print differed laterally by 27-31 mm on revisit despite continuous tracking. No loop links. Replay and synthetic checks only. Next physical check is a supervised repeat ending with Scan. Preserve the project as a drift fixture.
 

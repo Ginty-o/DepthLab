@@ -433,6 +433,12 @@ fn run(
     if recording {
         let c = depth.unwrap();
         let _ = c.ready_at.set(Instant::now());
+        if fill && c.key_start.load(std::sync::atomic::Ordering::Acquire) {
+            if c.connected_cue.load(std::sync::atomic::Ordering::Acquire) {
+                send(&h, crate::status::CALIBRATION_CUE)?;
+            }
+            send(&h, crate::indicator::GREEN)?;
+        }
         c.await_scan(&h)?;
         if c.stopped() {
             return Err("Cancelled while preparing".into());
@@ -538,6 +544,7 @@ fn run(
     let mut assist_started = None;
     let mut assist_done = false;
     let mut next_progress = Duration::from_secs(1);
+    let mut next_indicator = next_progress;
     let mut last_pairs = 0;
     while (continuous
         || t.elapsed()
@@ -558,6 +565,10 @@ fn run(
         if depth.is_some_and(|c| c.stopped()) {
             requested = true;
             break;
+        }
+        if fill && !ended && t.elapsed() >= next_indicator {
+            send(&h, crate::indicator::GREEN)?;
+            next_indicator = t.elapsed() + Duration::from_secs(1);
         }
         if let Some(Tap::Guide(_, flag)) = &tap
             && flag.stop.load(std::sync::atomic::Ordering::Relaxed)

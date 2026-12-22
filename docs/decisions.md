@@ -536,3 +536,7 @@ After full startup, Room can retire white fill on verified stereo evidence and c
 ## E185 / Room illumination and gravity
 
 During Room sweeps, changing views can defeat brightness verification despite healthy camera delivery. Warn on weak image evidence after verified startup and keep stream timeouts, manual stop and shutdown checks. Use gravity and brightness in the viewer to keep the raw measurement frame and stored sensor values reproducible. See [E185](e185.md).
+
+## E186 / Studio wireless scanning
+
+Keep the saved direct AP and a private two-port route separate. Report radio quality only on the direct AP. Keep original JPEG packets and distinguish received gaps, processing latency and pose loss. Stop explicitly on communication loss. Never transfer control or resume lights automatically. See [E186](e186.md).

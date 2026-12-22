@@ -1050,3 +1050,7 @@ Two interrupted chair and wall passes reproduced brightness timeouts. Simulated 
 ## E185 / Room illumination and gravity
 
 Replayed the 4,479-pair Room prefix, reproduced the earlier light cutoff, verified the warning policy and compared two chair revisits with within-visit controls. Gravity locked within 0.60 degrees of the saved result. Auto brightness changed median displayed vertex luma from 49 to 118. No physical capture or source project changes. See [E185](e185.md).
+
+## E186 / Studio wireless scanning
+
+With USB attached, the supervised 4 s physical trigger over Wi-Fi captured 127 pairs and 127 RGB frames at 20 Hz. No missing IDs. Both off commands acknowledged. Room rebuilt 77/80 mapping poses, 3,906 triangles, 2,807 colored vertices. A later start discarded useful pairs. Tested private endpoint selection on the same network. Real router coverage remains open. See [E186](e186.md).

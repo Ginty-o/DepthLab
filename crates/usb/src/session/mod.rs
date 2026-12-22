@@ -3,6 +3,7 @@ mod stream;
 pub use stream::{
     parallel, parallel_take,
     prefix::{Prefix, inspect},
+    survey,
 };
 mod packed;
 mod spool;
@@ -14,7 +15,7 @@ pub fn free_space(path: &std::path::Path) -> std::io::Result<u64> {
 }
 #[cfg(test)]
 mod tests;
-mod timeline;
+pub(crate) mod timeline;
 use crate::Result;
 use std::sync::{
     Arc,
@@ -39,10 +40,14 @@ pub enum Link {
     Rapid = 3,
     RapidShort = 4,
     RapidFill = 5,
+    WirelessScan = 6,
 }
 impl Link {
     pub fn rapid(self) -> bool {
-        matches!(self, Self::Rapid | Self::RapidShort | Self::RapidFill)
+        matches!(
+            self,
+            Self::Rapid | Self::RapidShort | Self::RapidFill | Self::WirelessScan
+        )
     }
 }
 struct Block {
@@ -151,7 +156,7 @@ pub(crate) fn write_buffered(
     status: Arc<BufferStatus>,
     capture: impl FnOnce(&Writer) -> Result<()>,
 ) -> Result<Report> {
-    let continuous = link == Link::RapidFill && seconds == 0;
+    let continuous = matches!(link, Link::RapidFill | Link::WirelessScan) && seconds == 0;
     let folder = path.parent().unwrap_or(Path::new(".")).to_owned();
     let remaining = Arc::new(AtomicU64::new(if continuous {
         let available = storage::available(&folder)?;
@@ -212,7 +217,13 @@ pub(crate) fn write_buffered(
     let disk = worker.join().map_err(|_| "disk thread failed")?;
     result.map_err(|e| format!("{e}, disk={disk:?}"))?;
     disk?;
-    replay(File::open(path)?, |_, _| Ok(()))
+    if link == Link::WirelessScan {
+        // Every JPEG already passed the live decoder. Recheck the persisted
+        // checksums, envelope and sensor timeline before publishing.
+        survey(File::open(path)?, None, |_, _| Ok(()))
+    } else {
+        replay(File::open(path)?, |_, _| Ok(()))
+    }
 }
 /// Host microseconds reflect observation of the final fragment. Only trust events after successful replay.
 pub fn replay(input: impl Read, visit: impl FnMut(u64, Event<'_>) -> Result<()>) -> Result<Report> {

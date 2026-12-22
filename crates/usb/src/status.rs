@@ -206,6 +206,18 @@ impl StatusClient {
         Ok((parse_state(&data), start.elapsed()))
     }
 
+    /// For a verified Studio owner only. The firmware reverts to waiting
+    /// when these reports cease. Do not take over a wireless channel.
+    pub fn connected(&mut self, chirp: bool) -> Result<()> {
+        let s = self.connection()?.0;
+        if s.channel != 0 || s.state > 1 {
+            return Err("USB scanner no longer available".into());
+        }
+        if chirp {
+            crate::control::send(&self.hid, CALIBRATION_CUE)?;
+        }
+        crate::control::send(&self.hid, crate::indicator::GREEN)
+    }
     /// One stock scanner sound. No volume changes or user-supplied filenames.
     pub fn cue(&mut self, name: &str) -> Result<()> {
         let bytes: &[u8] = match name {

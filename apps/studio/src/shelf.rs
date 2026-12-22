@@ -506,6 +506,7 @@ fn recover_interrupted_project() -> depthlab_usb::Result<()> {
             Source::Replay(path.clone()),
             Project::default(),
             Options {
+                connection: None,
                 quality: Default::default(),
                 disk_first: true,
                 dir: dir.to_owned(),

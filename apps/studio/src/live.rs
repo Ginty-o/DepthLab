@@ -1,4 +1,4 @@
-//! Real-time native USB and paced replay share the same bounded processing path.
+//! USB, decoded Wi-Fi and paced replay share the same bounded processing path.
 use depthlab_stereo::{Point, gpu::Preview};
 use depthlab_usb::{
     Result,
@@ -136,6 +136,8 @@ impl Pairer {
 }
 #[derive(Default)]
 struct Stats {
+    wireless: bool,
+    connection: Option<super::connection::Link>,
     rgb: crate::tint::Stream,
     warm_enabled: bool,
     standard_pitch: Option<f32>,
@@ -361,6 +363,7 @@ fn process(
     ready.send(())?;
     let blackout = stats.lock().unwrap().blackout.clone();
     let mut zero = super::zero::Zero::default();
+    zero.wireless = stats.lock().unwrap().wireless;
     let mut gravity = super::room::level::Level::default();
     let mut previous = None;
     let mut first = None;
@@ -502,7 +505,11 @@ fn process(
             timed_pair(*origin.get_or_insert(id), id, seconds, &control)
         } else {
             !rapid
-                || control.active_ir.load(std::sync::atomic::Ordering::Acquire)
+                || (control.active_ir.load(std::sync::atomic::Ordering::Acquire)
+                    && (ordinal as u64)
+                        >= control
+                            .mapping_floor
+                            .load(std::sync::atomic::Ordering::Acquire))
                 || (control.stage.load(std::sync::atomic::Ordering::Acquire) == 0 && {
                     let s = stats.lock().unwrap();
                     (s.replay_start..s.replay_end).contains(&ordinal)
@@ -535,7 +542,7 @@ fn process(
             } else if hybrid && (!auto || nav.assist.locked()) {
                 let hint = from.map_or([0.; 3], |t| {
                     if nav.assist.map().is_empty() {
-                        super::scan::gyro_step(&gyro, t, tick)
+                        super::scan::gyro_step(&gyro, t, tick, zero.wireless)
                     } else {
                         depthlab_stereo::hybrid::rotation(&gyro, t, tick)
                             .map(Into::into)
@@ -992,10 +999,11 @@ fn run(
     } else {
         None
     };
-    if matches!(session, Some(3..=5))
+    if matches!(session, Some(3..=6))
         && let Source::Replay(path) = &source
     {
-        let report = depthlab_usb::session::replay(std::fs::File::open(path)?, |_, _| Ok(()))?;
+        let report =
+            depthlab_usb::session::survey(std::fs::File::open(path)?, None, |_, _| Ok(()))?;
         report.verify()?;
         let mut s = stats.lock().unwrap();
         s.rapid = true;
@@ -1025,6 +1033,9 @@ fn run(
     } else {
         (Default::default(), None)
     };
+    let connection = stats.lock().unwrap().connection.clone();
+    let wireless = connection.as_ref().is_some_and(|l| l.route.is_some()) || session == Some(6);
+    stats.lock().unwrap().wireless = wireless;
     let worker_stats = stats.clone();
     let base = root.clone();
     let worker = thread::spawn(move || {
@@ -1032,10 +1043,14 @@ fn run(
     });
     let mut p = Pairer {
         use_color: stats.lock().unwrap().recovery == depthlab_stereo::tracking::Recovery::Guarded,
-        rapid: matches!(
-            source,
-            Source::Usb(DepthMode::RapidInfrared | DepthMode::RapidShort | DepthMode::RapidFill(_))
-        ) || matches!(session, Some(3..=5)),
+        rapid: !wireless
+            && matches!(
+                source,
+                Source::Usb(
+                    DepthMode::RapidInfrared | DepthMode::RapidShort | DepthMode::RapidFill(_)
+                )
+            )
+            || matches!(session, Some(3..=5)),
         ..Default::default()
     };
     let mut start = None;
@@ -1111,7 +1126,9 @@ fn run(
         #[cfg(windows)]
         if !paced {
             c.stage.store(1, std::sync::atomic::Ordering::Release);
-            if let Source::Usb(mode) = source {
+            if wireless {
+                super::connection::guard(&root)?;
+            } else if let Source::Usb(mode) = source {
                 super::capture::guard_output(
                     &root,
                     if mode.session_seconds() == 0 {
@@ -1191,7 +1208,37 @@ fn run(
                     c.stage.store(2, std::sync::atomic::Ordering::Release);
                     if let Some(path) = record {
                         let tmp = path.with_extension("partial");
-                        let report = depthlab_usb::sdk::record_rapid(mode, &c, &tmp, submit)?;
+                        let mut owner = connection.as_ref().map(|l| l.device.lock().unwrap());
+                        if let Some(l) = &connection
+                            && !l.ready()
+                        {
+                            return Err("Reconnect the scanner from Home".into());
+                        }
+                        let report = if wireless {
+                            let scanner = owner
+                                .as_mut()
+                                .and_then(|s| s.as_mut())
+                                .ok_or("Wi-Fi session closed. Reconnect from Home.")?;
+                            match scanner.record(&c, &tmp, submit) {
+                                Ok(report) => report,
+                                Err(e) => {
+                                    if let Some(l) = &connection {
+                                        l.fail(e.to_string());
+                                    }
+                                    if let Some(s) = owner.as_mut() {
+                                        s.take();
+                                    }
+                                    return Err(e);
+                                }
+                            }
+                        } else {
+                            if connection.is_some() {
+                                depthlab_usb::initialization::idle()?;
+                            }
+                            c.connected_cue
+                                .store(connection.is_none(), std::sync::atomic::Ordering::Release);
+                            depthlab_usb::sdk::record_rapid(mode, &c, &tmp, submit)?
+                        };
                         crate::console::report!("{report:?}");
                         report.verify()?;
                         std::fs::hard_link(&tmp, path)?;
@@ -1230,7 +1277,7 @@ fn run(
     } else if p.count == 0 && c.stopped() {
         "Cancelled"
     } else {
-        "USB idle"
+        if wireless { "Wi-Fi idle" } else { "USB idle" }
     };
     let dt = p
         .previous
@@ -1738,6 +1785,7 @@ fn drift_warns_once_without_sounding_a_false_return() {
     assert_eq!(a.transition(8, 0, true), None);
 }
 pub struct Options {
+    pub connection: Option<super::connection::Link>,
     pub quality: super::quality::Quality,
     pub disk_first: bool,
     pub detail: bool,
@@ -1748,6 +1796,7 @@ pub struct Options {
     pub feedback: bool,
 }
 pub struct Live {
+    connection: Option<super::connection::Link>,
     rgb: bool,
     lift: bool,
     leveled: bool,
@@ -1920,6 +1969,7 @@ impl Live {
         source: Source,
         mut project: super::project::Project,
         Options {
+            connection,
             quality,
             disk_first,
             name,
@@ -1944,6 +1994,10 @@ impl Live {
         let recovering =
             matches!(source, Source::Replay(_)) && !playback_only && project.takes.is_empty();
         let title = match &source {
+            Source::Usb(_) if connection.as_ref().is_some_and(|l| l.route.is_some()) => format!(
+                "{}Wi-Fi / IR + white",
+                if project.room { "Room / " } else { "" }
+            ),
             Source::Replay(_) if recovering => "Recover scan".to_owned(),
             Source::Replay(p) if project.takes.contains(p) => "Offline rebuild".into(),
             Source::Replay(_) => "Depth replay".to_owned(),
@@ -1968,6 +2022,7 @@ impl Live {
         );
         {
             let mut s = stats.lock().unwrap();
+            s.connection = connection.clone();
             s.detail_requested = detail;
             s.room = project.room;
             s.live_detail = rapid
@@ -2250,6 +2305,7 @@ impl Live {
             job: Some(job),
             scene: None,
             status: String::new(),
+            connection,
             source: title,
             dest,
         }
@@ -2317,6 +2373,39 @@ impl Live {
             )
         };
         let stage = self.control.stage.load(Acquire);
+        #[cfg(windows)]
+        if !self.offline
+            && let Some(link) = &self.connection
+            && link.route.is_some()
+        {
+            let net = &self.control.network;
+            if net.shutdown_fault.load(Acquire) {
+                ui.colored_label(
+                    Color32::LIGHT_RED,
+                    RichText::new("Power off the scanner now. Wireless shutdown is unconfirmed.")
+                        .strong()
+                        .size(18.),
+                );
+            }
+            let missing = net.stereo_lost.load(Acquire);
+            let rgb = net.rgb_lost.load(Acquire);
+            let late = net.delayed.load(Acquire);
+            ui.horizontal_wrapped(|ui|{
+                if !link.ready(){link.status(ui);}
+                else if active && !building{
+                    link.radio(ui);
+                    let fps=net.fps.load(Acquire);
+                    let delay=net.roundtrip.load(Acquire);
+                    if stage==4 && (delay>150 || (fps>0 && fps<16)){
+                        ui.colored_label(Color32::YELLOW,format!("Slow delivery  {fps} fps / {delay} ms status"));
+                    }else if fps>0 {ui.small(format!("{fps} fps / {delay} ms status"));}
+                }
+                if late>0{ui.colored_label(Color32::YELLOW,format!("{late} late stereo deliveries"));}
+                if missing+rgb>0{
+                    ui.colored_label(Color32::YELLOW,format!("Missing frames   {missing} stereo / {rgb} color")).on_hover_text("Check wireless range and network traffic. Frame ID gaps can also originate on the scanner.");
+                }
+            });
+        }
         let preparing = active && !self.offline && !building && stage < 4;
         let settling = active && !building && stage == 5;
         let scanning = active
@@ -2434,7 +2523,7 @@ impl Live {
                     } else if !self.offline {
                         ui.spinner();
                         ui.label(match stage {
-                            1 => "Checking USB connection...",
+                            1 => "Checking scanner connection...",
                             2 => "Preparing cameras...",
                             3 => "Checking room light...",
                             _ => "Preparing scanner...",
@@ -3026,3 +3115,73 @@ mod tests {
 #[cfg(test)]
 #[path = "live_bench.rs"]
 mod live_bench;
+
+#[cfg(windows)]
+#[test]
+#[ignore = "Attended Wi-Fi room scan. Physical key, IR + white, 4 seconds"]
+fn wireless_studio_trial() -> Result<()> {
+    use std::sync::atomic::Ordering::{Acquire, Release};
+    if std::env::var("DEPTHLAB_ATTENDED").as_deref() != Ok("wifi-4s") {
+        return Err("Operator required".into());
+    }
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let output = root.join("local/E186");
+    let path = output.join(format!("trial-{}.dlfr", std::process::id()));
+    let stats = Shared::default();
+    let c = Arc::<DepthControl>::default();
+    c.key_start.store(true, Release);
+    c.stop_after_secs.store(4, Release);
+    c.room_response.store(true, Release);
+    c.exposure.enable();
+    c.exposure.step(true);
+    {
+        let mut s = stats.lock().unwrap();
+        s.connection = Some(super::connection::Connection::open(
+            &root,
+            Some(depthlab_usb::wifi::Route::DIRECT),
+        )?);
+        s.room = true;
+        s.rapid = true;
+        s.rgb.enable(true);
+        s.far = super::room::FAR;
+        s.show_sensors = true;
+        s.recovery = depthlab_stereo::tracking::Recovery::Guarded;
+    }
+    let beat = Arc::downgrade(&c);
+    thread::spawn(move || {
+        let mut shown = false;
+        while let Some(c) = beat.upgrade() {
+            c.heartbeat();
+            if c.armed.load(Acquire) && !shown {
+                println!("ARMED - tap Scan once");
+                shown = true;
+            }
+            drop(c);
+            thread::sleep(Duration::from_millis(20));
+        }
+    });
+    println!("Saving to {}", path.display());
+    let result = run(
+        root,
+        Source::Usb(DepthMode::RapidFill(
+            depthlab_usb::sdk::ScanLimit::UntilStop,
+        )),
+        c.clone(),
+        stats.clone(),
+        Some(&path),
+    );
+    let s = stats.lock().unwrap();
+    println!(
+        "Tracking {} lost {}, frames {} preview skipped {}. Delivery {} fps, lost {} stereo {} RGB, {} delayed",
+        s.tracked,
+        s.lost,
+        s.received,
+        s.preview_drops,
+        c.network.fps.load(Acquire),
+        c.network.stereo_lost.load(Acquire),
+        c.network.rgb_lost.load(Acquire),
+        c.network.delayed.load(Acquire)
+    );
+    println!("{}", result?);
+    Ok(())
+}

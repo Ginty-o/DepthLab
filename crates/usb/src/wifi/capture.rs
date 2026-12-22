@@ -18,7 +18,7 @@ impl Session {
         }
         Ok(())
     }
-    fn dark(&mut self) -> Result<()> {
+    pub(super) fn dark(&mut self) -> Result<()> {
         for (id, p) in [(29, &[0u8][..]), (32, &[8, 0]), (32, &[16, 0]), (34, &[0])] {
             self.set(id, p)?
         }

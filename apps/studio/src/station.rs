@@ -1,6 +1,6 @@
 //! Explicit USB link check and existing supervised calibration launcher.
 use std::{path::Path, process::Command};
-fn shell(root: &Path) -> Command {
+pub(super) fn shell(root: &Path) -> Command {
     let mut c = Command::new("powershell.exe");
     #[cfg(windows)]
     {

@@ -1,8 +1,12 @@
 # Studio Home and multi-scan projects
 
+## Scanner connection
+
+Select **Scanner connection** on Home before preparing a scan. Choose USB, Direct Wi-Fi or Router. A scanner chirp and green indicator accompany connection. The saved Wi-Fi profile can be used with USB still attached. Disconnect before changing transports or using USB calibration. See [connection instructions and warnings](e186.md).
+
 ## Interrupted scans
 
-A project with an unclaimed continuous USB recording shows **Recovery available**. Its interrupted row offers **Recover scan**. This checks the saved data in the background and builds a standard surface. A recovered recipe references the checked section of its original recording. Rebuild and Continue use that section again. Raw playback and retirement are unavailable for partial recordings. Permanent deletion still requires the usual review and preserves recordings needed by other scans or pending continuations.
+A project with an unclaimed continuous USB or wireless recording shows **Recovery available**. Its interrupted row offers **Recover scan**. This checks the saved data in the background and builds a standard surface. A recovered recipe references the checked section of its original recording. Rebuild and Continue use that section again. Raw playback and retirement are unavailable for partial recordings. Permanent deletion still requires the usual review and preserves recordings needed by other scans or pending continuations.
 
 **Stereo detail** identifies the independent infrared finish. The standard mesh is available alongside it. A surface can be saved even if neither detail route passes. Check the explanation in the result and the local detail log.
 

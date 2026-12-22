@@ -52,6 +52,7 @@ fn header(input: &mut impl Read) -> Result<()> {
     Ok(())
 }
 fn consume(
+    skip_pixels: bool,
     limit: Option<Prefix>,
     mut checkpoint: Option<&mut Prefix>,
     mut next: impl FnMut(&mut Packet) -> Result<()>,
@@ -59,6 +60,7 @@ fn consume(
     mut index: impl FnMut(Index) -> Result<()>,
 ) -> Result<Report> {
     let mut state = timeline::State::default();
+    state.skip_pixels = skip_pixels;
     let mut last = 0;
     let mut source = None;
     let mut packet = Packet::default();
@@ -67,10 +69,11 @@ fn consume(
         if let Some(expected) = limit
             && n == expected.blocks
         {
-            if current != expected || source != Some(Link::RapidFill) {
+            if current != expected || !matches!(source, Some(Link::RapidFill | Link::WirelessScan))
+            {
                 return Err("Recovered data changed since inspection".into());
             }
-            let mut report = state.finish(Link::RapidFill, 0, index)?;
+            let mut report = state.finish(source.ok_or("missing capture link")?, 0, index)?;
             report.interrupted = true;
             current.check()?;
             return Ok(report);
@@ -86,10 +89,13 @@ fn consume(
             3 => Link::Rapid,
             4 => Link::RapidShort,
             5 => Link::RapidFill,
+            6 => Link::WirelessScan,
             _ => return Err("invalid transport".into()),
         };
-        if (checkpoint.is_some() || limit.is_some()) && link != Link::RapidFill {
-            return Err("Only USB RapidFill is supported for recovery".into());
+        if (checkpoint.is_some() || limit.is_some())
+            && !matches!(link, Link::RapidFill | Link::WirelessScan)
+        {
+            return Err("Only continuous scans support recovery".into());
         }
         let us = u64::from_le_bytes(buf[10..18].try_into()?);
         if buf[2..10] != n.to_le_bytes() || us < last || *source.get_or_insert(link) != link {
@@ -121,6 +127,7 @@ pub fn indexed(
 ) -> Result<Report> {
     header(&mut input)?;
     consume(
+        false,
         None,
         None,
         |p| {
@@ -144,6 +151,24 @@ pub fn parallel(
 pub fn parallel_take(
     input: impl Read + Send,
     limit: Option<Prefix>,
+    visit: impl FnMut(u64, Event<'_>) -> Result<()>,
+    index: impl FnMut(Index) -> Result<()>,
+) -> Result<Report> {
+    parallel_impl(input, limit, false, visit, index)
+}
+/// Check transport integrity and index a take without repeatedly expanding
+/// JPEGs. Does not validate pixel decoding. Use full replay for reconstruction.
+pub fn survey(
+    input: impl Read + Send,
+    limit: Option<Prefix>,
+    visit: impl FnMut(u64, Event<'_>) -> Result<()>,
+) -> Result<Report> {
+    parallel_impl(input, limit, true, visit, |_| Ok(()))
+}
+fn parallel_impl(
+    input: impl Read + Send,
+    limit: Option<Prefix>,
+    skip_pixels: bool,
     visit: impl FnMut(u64, Event<'_>) -> Result<()>,
     index: impl FnMut(Index) -> Result<()>,
 ) -> Result<Report> {
@@ -188,6 +213,7 @@ pub fn parallel_take(
         });
         let mut order = ready.iter().cycle();
         let result = consume(
+            skip_pixels,
             limit,
             None,
             |p| {

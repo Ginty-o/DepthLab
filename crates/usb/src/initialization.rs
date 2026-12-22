@@ -1,7 +1,7 @@
 //! No optical enable. Verify cleanup even after an acquisition or validation error.
 use crate::{Result, listen, live, readiness, status::StatusClient};
 use std::time::{Duration, Instant};
-pub(crate) fn idle() -> Result<u128> {
+pub fn idle() -> Result<u128> {
     let t = Instant::now();
     let mut c = StatusClient::open()?;
     loop {

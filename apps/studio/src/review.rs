@@ -135,6 +135,7 @@ impl Take {
                     Some(
                         session::Link::Rapid | session::Link::RapidShort | session::Link::RapidFill,
                     ) => "USB Rapid",
+                    Some(session::Link::WirelessScan) => "Wi-Fi scan",
                     Some(session::Link::Usb) => "USB",
                     _ => "Wi-Fi",
                 }

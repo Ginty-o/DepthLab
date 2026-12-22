@@ -237,21 +237,17 @@ fn replay_with_stages(
             src.read_exact(&mut header)?;
             src.rewind()?;
             if &header == b"DLFR0002" {
-                let audit = session::parallel_take(
-                    src,
-                    limit,
-                    |_, ev| {
-                        if let Event::Motion(m) = ev {
-                            if room_finish.enabled() {
-                                motion.push((m.ticks, m.axes));
-                            }
-                            gyro.push((m.ticks, [m.axes[3], m.axes[4], m.axes[5]]));
+                let audit = session::survey(src, limit, |_, ev| {
+                    if let Event::Motion(m) = ev {
+                        if room_finish.enabled() {
+                            motion.push((m.ticks, m.axes));
                         }
-                        Ok(())
-                    },
-                    |_| Ok(()),
-                )?;
+                        gyro.push((m.ticks, [m.axes[3], m.axes[4], m.axes[5]]));
+                    }
+                    Ok(())
+                })?;
                 verify(&audit)?;
+                zero.wireless = audit.link == Some(session::Link::WirelessScan);
                 received += audit.frames[1];
                 missing += audit.missing[0];
                 if audit.link.is_some_and(session::Link::rapid) {
@@ -275,7 +271,8 @@ fn replay_with_stages(
         }
 
         if let Some(&last) = stages.last()
-            && (window.end == usize::MAX || window.len() as u64 <= u64::from(last) * 40)
+            && (window.end == usize::MAX
+                || window.len() as u64 <= u64::from(last) * if zero.wireless { 20 } else { 40 })
         {
             return Err("Checkpoints must precede the end of a Rapid recording".into());
         }
@@ -396,7 +393,7 @@ fn replay_with_stages(
                 } else if guided && (!project.auto || journal.nav.assist.locked()) {
                     let rotation = from.map_or([0.; 3], |start| {
                         if journal.nav.assist.map().is_empty() {
-                            gyro_step(&gyro, start, t)
+                            gyro_step(&gyro, start, t, zero.wireless)
                         } else {
                             depthlab_stereo::hybrid::rotation(&gyro, start, t)
                                 .map(Into::into)
@@ -873,9 +870,9 @@ pub(super) fn render(mesh: depthlab_stereo::tracking::Mesh) -> super::viewport::
 }
 
 /// Camera-frame rotation guess from gyro channels. Reject incomplete intervals.
-pub fn gyro_step(gyro: &[(u32, [i16; 3])], start: u32, end: u32) -> [f32; 3] {
+pub fn gyro_step(gyro: &[(u32, [i16; 3])], start: u32, end: u32, wireless: bool) -> [f32; 3] {
     let dt = end.wrapping_sub(start);
-    if dt.abs_diff(250) > 1 {
+    if dt.abs_diff(if wireless { 500 } else { 250 }) > 1 {
         return [0.; 3];
     }
     let mut n = 0;
@@ -897,7 +894,7 @@ pub fn gyro_step(gyro: &[(u32, [i16; 3])], start: u32, end: u32) -> [f32; 3] {
         }
         n += 1;
     }
-    if !(19..=21).contains(&n) {
+    if !(if wireless { 39..=41 } else { 19..=21 }).contains(&n) {
         return [0.; 3];
     }
     let scale = 0.00013335648 * dt as f32 / 10000. / n as f32;
@@ -906,11 +903,16 @@ pub fn gyro_step(gyro: &[(u32, [i16; 3])], start: u32, end: u32) -> [f32; 3] {
 #[test]
 fn gyro_gap_ignored() {
     let mut g: Vec<_> = (0..20).map(|n| (n * 25 / 2, [1000, -500, 400])).collect();
-    let [x, y, z] = gyro_step(&g, 0, 250);
+    let [x, y, z] = gyro_step(&g, 0, 250, false);
     assert!((y - 0.003334).abs() < 0.00001 && x == y * 0.5 && z == 0.);
-    assert_eq!(gyro_step(&g, 0, 500), [0.; 3]);
+    assert_eq!(gyro_step(&g, 0, 500, false), [0.; 3]);
+    let mut slow: Vec<_> = (0..40).map(|n| (n * 25 / 2, [1000, -500, 400])).collect();
+    let [_, half_rate, _] = gyro_step(&slow, 0, 500, true);
+    assert!((half_rate - 2. * y).abs() < 1e-6);
+    slow.remove(5);
+    assert_eq!(gyro_step(&slow, 0, 500, true), [0.; 3]);
     g.remove(4);
-    assert_eq!(gyro_step(&g, 0, 250), [0.; 3]);
+    assert_eq!(gyro_step(&g, 0, 250, false), [0.; 3]);
 }
 
 // Associate only within half a stereo interval. Never carry stale texture forward.

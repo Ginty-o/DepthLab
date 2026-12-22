@@ -35,7 +35,7 @@ impl Read for Mirror {
 pub fn pressure(root: &Path, take: &Path, out: &Path, mode: &str) -> Result<()> {
     let mut header = [0; 9];
     File::open(take)?.read_exact(&mut header)?;
-    if &header[..8] != b"DLFR0002" || !(3..=5).contains(&header[8]) {
+    if &header[..8] != b"DLFR0002" || !(3..=6).contains(&header[8]) {
         return Err("expected Rapid recording".into());
     }
     let stats = Shared::default();

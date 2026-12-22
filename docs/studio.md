@@ -1,5 +1,9 @@
 # DepthLab Studio · Acquisition and review
 
+## E186 / Wi-Fi scanning
+
+Use Home > Scanner connection > Direct Wi-Fi > Join scanner Wi-Fi, or specify a private router endpoint. The continuous Studio workflow supports 20 fps wireless JPEG alongside 40 fps wired Rapid. Keep the operator within reach to power off if shutdown is unconfirmed. See [wireless setup, warnings and validation](e186.md).
+
 ## E185 / Room views and illumination
 
 After verified startup, a weak light return warns during a Room scan. Move closer or include a nearby edge. Both lights stay requested until stop or a fault. Stop manually for abnormal behavior and power off if lights stay on afterward. Hold briefly at the start to establish Gravity. Disable Gravity to see the original scanner orientation. In saved Room review use Front for the upright starting view. Auto brightness applies to the camera, RGB depth and RGB review without changing recording or export. See [Room results](e185.md).

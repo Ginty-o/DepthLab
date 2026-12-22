@@ -24,7 +24,7 @@ pub struct Index {
 pub struct Report {
     /// True only for an explicitly bounded offline recovery. Never a clean capture.
     pub interrupted: bool,
-    /// Acknowledged host requests, not measured exposure. Kind 6, RapidFill only.
+    /// Acknowledged host requests, not measured exposure. Kind 6, RapidFill and WirelessScan.
     pub exposure_changes: Vec<(u64, u16)>,
     pub start_pair: Option<u64>,
     pub pause_pair: Option<u64>,
@@ -59,6 +59,24 @@ impl Report {
     pub fn verify(&self) -> Result<()> {
         if self.interrupted {
             return Err("recovered data cannot certify shutdown or a complete session".into());
+        }
+        if self.link == Some(Link::WirelessScan) {
+            let n = self.frames[1];
+            if self.seconds != 0
+                || self.frames[0] != n
+                || self.frames[2] < 3
+                || self.partial_bytes != 0
+                || self
+                    .pause_pair
+                    .is_none_or(|p| p <= self.mapping_start() || p.saturating_add(8) > n)
+                || self.cooling < 3
+                || self.samples < 100
+                || self.motion_gaps != 0
+                || self.uncovered != 0
+            {
+                return Err(format!("Incomplete wireless scan: {self:?}").into());
+            }
+            return Ok(());
         }
         if self.link.is_some_and(Link::rapid) {
             let fill = self.link == Some(Link::RapidFill);
@@ -130,7 +148,8 @@ impl Report {
     }
 }
 #[derive(Default)]
-pub(super) struct State {
+pub(crate) struct State {
+    pub(super) skip_pixels: bool,
     buf: Vec<u8>,
     motion: Vec<u32>,
     images: Vec<Index>,
@@ -140,7 +159,7 @@ pub(super) struct State {
     r: Report,
 }
 impl State {
-    pub(super) fn report(&self) -> &Report {
+    pub(crate) fn report(&self) -> &Report {
         &self.r
     }
     fn image(&mut self, k: usize, id: u32, t: u32, us: u64) -> Result<()> {
@@ -164,7 +183,9 @@ impl State {
                     return Err("unmatched skip".into());
                 }
             }
-            let good = if self.r.link.is_some_and(Link::rapid) {
+            let good = if self.r.link == Some(Link::WirelessScan) {
+                dt.abs_diff(500) <= 1
+            } else if self.r.link.is_some_and(Link::rapid) {
                 if k == 2 {
                     dt.abs_diff(6750) <= 1 || dt.abs_diff(7000) <= 1
                 } else {
@@ -226,7 +247,7 @@ impl State {
         }
         Ok(())
     }
-    pub(super) fn feed(
+    pub(crate) fn feed(
         &mut self,
         link: Link,
         kind: u8,
@@ -235,7 +256,10 @@ impl State {
         visit: &mut impl FnMut(u64, Event<'_>) -> Result<()>,
     ) -> Result<()> {
         match kind {
-            6 if link == Link::RapidFill && b.len() == 10 && self.r.pause_pair.is_none() => {
+            6 if matches!(link, Link::RapidFill | Link::WirelessScan)
+                && b.len() == 10
+                && self.r.pause_pair.is_none() =>
+            {
                 let at = u64::from_le_bytes(b[..8].try_into()?);
                 let raw = u16::from_le_bytes(b[8..].try_into()?);
                 if !matches!(self.r.frames[1].checked_sub(at), Some(0 | 1))
@@ -253,7 +277,7 @@ impl State {
                 self.r.exposure_changes.push((at, raw));
                 return Ok(());
             }
-            5 if link == Link::RapidFill
+            5 if matches!(link, Link::RapidFill | Link::WirelessScan)
                 && self.r.start_pair.is_none()
                 && self.r.pause_pair.is_none() =>
             {
@@ -269,8 +293,11 @@ impl State {
             4 if link.rapid() && self.r.pause_pair.is_none() => {
                 let at = u64::from_le_bytes(b.try_into()?);
                 if !matches!(self.r.frames[1].checked_sub(at), Some(0 | 1))
-                    || at < 64
-                    || (link != Link::RapidFill && at > 204)
+                    || if link == Link::WirelessScan {
+                        at <= 35
+                    } else {
+                        at < 64 || (link != Link::RapidFill && at > 204)
+                    }
                 {
                     return Err("invalid pause marker".into());
                 }
@@ -281,7 +308,9 @@ impl State {
                 self.r.cooling += 1;
                 return visit(us, Event::Cooling(b.try_into()?));
             }
-            2 if link != Link::Wifi => return self.imu(b, false, |e| visit(us, e)),
+            2 if !matches!(link, Link::Wifi | Link::WirelessScan) => {
+                return self.imu(b, false, |e| visit(us, e));
+            }
             1 => (),
             _ => return Err("unknown input".into()),
         }
@@ -289,7 +318,7 @@ impl State {
         buf.extend_from_slice(b);
         while buf.len() >= 64 {
             let h = Header::parse(&buf[..64]).ok_or("packet header")?;
-            let n = if link != Link::Wifi {
+            let n = if !matches!(link, Link::Wifi | Link::WirelessScan) {
                 crate::stream::layout(&buf)?.2
             } else {
                 64 + h.declared as usize
@@ -301,7 +330,7 @@ impl State {
                 break;
             }
             let p = &buf[..n];
-            if link != Link::Wifi {
+            if !matches!(link, Link::Wifi | Link::WirelessScan) {
                 let f = crate::recording::frame(p)?;
                 let key = Some((f.id, f.ticks));
                 match f.channel {
@@ -329,23 +358,30 @@ impl State {
                     return Err("JPEG envelope".into());
                 }
                 let ticks = u32::from_be_bytes(p[12..16].try_into()?);
-                if stereo == self.pending_wifi && self.r.frames != [0; 3] {
+                if link == Link::Wifi && stereo == self.pending_wifi && self.r.frames != [0; 3] {
                     return Err("wireless image pair order".into());
                 }
+                self.r.link = Some(link);
                 self.pending_wifi = stereo;
                 if stereo {
                     self.image(0, h.frame, ticks, us)?;
                 }
                 self.image(if stereo { 1 } else { 2 }, h.frame, ticks, us)?;
-                visit(
-                    us,
-                    Event::Jpeg {
-                        stereo,
-                        id: h.frame,
-                        ticks,
-                        jpeg: &p[64..n - 4],
-                    },
-                )?;
+                if link == Link::WirelessScan && !self.skip_pixels {
+                    crate::wifi::decode::frames(stereo, h.frame, ticks, &p[64..n - 4], |f| {
+                        visit(us, Event::Usb(f))
+                    })?;
+                } else {
+                    visit(
+                        us,
+                        Event::Jpeg {
+                            stereo,
+                            id: h.frame,
+                            ticks,
+                            jpeg: &p[64..n - 4],
+                        },
+                    )?;
+                }
             }
             buf.drain(..n);
         }
@@ -354,7 +390,7 @@ impl State {
     }
     // Release indexed frames once their upper IMU neighbour has arrived.
     // Keep five seconds of history for interleaved USB endpoints.
-    pub(super) fn drain_index(
+    pub(crate) fn drain_index(
         &mut self,
         index: &mut impl FnMut(Index) -> Result<()>,
         last: bool,
@@ -606,4 +642,54 @@ mod pause_tests {
                 .is_err()
         );
     }
+}
+
+#[test]
+fn wireless_scan_reports_loss_without_counting_it_as_received_depth() {
+    let mut s = State::default();
+    s.r.link = Some(Link::WirelessScan);
+    for i in 0..60_u32 {
+        let n = i + u32::from(i >= 40);
+        let tick = (u32::MAX - 1000).wrapping_add(n * 500);
+        for k in 0..2 {
+            s.image(k, n, tick, 0).unwrap();
+        }
+        let n = i + if i >= 41 { 2 } else { 0 };
+        s.image(2, n, 500 * n + 20, 0).unwrap();
+        if i == 34 {
+            s.feed(
+                Link::WirelessScan,
+                5,
+                &35_u64.to_le_bytes(),
+                0,
+                &mut |_, _| Ok(()),
+            )
+            .unwrap();
+        }
+        if i == 48 {
+            s.feed(
+                Link::WirelessScan,
+                4,
+                &49_u64.to_le_bytes(),
+                1,
+                &mut |_, _| Ok(()),
+            )
+            .unwrap();
+        }
+    }
+    let mut r = s.r;
+    assert_eq!(r.frames, [60, 60, 60]);
+    assert_eq!(r.missing, [1, 1, 2]);
+    assert_eq!(r.timing_outliers, [0; 3]);
+    assert_eq!(r.mapping_start()..r.mapping_end(), 35..49);
+    r.cooling = 15;
+    r.samples = 2400;
+    r.verify().unwrap();
+    r.partial_bytes = 1;
+    assert!(r.verify().is_err());
+    r.partial_bytes = 0;
+    r.pause_pair = Some(53);
+    assert!(r.verify().is_err());
+    r.pause_pair = None;
+    assert!(r.verify().is_err());
 }

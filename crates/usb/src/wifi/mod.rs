@@ -1,6 +1,11 @@
-//! EINSTAR 2 on the previously observed direct scanner AP only. No discovery.
+//! Explicit scanner endpoints. No discovery or changes to system routing.
 mod capture;
+pub mod decode;
+#[cfg(windows)]
+mod scan;
 pub(crate) use capture::sensors;
+#[cfg(windows)]
+pub use scan::Metrics;
 pub mod images;
 pub mod relay;
 mod wire;
@@ -11,10 +16,45 @@ use std::{
     thread,
     time::{Duration, Instant},
 };
-fn connect(port: u16) -> Result<TcpStream> {
+/// Explicit private endpoints support a client bridge, routed LAN or a
+/// port-mapped gateway. Direct AP mode keeps the original subnet guard.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Route {
+    host: std::net::Ipv4Addr,
+    control: u16,
+    images: u16,
+    direct: bool,
+}
+impl Route {
+    pub const DIRECT: Self = Self {
+        host: std::net::Ipv4Addr::new(192, 168, 42, 3),
+        control: 9999,
+        images: 10000,
+        direct: true,
+    };
+    pub fn routed(host: &str, control: u16, images: u16) -> Result<Self> {
+        let host: std::net::Ipv4Addr = host
+            .trim()
+            .parse()
+            .map_err(|_| "Enter the scanner or router IPv4 address")?;
+        if !host.is_private() || control == 0 || images == 0 || control == images {
+            return Err("Use a private LAN IPv4 address and two distinct TCP ports".into());
+        }
+        Ok(Self {
+            host,
+            control,
+            images,
+            direct: false,
+        })
+    }
+    pub fn direct(self) -> bool {
+        self.direct
+    }
+}
+fn connect(route: Route, port: u16) -> Result<TcpStream> {
     let t = Duration::from_millis(1500);
-    let s = TcpStream::connect_timeout(&SocketAddr::from(([192, 168, 42, 3], port)), t)?;
-    if !s.local_addr()?.ip().to_string().starts_with("192.168.42.") {
+    let s = TcpStream::connect_timeout(&SocketAddr::from((route.host, port)), t)?;
+    if route.direct && !s.local_addr()?.ip().to_string().starts_with("192.168.42.") {
         return Err("wrong local subnet".into());
     }
     s.set_nodelay(true)?;
@@ -22,7 +62,7 @@ fn connect(port: u16) -> Result<TcpStream> {
     s.set_write_timeout(Some(t))?;
     Ok(s)
 }
-/// One verified direct AP session. Drop on any error. No auto reconnect.
+/// One verified control and data connection. Never reconnect in a scan.
 pub struct Scanner(Session);
 #[derive(Debug)]
 pub struct Telemetry {
@@ -33,10 +73,40 @@ pub struct Telemetry {
     pub feedback_raw: u8,
     pub elapsed: Duration,
 }
+impl Telemetry {
+    fn validate(&self) -> Result<()> {
+        let h = &self.health;
+        if h.cpu_temp > 45
+            || h.girder_temp > 40
+            || h.mono_temp.iter().any(|t| *t > 45)
+            || self.fan_target == 0
+            || self.feedback_raw == 0
+            || h.fan_blocked != 0
+            || h.mipi_error != 0
+        {
+            return Err("Wireless cooling check failed".into());
+        }
+        Ok(())
+    }
+}
 impl Scanner {
     /// Only with vendor applications closed, USB absent and the saved scanner AP selected.
     pub fn open() -> Result<Self> {
         Ok(Self(Session::open(true)?))
+    }
+    pub fn at(route: Route) -> Result<Self> {
+        let mut s = Session::open_at(true, route)?;
+        s.snapshot()?;
+        Ok(Self(s))
+    }
+    pub fn connected(&mut self, chirp: bool) -> Result<Telemetry> {
+        let t = self.0.telemetry()?;
+        t.validate()?;
+        if chirp {
+            self.0.set(50, b"ca.pcm")?;
+        }
+        self.0.green()?;
+        Ok(t)
     }
     /// One group of read operations. Consume the session on error.
     pub fn poll(mut self) -> Result<(Self, Telemetry)> {
@@ -63,9 +133,15 @@ impl Session {
         b.try_into()
             .map_err(|v: Vec<u8>| format!("read {id} length {} expected {N}", v.len()).into())
     }
+    fn green(&mut self) -> Result<()> {
+        self.set(48, &[1, 0, 255, 1, 0, 0, 1, 0, 0])
+    }
     fn open(active: bool) -> Result<Self> {
+        Self::open_at(active, Route::DIRECT)
+    }
+    fn open_at(active: bool, route: Route) -> Result<Self> {
         let mut s = Self {
-            ctrl: connect(9999)?,
+            ctrl: connect(route, route.control)?,
             data: None,
             seq: 0,
         };
@@ -77,11 +153,18 @@ impl Session {
         if !active && st[1] == 0 {
             return Ok(s);
         }
+        if !route.direct {
+            // A routed address is user supplied. Prove scanner identity before selection.
+            let fw = s.legacy(0)?;
+            if !fw.starts_with(b"TX2_LITE_") || !fw.windows(5).any(|b| b == b"V1.71") {
+                return Err("Expected EINSTAR 2 firmware 1.71".into());
+            }
+        }
         if active {
             if !s.exchange(&wire::message(None, 16, 5, &[1, 0]))?.is_empty() {
                 return Err("selection ACK".into());
             }
-            s.data = Some(connect(10000)?);
+            s.data = Some(connect(route, route.images)?);
         }
         let fw = s.legacy(0)?;
         if !fw.starts_with(b"TX2_LITE_") || !fw.windows(5).any(|b| b == b"V1.71") {
@@ -110,6 +193,8 @@ impl Session {
         self.snapshot_to(None)
     }
     fn snapshot_to(&mut self, w: Option<&crate::session::Writer>) -> Result<()> {
+        let sample = self.telemetry()?;
+        sample.validate()?;
         let Telemetry {
             mode,
             health: h,
@@ -117,7 +202,7 @@ impl Session {
             fan_target: target,
             feedback_raw: actual,
             elapsed,
-        } = self.telemetry()?;
+        } = sample;
         if let Some(w) = w {
             w.cooling(target, actual, &h)?;
         }
@@ -132,16 +217,6 @@ impl Session {
             h.power_size,
             elapsed.as_millis()
         )?;
-        if h.cpu_temp > 45
-            || h.girder_temp > 40
-            || h.mono_temp.iter().any(|t| *t > 45)
-            || target == 0
-            || actual == 0
-            || h.fan_blocked != 0
-            || h.mipi_error != 0
-        {
-            return Err("Wireless cooling check failed".into());
-        }
         Ok(())
     }
 }
@@ -195,3 +270,28 @@ pub fn run(test: &str) -> Result<()> {
     Ok(())
 }
 pub mod checks;
+
+#[test]
+fn private_routing_preserves_ports_and_cannot_masquerade_as_the_scanner_ap() {
+    let r = Route::routed(" 10.0.0.42 ", 14999, 15000).unwrap();
+    assert!(!r.direct());
+    assert_eq!(
+        (r.host.octets(), r.control, r.images),
+        ([10, 0, 0, 42], 14999, 15000)
+    );
+    assert_ne!(r, Route::DIRECT);
+    for addr in [
+        "127.0.0.1",
+        "198.51.100.5",
+        "224.0.0.1",
+        "0.0.0.0",
+        "router",
+        "10.0.0.1:99",
+        "10.0.0.1/24",
+    ] {
+        assert!(Route::routed(addr, 9999, 10000).is_err());
+    }
+    for (c, d) in [(0, 9999), (9999, 0), (9999, 9999)] {
+        assert!(Route::routed("192.168.42.3", c, d).is_err());
+    }
+}

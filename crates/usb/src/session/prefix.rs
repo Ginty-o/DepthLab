@@ -50,6 +50,7 @@ pub fn inspect(input: impl Read) -> Result<(Prefix, String)> {
     header(&mut reader)?;
     let mut saved = Prefix::default();
     let result = consume(
+        false,
         None,
         Some(&mut saved),
         |p| {
