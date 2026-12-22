@@ -28,6 +28,7 @@ pub fn detail_inputs(
     out: &Path,
     rays: &Path,
     matched: Option<&Path>,
+    cancel: &std::sync::atomic::AtomicBool,
 ) -> Result<()> {
     let model = super::depth::model(root)?;
     let (tx, rx) = std::sync::mpsc::sync_channel::<Packet>(4);
@@ -45,7 +46,7 @@ pub fn detail_inputs(
             };
             job().map_err(|e| e.to_string())
         });
-        let result = collect(root, take, poses, out, true, Some(tx), None);
+        let result = collect(root, take, poses, out, true, Some((tx, cancel)), None);
         let written = worker.join().map_err(|_| "Stereo input worker stopped")?;
         written?;
         result?;
@@ -62,7 +63,10 @@ fn collect(
     poses: &Path,
     out: &Path,
     with_motion: bool,
-    dense: Option<std::sync::mpsc::SyncSender<Packet>>,
+    dense: Option<(
+        std::sync::mpsc::SyncSender<Packet>,
+        &std::sync::atomic::AtomicBool,
+    )>,
     limit: Option<session::Prefix>,
 ) -> Result<()> {
     let mut seen = 0usize;
@@ -129,12 +133,13 @@ fn collect(
                         file.flush()?;
                         links.push((p.left.id, t, id));
                     }
-                    if let (Some(tx), Some(pose)) = (&dense, pose) {
+                    if let (Some((tx, cancel)), Some(pose)) = (&dense, pose) {
                         seen += 1;
                         if (seen - 1).is_multiple_of(12) {
-                            if out
-                                .parent()
-                                .is_some_and(|dir| dir.join("cancel.request").exists())
+                            if cancel.load(std::sync::atomic::Ordering::Acquire)
+                                || out
+                                    .parent()
+                                    .is_some_and(|dir| dir.join("cancel.request").exists())
                             {
                                 return Err("Detail cancelled".into());
                             }

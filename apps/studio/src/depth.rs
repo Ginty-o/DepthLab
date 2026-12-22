@@ -80,8 +80,8 @@ pub fn cli(root: &Path, args: &[String]) -> Result<()> {
     };
     crate::console::report!("{} triangles",mesh.faces.len());
  },
- [arg,take,trace,out,rays] if arg=="--detail-inputs"=>crate::observations::detail_inputs(root,Path::new(take),Path::new(trace),Path::new(out),Path::new(rays),None)?,
- [arg,take,trace,out,rays,maps] if arg=="--detail-stream"=>crate::observations::detail_inputs(root,Path::new(take),Path::new(trace),Path::new(out),Path::new(rays),Some(Path::new(maps)))?,
+ [arg,take,trace,out,rays] if arg=="--detail-inputs"=>crate::observations::detail_inputs(root,Path::new(take),Path::new(trace),Path::new(out),Path::new(rays),None,&std::sync::atomic::AtomicBool::new(false))?,
+ [arg,take,trace,out,rays,maps] if arg=="--detail-stream"=>crate::observations::detail_inputs(root,Path::new(take),Path::new(trace),Path::new(out),Path::new(rays),Some(Path::new(maps)),&std::sync::atomic::AtomicBool::new(false))?,
  [arg,source,out] if arg=="--stereo-depth"=>crate::dense::run(Path::new(source),Path::new(out))?,
  [arg,source,out,pitch] if arg=="--detail-volume"=>{
     let mut f=File::open(source)?;

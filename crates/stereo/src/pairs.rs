@@ -148,38 +148,45 @@ pub fn landmarks(mut input: impl Read, mut out: impl Write, path: &std::path::Pa
         }
         let mut corners = vec![[0f32; 3]; count];
         input.read_exact(bytemuck::cast_slice_mut(&mut corners))?;
-        let mut seen = std::collections::HashSet::new();
-        let mut keep = vec![];
-        let mut valid = 0;
-        for (i, [u, v, light]) in corners.into_iter().enumerate() {
-            if !(0.0..768.).contains(&u) || !(0.0..632.).contains(&v) || light <= 65. {
-                continue;
-            }
-            let x = (u.round_ties_even() as i32).min(767);
-            let y = (v.round_ties_even() as i32).min(631);
-            let at = |x: i32, y: i32| depth[(x.clamp(0, 767) + 768 * y.clamp(0, 631)) as usize];
-            let mut patch: [f32; 25] =
-                std::array::from_fn(|k| at(x + k as i32 % 5 - 2, y + k as i32 / 5 - 2));
-            let z = *patch.select_nth_unstable_by(12, f32::total_cmp).1;
-            if !(z > 155. && z < 550. && (z - at(x, y)).abs() < 1.) {
-                continue;
-            }
-            valid += 1;
-            if seen.insert([
-                (u / 4.).round_ties_even() as i32,
-                (v / 4.).round_ties_even() as i32,
-            ]) {
-                keep.push([i as u32, z.to_bits()]);
-                if keep.len() == 420 {
-                    break;
-                }
-            }
-        }
-        if valid < 8 || count < 10 {
-            keep.clear();
-        }
+        let keep = select_ir(&depth, corners);
         out.write_all(&(keep.len() as u32).to_le_bytes())?;
         out.write_all(bytemuck::cast_slice(&keep))?;
     }
     Ok(())
+}
+
+pub(crate) fn select_ir(depth: &[f32], corners: Vec<[f32; 3]>) -> Vec<[u32; 2]> {
+    let count = corners.len();
+    let mut seen = std::collections::HashSet::new();
+    let mut keep = vec![];
+    let mut valid = 0;
+    for (i, [u, v, light]) in corners.into_iter().enumerate() {
+        if !(0.0..768.).contains(&u) || !(0.0..632.).contains(&v) || light <= 65. {
+            continue;
+        }
+        let x = (u.round_ties_even() as i32).min(767);
+        let y = (v.round_ties_even() as i32).min(631);
+        let at = |x: i32, y: i32| depth[(x.clamp(0, 767) + 768 * y.clamp(0, 631)) as usize];
+        let mut patch: [f32; 25] =
+            std::array::from_fn(|k| at(x + k as i32 % 5 - 2, y + k as i32 / 5 - 2));
+        let z = *patch.select_nth_unstable_by(12, f32::total_cmp).1;
+        if !(z > 155. && z < 550. && (z - at(x, y)).abs() < 1.) {
+            continue;
+        }
+        valid += 1;
+        if seen.insert([
+            (u / 4.).round_ties_even() as i32,
+            (v / 4.).round_ties_even() as i32,
+        ]) {
+            keep.push([i as u32, z.to_bits()]);
+            if keep.len() == 420 {
+                break;
+            }
+        }
+    }
+    if valid < 8 || count < 10 {
+        keep.clear();
+    }
+
+    keep
 }

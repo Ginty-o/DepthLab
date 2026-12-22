@@ -77,7 +77,15 @@ fn solve(edges: &[Edge], mut rhs: Vec<V>) -> Result<Vec<V>> {
     }
     Err("solver residual did not converge".into())
 }
-fn optimize(n: usize, mut samples: Vec<[f64; 9]>, scale: f64) -> Result<Vec<Pose>> {
+pub(crate) fn optimize(n: usize, samples: Vec<[f64; 9]>, scale: f64) -> Result<Vec<Pose>> {
+    scheduled(n, samples, scale, |_| 1.)
+}
+pub(crate) fn scheduled(
+    n: usize,
+    mut samples: Vec<[f64; 9]>,
+    scale: f64,
+    weight: impl Fn(usize) -> f64,
+) -> Result<Vec<Pose>> {
     if !(2..=1400).contains(&n)
         || samples.is_empty()
         || !(0.01..=10.).contains(&scale)
@@ -113,6 +121,7 @@ fn optimize(n: usize, mut samples: Vec<[f64; 9]>, scale: f64) -> Result<Vec<Pose
             })
             .collect::<Vec<_>>();
         for i in 1..n {
+            let reg = reg * weight(i);
             edges.push(Edge {
                 i: i - 1,
                 j: i,

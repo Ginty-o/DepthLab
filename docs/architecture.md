@@ -382,3 +382,7 @@ The revisit worker owns a bounded set of coherent landmark displacements. It pub
 ## E172 / Guarded markerless tracking
 
 Studio pairs color luma with stereo and forwards the same observations to the native live and reconstruction paths. The stereo tracker owns six-axis support, IR motion, gyro checks, a bounded color and depth archive, competing corrections and the admission decision. The existing independent revisit monitor remains separate. Offline review tests and check172.py consume private data without opening a device. See [E172](e172.md).
+
+## E173 / Native surface matching
+
+Studio detail/native and detail/inputs own progress, private observation files and publication. The stereo refinement module owns feature detection, 3D correspondence, revisit screening, gyro integration and joint adjustment. The old Python entry point is now a research tool. See [E173](e173.md).

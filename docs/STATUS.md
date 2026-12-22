@@ -1,6 +1,10 @@
 # Handoff · 2026-12-22
 
-## Current handoff - E172
+## Current handoff - E173
+
+[Native surface matching](e173.md) is installed in Studio. Color and IR feature matching, revisit checks and gyro refinement run in Rust. Two Python-free detail replays produced identical meshes and support at 0.48 mm in 48.7 and 47.5 seconds. The joint solution passed on a recording previously limited to stereo. Screened IR coverage just met its threshold, and older unscreened matches still contain outliers. Check additional scenes and measured references before making accuracy claims. No changes to live capture or existing projects.
+
+## Previous handoff - E172
 
 [Guarded markerless tracking](e172.md) is installed for new markerless scans. Older recipes retain their previous behavior. The entire verified 3,415-pair prefix of a second affected recording was replayed. On 174 fixed view pairs, P90 disagreement fell from 23.63 to 2.73 mm, with 97 additional poses withheld. One pair still exceeds 5 mm. No live device tests. The owner retains the original project. Next check generalization on a new scene, especially after prolonged weak geometry, and profile preview backlog under CPU and GPU contention. Verify with a measured reference before drawing conclusions about dimensional accuracy.
 

@@ -1,13 +1,15 @@
 //! Optional offline job. Keep the normal mesh even if the detail checks fail.
 mod attempts;
+mod inputs;
+mod native;
 use depthlab_stereo::tracking::Mesh;
 use depthlab_usb::{Result, session::Prefix};
+#[cfg(test)]
+use std::env;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::{
-    env,
     fs::{self, File},
     path::Path,
-    process::Command,
 };
 pub fn finish(root: &Path, take: &Path, trace: &Path, out: &Path, pitch: f32) -> Result<Mesh> {
     process(
@@ -115,65 +117,26 @@ fn process(
             "Standard checkpoint unavailable. Continuing full reconstruction."
         );
     }
-    let mut cmd = Command::new("python");
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        cmd.creation_flags(0x08000000);
-    }
-    let primary = (|| -> Result<bool> {
-        if limit.is_some() {
-            use std::io::Write;
-            writeln!(
-                &log,
-                "Recovered take. Rechecking complete stereo pairs inside the saved boundary."
-            )?;
-            return Ok(false);
-        }
-        let mut child = cmd
-            .current_dir(&root)
-            .env(
-                "PYTHONPATH",
-                env::join_paths(
-                    ["local/d30lib", "local/d16lib", "scripts"].map(|dir| root.join(dir)),
-                )?,
+    let primary = if limit.is_some() {
+        use std::io::Write;
+        writeln!(
+            &log,
+            "Recovered take. Rechecking complete stereo pairs inside the saved boundary."
+        )?;
+        Ok(false)
+    } else {
+        std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            native::run(&root, take, trace, &dest, cancel, &log).map(|()| true)
+        }))
+        .unwrap_or_else(|p| {
+            Err(format!(
+                "Native alignment stopped. {}",
+                crate::rebuild::panic_reason(&*p)
             )
-            .env("OPENBLAS_NUM_THREADS", "1")
-            .env("OMP_NUM_THREADS", "1")
-            .arg("-u")
-            .arg(root.join("scripts/pipeline40.py"))
-            .arg(abs(take)?)
-            .arg(abs(trace)?)
-            .arg(&dest)
-            .arg(env::current_exe()?)
-            // A GUI launched from Explorer detaches its private console. Its
-            // inherited input handle may be invalid, even with CREATE_NO_WINDOW.
-            .stdin(std::process::Stdio::null())
-            .stdout(log.try_clone()?)
-            .stderr(log)
-            .spawn()
-            .map_err(|e| {
-                let reason = format!("Could not start the Python detail worker. {e}");
-                let _ = fs::write(&log_path, format!("{reason}\n"));
-                reason
-            })?;
-        let mut notified = false;
-        let status = loop {
-            if let Some(status) = child.try_wait()? {
-                break status;
-            }
-            if cancel.load(Ordering::Acquire) && !notified {
-                notified = fs::write(dest.join("cancel.request"), b"cancel").is_ok();
-            }
-            std::thread::sleep(std::time::Duration::from_millis(150));
-        };
-        if !status.success() {
-            return Err(fs::read_to_string(dest.join("error.txt"))
-                .unwrap_or_else(|_| "Detail worker stopped. Check the build log.".into())
-                .into());
-        }
-        Ok(true)
-    })();
+            .into())
+        })
+    };
+    drop(log);
     drop(scratch);
     use attempts::Source;
     use std::io::Write;

@@ -994,3 +994,7 @@ Two 40 Hz replays accepted 3,781 poses without a reported loss. The new independ
 ## E172 / Guarded markerless tracking
 
 An 85.375 s recovered take yielded 3,164 admitted poses, 97 fewer than the original. All 174 scored RootSIFT view pairs remained available. Disagreements above 5 mm fell from 66 to one. Two synthetic gaps rejoined after 100 and 675 ms of returned data. A 40 Hz isolated replay had zero queue drops and matched the rebuilt trajectory. A concurrent test run dropped six preview pairs. No scanner operation or external ground truth. See [E172](e172.md).
+
+## E173 / Native surface matching
+
+Two release replays of the same 4,687-pair recording with Python off PATH produced byte-identical 0.48 mm meshes, support and pitch in 48.717 and 47.512 seconds. The final solution met IR coverage exactly. The synthetic image test and real calibration fixture test passed. Raw IR outliers persist. For commands, thresholds and limitations see the replay notes. See [E173](e173.md).

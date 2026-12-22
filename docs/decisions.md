@@ -480,3 +480,7 @@ Keep the markerless alignment warning latched because a renewed local lock canno
 ## E172 / Guarded markerless tracking
 
 Keep local motion estimates separate from poses admitted to the visible map. A low plane residual can hide tangential motion. Prefer short gaps over repeated features when gyro, appearance or geometry conflict. Version the change in DLPROJECT8 so continuing an old scan does not silently change its coordinate history. A correction is causal and cannot repair all prior drift. See [E172](e172.md).
+
+## E173 / Native surface matching
+
+Replace the Python post-scan worker with in-process Rust so Studio can match and verify surfaces without a Python environment. Accept a different feature selection only under coverage and held-out checks. Weight smoothness by elapsed camera interval to avoid abrupt corrections between adjacent samples. Preserve stereo and standard fallbacks. See [E173](e173.md).

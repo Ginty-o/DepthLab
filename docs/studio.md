@@ -1,5 +1,9 @@
 # DepthLab Studio · Acquisition and review
 
+## E173 / Native surface matching
+
+Finish or Reprocess a single markerless take to use [native detail processing](e173.md). Studio saves the standard mesh first. Stereo, color feature matching, infrared verification and gyro refinement run in Rust without Python packages. If joint alignment cannot be verified, Studio tries stereo detail and retains the standard mesh. Check build.log for coverage, retries and spacing. The 7,200-pair limit applies to joint refinement. Larger or recovered takes can still use bounded stereo.
+
 ## E172 / New markerless scans
 
 Select **Markerless** in **New IR scan** for guarded tracking. If Studio says **Fusion paused**, slow down and show a distinctive part of the scene already scanned. Include an edge or corner with visible texture. You can return to an earlier area. Wait for tracking to resume, then sweep across any gap again. The recording continues while the surface waits for a verified position. An independent red alignment warning still warrants inspecting the result.
@@ -242,11 +246,9 @@ With 30 s selected and preview off choose Shift for small translations or Arc fo
 
 In the new build the first three point updates show provisional points. Confirmed points replace them as observations accumulate. Sparse views can temporarily look thinner. The 200,000-point display budget does not limit a saved reconstruction. To test a corrected surface use scripts/pipeline38.py with the saved Rapid recording and matching pose table. This separate offline workflow writes new files. The live viewport and regular Finish do not run the global correction or local patch solver.
 
-## E153 - [Optional detail after Finish](d39-40.md)
+## E153 - Original detail workflow
 
-In Scan select Markerless. On a project containing one take, check Detail pass after Finish, then Finish. The regular mesh is saved first. A successful second pass displays and writes scene.ply in a separate .detail directory. On a failed check the regular result remains available. Check build.log for subprocess diagnostics. A Rapid recording needs matching color, stereo, motion and enough verified revisits. This experimental pass handles up to 7,200 pairs, requires Python with the E152 packages and can use several GB of private scratch space. It runs offline for minutes. The project, original pose CSV and DLFR remain intact.
-
-For an existing pose table use --finish-detail TAKE POSES NEW_DIR 0.38. To rerun only fusion use --detail-volume DEPTH.vol NEW.ply 0.38. Use --motion-csv TAKE NEW.csv for motion alone or --rgbd-motion TAKE POSES NEW_DIR for combined extraction. This job does not change capture settings, live pose estimation or standard Finish.
+The experimental [E153 workflow](d39-40.md) has been superseded by [native matching](e173.md). For saved poses use --finish-detail TAKE POSES NEW_DIR auto. To rerun fusion on a retained archive use --detail-volume DEPTH.vol NEW.ply 0.38. Use --motion-csv TAKE NEW.csv for motion alone or --rgbd-motion TAKE POSES NEW_DIR for combined extraction.
 
 
 ## E167 / Reprocessing a recovered markerless scan

@@ -18,6 +18,7 @@ pub mod patch;
 #[cfg(test)]
 mod phase_test;
 mod quality;
+pub mod refinement;
 mod relief;
 pub mod stripe;
 mod surface;
