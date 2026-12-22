@@ -58,8 +58,11 @@ impl Project {
             ..Default::default()
         }
     }
+    pub fn extended(&self) -> bool {
+        self.room && self.far == super::room::EXTENDED
+    }
     fn valid_room(&self) -> bool {
-        self.far == super::room::FAR
+        (self.far == super::room::FAR || self.extended())
             && super::room::PITCHES.contains(&self.voxel)
             && self.recovery == Recovery::Guarded
             && !self.hybrid
@@ -349,12 +352,18 @@ mod tests {
             assert_eq!((q.far, q.voxel), (3400., pitch));
             std::fs::remove_file(&file).unwrap();
         }
+        p.far = super::super::room::EXTENDED;
+        p.save(&file).unwrap();
+        assert!(Project::load(&file).unwrap().extended());
+        std::fs::remove_file(&file).unwrap();
         p.hybrid = true;
         assert!(p.save(&file).is_err());
         for text in [
             "DLPROJECT9 1 550 true room",
             "DLPROJECT8 15 3400 true guarded",
             "DLPROJECT9 15 550 true room",
+            "DLPROJECT9 15 21000 true room",
+            "DLPROJECT8 1 20000 true guarded",
         ] {
             std::fs::write(&file, format!("{text}\nroom take.dlfr\n")).unwrap();
             assert!(Project::load(&file).is_err());

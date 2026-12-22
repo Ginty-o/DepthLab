@@ -131,6 +131,10 @@ pub struct Preview {
     far: f32,
 }
 pub const ROOM_FAR: f32 = 3400.;
+/// Experimental target range. Allow 5% positive error at the last station
+/// instead of keeping only short estimates or snapping them to 20 m.
+pub const EXTENDED_FAR: f32 = 20_000.;
+pub const EXTENDED_LIMIT: f32 = EXTENDED_FAR * 1.05;
 const BYTES: u64 = (W * H * 8) as u64;
 impl Preview {
     pub fn new() -> Result<Self> {
@@ -151,6 +155,10 @@ impl Preview {
     /// Wide disparity search for low-contrast room surfaces. No optical changes.
     pub fn room() -> Result<Self> {
         Self::configured(1, ROOM_FAR, Raster::Normal)
+    }
+    /// Keep zero disparity as a competing hypothesis for distant scenes.
+    pub fn extended_room() -> Result<Self> {
+        Self::configured(1, EXTENDED_LIMIT, Raster::Normal)
     }
     /// Same range and consistency checks as Room, on complementary rows.
     pub fn room_interleaved() -> Result<Self> {
@@ -192,6 +200,7 @@ impl Preview {
                 constants: &[
                     ("room", f64::from(room)),
                     ("stress", f64::from(far > ROOM_FAR)),
+                    ("extended", f64::from(far == EXTENDED_LIMIT)),
                     ("odd_rows", f64::from(raster == Raster::Odd)),
                     ("all_rays", f64::from(raster == Raster::Candidates)),
                 ],
@@ -404,6 +413,62 @@ mod tests {
         assert!(!blank.stationary_with(&blank));
         assert!(Rectified::stationary_mean(&[]).is_err());
     }
+    #[test]
+    #[ignore = "explicit GPU long range sweep"]
+    fn extended_room_sweep() {
+        let m = Model::new(&depthlab_calibration::synthetic::reference()).unwrap();
+        let fb = super::super::F * m.baseline;
+        let mut gpu = Preview::extended_room().unwrap();
+        // Sample the same continuous, non-periodic pattern in each eye.
+        let plane = |shift: f64, seed: u32| {
+            let mut a = vec![0.; W * H];
+            for y in 160..400 {
+                for x in 250..600 {
+                    let u = x as f64 + shift;
+                    let mut value = 0.;
+                    for k in -3..=3 {
+                        let i = u.floor() as i32 + k;
+                        let t = (seed + (y * W) as u32 + i as u32).wrapping_mul(2654435761);
+                        let v = ((t ^ (t >> 13)).wrapping_mul(2246822519) % 101) as f64;
+                        value += v * (-0.5 * (u - i as f64).powi(2)).exp();
+                    }
+                    a[y * W + x] = 10. + value as f32 * 0.7;
+                }
+            }
+            a
+        };
+        let mut run = |shift, seed| {
+            let pts = gpu
+                .prepared(&m, Rectified(plane(0., 0), plane(shift, seed)))
+                .unwrap();
+            let mut depth: Vec<_> = crate::tracking::rectified(&m, &pts)
+                .into_iter()
+                .map(|p| p.z)
+                .collect();
+            depth.sort_unstable_by(f32::total_cmp);
+            assert!(
+                depth
+                    .iter()
+                    .all(|z| (0. ..=EXTENDED_LIMIT + 0.01).contains(z))
+            );
+            let median = depth.get(depth.len() / 2).copied().unwrap_or_default();
+            println!(
+                "baseline {:.2} shift {shift:.3} matched {} median {median:.1} mm",
+                m.baseline,
+                depth.len()
+            );
+            (depth.len(), median)
+        };
+        for z in [6000., 12000., 18000., 19500., 20000.] {
+            let (n, mid) = run(fb / z, 0);
+            // A hard depth cutoff necessarily removes some boundary samples.
+            assert!(n > 300 && (f64::from(mid) - z).abs() < z * 0.05);
+        }
+        for (shift, seed) in [(fb / 30000., 0), (0., 0), (fb / 14000., 90000)] {
+            assert!(run(shift, seed).0 < 30);
+        }
+    }
+
     #[test]
     #[ignore = "explicit GPU room sweep"]
     fn room_sweep() {

@@ -1,6 +1,6 @@
 //! Optional review layer. Bind both count and geometry. Reject stale files.
 use super::{Finish, V};
-use depthlab_stereo::{Model, tracking::Pose};
+use depthlab_stereo::{Model, Point, tracking::Pose};
 use depthlab_usb::Result;
 use std::{
     collections::BTreeMap,
@@ -12,6 +12,7 @@ pub struct Data {
     pub up: Option<V>,
     pub support: Vec<u8>,
     pub far: Vec<V>,
+    pub station: Option<Vec<Point>>,
     pub summary: String,
 }
 impl Finish {
@@ -35,7 +36,13 @@ impl Finish {
             .map(|s| s.0 / s.1 as f32)
             .collect()
     }
-    pub fn save(&self, path: &Path, m: &Model, support: &[u8]) -> Result<()> {
+    pub fn save(
+        &self,
+        path: &Path,
+        m: &Model,
+        support: &[u8],
+        station: Option<Vec<Point>>,
+    ) -> Result<()> {
         let r = &self.report;
         let summary = if self.streamed > 0 {
             String::from("Memory limit   /   Original poses retained")
@@ -54,6 +61,7 @@ impl Finish {
             up,
             support: support.to_vec(),
             far: self.distant(m),
+            station,
             summary,
         };
         crate::console::report!(
@@ -70,6 +78,16 @@ impl Data {
         let u = self.up.unwrap_or_default();
         writeln!(buf, "{} {} {} {}", u.x, u.y, u.z, self.support.len())?;
         writeln!(buf, "{}", self.summary)?;
+        if let Some(points) = &self.station {
+            writeln!(buf, "{}", points.len())?;
+            for p in points {
+                for v in p.xyz {
+                    buf.extend(v.to_le_bytes());
+                }
+                buf.extend(p.confidence.to_le_bytes());
+                buf.push(p.intensity);
+            }
+        }
         buf.extend_from_slice(&self.support);
         for p in &self.far {
             for &v in p.iter() {
@@ -78,7 +96,8 @@ impl Data {
         }
         let key = crate::checkpoint::digest(path, || Ok(()))?;
         let mut f = File::create_new(path.with_extension("room"))?;
-        writeln!(f, "DLROOM1 {key} {}", crc32fast::hash(&buf))?;
+        let version = if self.station.is_some() { 2 } else { 1 };
+        writeln!(f, "DLROOM{version} {key} {}", crc32fast::hash(&buf))?;
         f.write_all(&buf)?;
         Ok(())
     }
@@ -91,11 +110,41 @@ impl Data {
         let raw = fs::read(file).ok()?;
         let (head, body) = line(&raw)?;
         let key = crate::checkpoint::digest(path, || Ok(())).ok()?;
-        if head != format!("DLROOM1 {key} {}", crc32fast::hash(body)) {
+        let hash = crc32fast::hash(body);
+        let extended = head == format!("DLROOM2 {key} {hash}");
+        if !extended && head != format!("DLROOM1 {key} {hash}") {
             return None;
         }
         let (axes, body) = line(body)?;
         let (summary, body) = line(body)?;
+        let (station, body) = if extended {
+            let (len, rest) = line(body)?;
+            let len: usize = len.parse().ok()?;
+            if len > depthlab_stereo::W * depthlab_stereo::H / 2 {
+                return None;
+            }
+            let (data, tail) = rest.split_at_checked(17 * len)?;
+            let mut points = Vec::with_capacity(len);
+            for b in data.chunks_exact(17) {
+                let f = |i: usize| f32::from_le_bytes(b[i..i + 4].try_into().unwrap());
+                let xyz = [f(0), f(4), f(8)];
+                let confidence = f(12);
+                if !xyz.iter().all(|v| v.is_finite() && v.abs() < 30_000.)
+                    || xyz[2] <= 0.
+                    || !(0. ..=1.).contains(&confidence)
+                {
+                    return None;
+                }
+                points.push(Point {
+                    xyz,
+                    confidence,
+                    intensity: b[16],
+                });
+            }
+            (Some(points), tail)
+        } else {
+            (None, body)
+        };
         let mut fields = axes.split_whitespace();
         let mut f = || fields.next()?.parse::<f32>().ok().filter(|v| v.is_finite());
         let u = V::new(f()?, f()?, f()?);
@@ -116,6 +165,7 @@ impl Data {
             up: u.try_normalize(0.5),
             support: body[..n].to_vec(),
             far,
+            station,
             summary: summary.to_owned(),
         })
     }
@@ -131,10 +181,25 @@ fn stale_and_corrupt_room_data_rejected() {
         support: vec![3, 4, 8],
         far: vec![V::z() * 5000.],
         summary: "fixture".into(),
+        station: None,
     };
     data.save(&path).unwrap();
     assert_eq!(Data::read(&path, 3).unwrap().far, data.far);
     assert!(Data::read(&path, 4).is_none());
+    assert!(Data::read(&path, 3).unwrap().station.is_none());
+    fs::remove_file(path.with_extension("room")).unwrap();
+    let data = Data {
+        station: Some(vec![Point {
+            xyz: [0., 0., 20_123.],
+            confidence: 0.9,
+            intensity: 15,
+        }]),
+        ..data
+    };
+    data.save(&path).unwrap();
+    let loaded = Data::read(&path, 3).unwrap();
+    assert_eq!(loaded.station.unwrap()[0].xyz[2], 20123.);
+    assert_eq!(loaded.far, data.far);
     fs::write(&path, b"two").unwrap();
     assert!(Data::read(&path, 3).is_none());
     fs::write(&path, b"one").unwrap();

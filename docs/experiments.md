@@ -1026,3 +1026,7 @@ The operator ran Test / Scan 03. The recording was complete. From a baseline of 
 ## E179 / Room finish and measured sections
 
 Scan 03 retained 1577/1703 mapping frames. Six revisit links, 3386 unused patch comparisons, mean 2.648 to 1.956 mm. On 67 non-key frames the capped depth difference fell from 17.054 to 15.027 mm. Synthetic endpoint error fell from 24.062 to 0.987 mm. A flat control admitted no links. Verified 357 default tests, release builds, clippy, stored Room reconstruction, independent odd-row audit, hallway burst, floor plan and portable RGB geometry. A real measured loop remains open. See [E179](e179.md).
+
+## E180 / 20 m Room trial
+
+Native synthetic 20 m wall medians were 20.035 and 20.054 m. Hallway replay produced 569 repeated distant cells and 202 points beyond 6 m in the best stop. Moving Room 03 retained 1577/1703 mapping poses and identical pose, RGB and mesh outputs. No physical 20 m test yet. See [E180](e180.md).

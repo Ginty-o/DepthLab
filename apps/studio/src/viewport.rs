@@ -3,9 +3,15 @@ use super::splats::{self, Sample, Survey};
 use depthlab_stereo::Point;
 use eframe::egui::*;
 use std::path::Path;
+#[derive(Clone, Copy, PartialEq)]
+enum RangeView {
+    Station,
+    Registered,
+}
 pub struct Scene {
     rgb: crate::tint::Review,
     survey: Option<Survey>,
+    range: Option<RangeView>,
     pub points: Vec<Point>,
     pub normals: Vec<Vec3d>,
     pub faces: Vec<[usize; 3]>,
@@ -79,6 +85,37 @@ impl Scene {
             self.dirty = true;
         }
     }
+    pub fn is_station(&self) -> bool {
+        self.range == Some(RangeView::Station)
+    }
+    pub fn station(points: Vec<Point>) -> Self {
+        let mut scene = Self::point_cloud(points);
+        scene.range = Some(RangeView::Station);
+        scene.fit_range();
+        scene.size = 2;
+        scene
+    }
+    fn fit_range(&mut self) {
+        self.yaw = -1.04;
+        self.pitch = -0.28;
+        let (s, c) = self.yaw.sin_cos();
+        let (a, b) = self.pitch.sin_cos();
+        let mut bounds = Rect::NOTHING;
+        for p in &self.points {
+            let [x, y, z] = [0, 1, 2].map(|k| p.xyz[k] - self.center[k]);
+            bounds.extend_with(pos2(c * x + s * z, b * y - a * (c * z - s * x)));
+        }
+        let mid = bounds.center();
+        self.center[0] += c * mid.x + s * a * mid.y;
+        self.center[1] += b * mid.y;
+        self.center[2] += s * mid.x - c * a * mid.y;
+        self.span = (bounds.width() * 0.78).max(bounds.height() * 1.25).max(10.);
+    }
+    pub fn registered(points: Vec<Point>) -> Self {
+        let mut scene = Self::station(points);
+        scene.range = Some(RangeView::Registered);
+        scene
+    }
     pub fn point_cloud(points: Vec<Point>) -> Self {
         let mut scene = Self::new(points);
         let mut low = [f32::INFINITY; 3];
@@ -106,6 +143,7 @@ impl Scene {
         let span = (q[0][2] - q[0][0]).max((q[1][2] - q[1][0]) * 1.45).max(10.);
         Self {
             survey: None,
+            range: None,
             rgb: Default::default(),
             points,
             faces: vec![],
@@ -202,6 +240,17 @@ impl Scene {
         self.rgb = Default::default();
         self.picks.clear();
         self.survey = None;
+        self.range = None;
+        // A nearby first frame must not clip later distant RGB or depth samples.
+        let next = points
+            .iter()
+            .map(|p| p.xyz[2])
+            .fold(self.clip_limit, f32::max)
+            .ceil();
+        if self.clip == self.clip_limit {
+            self.clip = next;
+        }
+        self.clip_limit = next;
         self.points = points;
         self.dirty = true;
         self.message.clear();
@@ -284,7 +333,7 @@ impl Scene {
         ];
         let f = t.clamp(0., 0.9999) * 4.;
         let i = f as usize;
-        let shade = if self.has_support || self.survey.is_some() {
+        let shade = if self.has_support || self.survey.is_some() || self.range.is_some() {
             1.
         } else {
             0.69 + 0.31 * ((p.confidence - 0.72) / 0.28)
@@ -549,6 +598,11 @@ impl Scene {
             None
         };
         if !preview {
+            if let Some(view) = self.range {
+                ui.colored_label(super::MINT,if view==RangeView::Station {"One stationary view   /   Click to estimate distance from the left camera. Click a second point to measure between them."}
+                    else {"Aligned map   /   Nearby surface and repeated distant points. Click two points to estimate distance."});
+                ui.small("20 m trial. Errors can exceed a metre. Points up to 21 m deep are retained to show uncertainty near the limit.");
+            }
             if let Some(s) = &mut self.survey
                 && s.ui(ui, &mut self.mode)
             {
@@ -568,6 +622,9 @@ impl Scene {
                     }
                 }
                 for (i, label) in ["Depth", "Match score", "Intensity"].iter().enumerate() {
+                    if self.range == Some(RangeView::Registered) && i > 0 {
+                        break;
+                    }
                     if !self.faces.is_empty() && i > 2 * usize::from(self.has_support) {
                         break;
                     }
@@ -610,6 +667,9 @@ impl Scene {
                     self.zoom = 1.;
                     self.pan = Vec2::ZERO;
                     self.clip = self.clip_limit;
+                    if self.range.is_some() {
+                        self.fit_range();
+                    }
                     if self.survey.is_some() {
                         self.size = 1;
                         self.perspective = false;
@@ -626,9 +686,10 @@ impl Scene {
                         super::MINT,
                         format!("{} / {} points", s.count, self.points.len()),
                     );
-                } else if self.faces.is_empty() && base.is_file() {
-                    ui.label(format!("{} points", self.points.len()));
-                } else if self.faces.is_empty() && ui.button("Export full PLY").clicked() {
+                } else if self.faces.is_empty()
+                    && !base.is_file()
+                    && ui.button("Export full PLY").clicked()
+                {
                     self.message = match depthlab_stereo::export(base, &self.points) {
                         Ok(()) => format!("Saved {}", base.display()),
                         Err(e) => e.to_string(),
@@ -813,6 +874,30 @@ impl Scene {
             }
             return;
         }
+        if let Some(view) = self.range {
+            match self.picks[..] {
+                [i] if view == RangeView::Station => {
+                    let [x, y, z] = self.points[i].xyz;
+                    ui.label(format!(
+                        "Approx. {:.1} m from camera   /   Z {:.1} m",
+                        x.hypot(y).hypot(z) / 1000.,
+                        z / 1000.
+                    ));
+                }
+                [i, j] => {
+                    let d = [0, 1, 2]
+                        .map(|k| (self.points[i].xyz[k] - self.points[j].xyz[k]).powi(2))
+                        .iter()
+                        .sum::<f32>()
+                        .sqrt();
+                    ui.label(format!("Approx. {:.1} m between points", d / 1000.));
+                }
+                _ => {
+                    ui.small("Drag to orbit    /    Right-drag to pan    /    Wheel to zoom");
+                }
+            }
+            return;
+        }
         ui.small("Drag to orbit    /    Right-drag to pan    /    Wheel to zoom    /    Click two points to measure");
         if let [i] = self.picks[..]
             && self.faces.is_empty()
@@ -845,6 +930,42 @@ impl Scene {
     }
 }
 
+#[test]
+fn aligned_range_points_are_visible_without_a_correlation_score() {
+    let p = Point {
+        xyz: [0., 0., 20000.],
+        confidence: 0.,
+        intensity: 0,
+    };
+    let mut s = Scene::registered(vec![
+        p,
+        Point {
+            xyz: [0., 0., 2300.],
+            ..p
+        },
+    ]);
+    let frame = s.render(540, 300);
+    for i in 0..2 {
+        let pixel = s.ids.iter().position(|j| *j == i).unwrap();
+        assert!(frame.pixels[pixel].b() > 45);
+    }
+}
+#[test]
+fn far_live_replacement_keeps_a_manual_clip() {
+    let mut p = Point {
+        xyz: [0., 0., 500.],
+        confidence: 0.9,
+        intensity: 15,
+    };
+    let mut s = Scene::new(vec![p]);
+    p.xyz[2] = 20025.;
+    s.replace(vec![p]);
+    assert_eq!(s.clip, 20025.);
+    s.clip = 1500.;
+    p.xyz[2] = 20700.;
+    s.replace(vec![p]);
+    assert_eq!((s.clip, s.clip_limit), (1500., 20700.));
+}
 #[test]
 fn comparison_preserves_view_and_keeps_surface_during_motion() {
     let mut a = Scene::new(vec![

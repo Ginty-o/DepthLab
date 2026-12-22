@@ -176,6 +176,7 @@ struct Stats {
     preview: Option<Arc<super::project::PreviewState>>,
     dense_preview: bool,
     room: bool,
+    range_hint: Option<(Instant, usize, Option<f32>)>,
     keep_preview: bool,
     timed_seconds: Option<u32>,
     replay_start: usize,
@@ -248,6 +249,8 @@ fn process(
     let prep = Instant::now();
     let m = Arc::new(super::depth::model(root)?);
     let room = stats.lock().unwrap().room;
+    let extended = room && stats.lock().unwrap().far == super::room::EXTENDED;
+    let mut probe = extended.then(Preview::extended_room).transpose()?;
     let mut registration = room.then(|| depthlab_stereo::tracking::room::Registration::new(&m));
     let mut gpu = if room {
         Preview::room()?
@@ -330,11 +333,16 @@ fn process(
     } = cached.as_deref().cloned().unwrap_or_default();
     tracker.new_take();
     tracker.recovery = stats.lock().unwrap().recovery;
-    if old_far != stats.lock().unwrap().far {
+    // Keep live coverage and fusion on the same near range as replay.
+    let far = if room {
+        super::room::FAR
+    } else {
+        stats.lock().unwrap().far
+    };
+    if old_far != far {
         coverage = Default::default();
     }
     trajectory.push(None);
-    let far = stats.lock().unwrap().far;
     let rapid = stats.lock().unwrap().rapid;
     let monitor = stats.lock().unwrap().monitor.clone();
     let timed = stats.lock().unwrap().timed_seconds;
@@ -412,6 +420,17 @@ fn process(
                     pts = more;
                 }
             }
+            // Independently sample a wide search without changing tracker inputs.
+            let wide = if let Some(gpu) = &mut probe
+                && ordinal.is_multiple_of(5)
+                && !blackout.as_ref().is_some_and(|r| r.contains(&ordinal))
+            {
+                let result = gpu.borrowed(&model, &planes).map_err(|e| e.to_string())?;
+                transfer += gpu.transfer_and_compute;
+                Some(result)
+            } else {
+                None
+            };
             let readback = Instant::now();
 
             if !blackout.as_ref().is_some_and(|r| r.contains(&ordinal)) {
@@ -433,6 +452,7 @@ fn process(
                     planes,
                     dots,
                     secondary,
+                    wide,
                     pts,
                 ))
                 .is_err()
@@ -457,6 +477,7 @@ fn process(
         planes,
         dots,
         secondary,
+        wide,
         pts,
     ) in computed
     {
@@ -671,7 +692,9 @@ fn process(
             status.push_str(" · beyond far limit");
         }
         if room && lit && track && pose.is_none() {
-            status = if tracker.accepted > 0 {
+            status = if extended && tracker.accepted == 0 {
+                "Hold still for a range view. Include a nearby corner to map."
+            } else if tracker.accepted > 0 {
                 "Tracking lost · return to a nearby corner or doorway"
             } else {
                 "Room · include a nearby corner and floor, then hold still"
@@ -776,14 +799,25 @@ fn process(
                 backlogged || at.elapsed() > Duration::from_millis(50),
             );
         }
+        let hint = wide.as_ref().map(|points| super::room::aiming(&m, points));
         let ms = at.elapsed().as_secs_f32() * 1000.;
         let mut s = stats.lock().unwrap();
         // Hold the last accepted camera on loss instead of jumping back to the origin.
         if pose.is_some() || preview || !track || (lit && s.view.is_none()) {
             s.view = Some(m.view(pose.unwrap_or_else(depthlab_stereo::tracking::Pose::identity)));
         }
-        if (lit || preview) && !backlogged && median > 0. {
-            s.rgb.depth(tick, &pts, &m);
+        if lit || preview {
+            if let Some((points, (count, center))) = wide.zip(hint) {
+                s.range_hint = Some((at, count, center));
+                if !backlogged {
+                    s.rgb.depth(tick, &points, &m);
+                }
+                if !points.is_empty() && (preview || tracker.accepted == 0) {
+                    s.latest = Some(points);
+                }
+            } else if !extended && !backlogged && median > 0. {
+                s.rgb.depth(tick, &pts, &m);
+            }
         }
         if lit && track {
             s.trajectory = trajectory.clone();
@@ -850,7 +884,11 @@ fn process(
         if s.frames > 1 {
             s.fps = (s.frames - 1) as f32 / t.elapsed().as_secs_f32();
         }
-        s.held = median == 0.;
+        s.held = median == 0.
+            && !(extended
+                && s.range_hint.is_some_and(|(ts, n, _)| {
+                    n >= 32 && ts.elapsed() < Duration::from_millis(500)
+                }));
         if !s.held {
             if s.frames.is_multiple_of(40) {
                 crate::console::report!("frame {} points {} median Z {:.2}", id, pts.len(), median);
@@ -860,7 +898,7 @@ fn process(
             s.median = median;
             if far == 0. {
                 s.latest = Some(pts)
-            } else if accumulated.is_some() {
+            } else if accumulated.is_some() && !(extended && (preview || tracker.accepted == 0)) {
                 s.latest = accumulated
             }
         }
@@ -1272,7 +1310,11 @@ fn room_preview_replay() {
         s.rgb.enable(true);
         s.show_sensors = true;
         s.recovery = depthlab_stereo::tracking::Recovery::Guarded;
-        s.far = super::room::FAR;
+        s.far = if std::env::var_os("DEPTHLAB_TRIAL_20M").is_some() {
+            super::room::EXTENDED
+        } else {
+            super::room::FAR
+        };
         s.complete_replay = true;
     }
     run(
@@ -1286,6 +1328,10 @@ fn room_preview_replay() {
     let mut s = stats.lock().unwrap();
     if let Some(p) = std::env::var_os("DEPTHLAB_ROOM_TRACE") {
         write_trace(&s, Path::new(&p)).unwrap();
+    }
+    if s.far == super::room::EXTENDED {
+        let (_, n, z) = s.range_hint.expect("live range sample");
+        println!("Most recent preview {n} distant points, center {z:?}");
     }
     let (points, colors, _) = s.rgb.take().expect("paired view")();
     let seen = colors.iter().filter(|c| c[3] != 0).count();
@@ -2451,7 +2497,14 @@ impl Live {
                     ui.label(&self.status);
                 });
             } else if self.dest.with_extension("ply").is_file() {
-                ui.colored_label(super::MINT, "Mesh saved to project");
+                ui.colored_label(
+                    super::MINT,
+                    if self.status.contains("Single stationary view only") {
+                        "Single view saved. No aligned mesh."
+                    } else {
+                        "Mesh saved to project"
+                    },
+                );
             }
         }
         if let Some(pts) = pts {
@@ -2502,7 +2555,8 @@ impl Live {
                 self.fused = Some(surface);
             }
         }
-        let final_mesh = self.scene.as_ref().is_some_and(|s| !s.faces.is_empty());
+        let stationary = self.scene.as_ref().is_some_and(|s| s.is_station());
+        let final_mesh = self.scene.as_ref().is_some_and(|s| !s.faces.is_empty()) || stationary;
         if self.rgb && (final_mesh || building) {
             self.rgb = false;
             self.stats.lock().unwrap().rgb.enable(false);
@@ -2543,8 +2597,22 @@ impl Live {
                         self.dest.with_extension("ply"),
                     )
                 };
-                ui.colored_label(super::MINT, name);
-                if ui.small_button("Copy mesh path").clicked() {
+                ui.colored_label(
+                    super::MINT,
+                    if stationary {
+                        "Stationary points only".to_owned()
+                    } else {
+                        name
+                    },
+                );
+                if ui
+                    .small_button(if stationary {
+                        "Copy cloud path"
+                    } else {
+                        "Copy mesh path"
+                    })
+                    .clicked()
+                {
                     ui.ctx().copy_text(file.display().to_string());
                 }
             });
@@ -2573,7 +2641,15 @@ impl Live {
                     else if self.rgb_last.is_some_and(|t|t.elapsed()>Duration::from_millis(1000)){ui.colored_label(Color32::YELLOW,"Last RGB frame held");}
                     else {ui.small("Current frame only. Gray outside camera coverage.");}
                 }
-                if self.stats.lock().unwrap().room{
+                let (room,far,hint) = {let s=self.stats.lock().unwrap(); (s.room,s.far,s.range_hint)};
+                if room && far==super::room::EXTENDED {
+                    ui.colored_label(super::MINT,"Room  /  20 m trial");
+                    if let Some((_,n,center))=hint.filter(|(at,_,_)|at.elapsed()<Duration::from_secs(1)) {
+                        ui.label(center.map_or_else(||"Center uncertain".into(),|z|format!("Center ~{:.1} m",z/1000.)));
+                        ui.small(format!("{n} preview points beyond 3.4 m"));
+                    }else{ui.small("Waiting for range sample");}
+                    ui.small("Hold for 1 s. RGB depth shows distant points. Map uses the nearest 3.4 m.");
+                } else if room{
                     ui.colored_label(super::MINT,"Room  /  3.4 m limit");
                     ui.small(if track.valid {"Pause at corners for more detail."}else{"Show the floor and a nearby edge."});
                 }
@@ -2629,7 +2705,7 @@ impl Live {
             ui.separator();
         }
         ui.vertical(|ui|{
-        if !active && final_mesh && !self.edited(){
+        if !active && final_mesh && !stationary && !self.edited(){
         ui.collapsing("Additional processing",|ui|{
         ui.small("These operations use the original mesh.");
         if !active

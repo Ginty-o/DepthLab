@@ -125,7 +125,9 @@ fn recipe(p: PathBuf) -> Item {
                 .is_ok_and(|f| f.is_file() && f.len() > 10);
         e.note = format!(
             "IR   /   {}   /   {} take{}",
-            if s.room {
+            if s.extended() {
+                "Room 20 m"
+            } else if s.room {
                 "Room"
             } else if s.layout.is_some() {
                 "Fixed markers"
@@ -149,6 +151,12 @@ fn recipe(p: PathBuf) -> Item {
         if health.metadata().is_ok_and(|m| m.len() < 512)
             && let Ok(text) = fs::read_to_string(health)
         {
+            if s.extended()
+                && text.starts_with("Single stationary view only /")
+                && e.status == "Standard"
+            {
+                e.status = "Range points";
+            }
             e.note = if s.room {
                 format!("{}   /   {}", e.note, text.trim())
             } else {

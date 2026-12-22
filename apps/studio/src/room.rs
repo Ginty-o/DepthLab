@@ -4,6 +4,8 @@ mod audit;
 pub mod finish;
 #[cfg(test)]
 mod illumination;
+#[cfg(test)]
+mod long_test;
 pub mod plan;
 mod planes;
 mod range;
@@ -13,10 +15,43 @@ use depthlab_stereo::{
     tracking,
 };
 use depthlab_usb::Result;
+pub use range::Station;
 use std::path::Path;
+pub const EXTENDED: f32 = depthlab_stereo::gpu::EXTENDED_FAR;
 pub const FAR: f32 = depthlab_stereo::gpu::ROOM_FAR;
 pub use depthlab_stereo::tracking::room::PITCHES;
 pub const PITCH: f32 = PITCHES[0];
+/// A rough single-frame aiming aid only. Exclude split foreground and
+/// background clusters from the central reading.
+pub fn aiming(m: &Model, pts: &[Point]) -> (usize, Option<f32>) {
+    let mut far = 0;
+    let mut axis = Vec::new();
+    for v in tracking::rectified(m, pts) {
+        far += usize::from(v.z > FAR);
+        if v.x.hypot(v.y) < 0.04 * v.z {
+            axis.push(v.z);
+        }
+    }
+    (far, center(&mut axis))
+}
+fn center(z: &mut [f32]) -> Option<f32> {
+    let n = z.len();
+    if n < 64 {
+        return None;
+    }
+    let mid = *z.select_nth_unstable_by(n / 2, f32::total_cmp).1;
+    let agree = z.iter().filter(|&&v| (v - mid).abs() < 0.07 * mid).count();
+    (agree * 4 >= n * 3).then_some(mid)
+}
+#[test]
+fn mixed_or_sparse_center_has_no_range() {
+    assert!(center(&mut [19000.; 63]).is_none());
+    let mut split = [19000.; 128];
+    split[..64].fill(2700.);
+    assert!(center(&mut split).is_none());
+    split.fill(19000.);
+    assert_eq!(center(&mut split), Some(19000.));
+}
 fn report(model: &Model, label: &str, pts: &[Point]) {
     let mut cells = [0usize; 48];
     let mut z = Vec::new();
@@ -124,6 +159,14 @@ pub struct Dwell {
     pub far: range::Far,
 }
 impl Dwell {
+    /// If there is no pose, independent single-view measurements are still
+    /// possible. Never send these samples to the map.
+    pub fn without_lock(&mut self, m: &Model, id: u32, planes: Rectified) -> Result<()> {
+        if self.far.extended && self.push(id, tracking::Pose::identity(), planes)?.is_some() {
+            self.far.take(m);
+        }
+        Ok(())
+    }
     pub fn push(
         &mut self,
         id: u32,
@@ -246,10 +289,38 @@ fn build_room_recording() -> Result<()> {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let file = std::path::PathBuf::from(std::env::var_os("DEPTHLAB_ROOM_RECIPE").unwrap());
     let path = std::path::PathBuf::from(std::env::var_os("DEPTHLAB_ROOM_OUTPUT").unwrap());
-    let p = crate::project::Project::load(&file)?;
+    let mut p = crate::project::Project::load(&file)?;
     assert!(p.room);
+    if std::env::var_os("DEPTHLAB_TRIAL_20M").is_some() {
+        p.far = EXTENDED;
+    }
     let (msg, scene, _) = crate::scan::build_project(&root, &p, &path, |_, _, _| Ok(()))?;
     println!("{msg}");
+    if p.extended() && !scene.faces.is_empty() {
+        let data =
+            finish::metadata::Data::read(&path, scene.points.len()).expect("valid room companion");
+        let station = data.station.expect("range layer");
+        let m = crate::depth::model(&root)?;
+        let mut d: Vec<_> = tracking::rectified(&m, &station)
+            .into_iter()
+            .map(|v| v.z)
+            .filter(|&z| z > FAR)
+            .collect();
+        d.sort_unstable_by(f32::total_cmp);
+        println!(
+            "baseline {:.3} mm. Station {} total, {} far, {} beyond 6m, {} beyond 8m. Map {} repeated cells",
+            m.baseline,
+            station.len(),
+            d.len(),
+            d.iter().filter(|&&z| z >= 6000.).count(),
+            d.iter().filter(|&&z| z >= 8000.).count(),
+            data.far.len()
+        );
+        if std::env::var_os("DEPTHLAB_HALLWAY").is_some() {
+            assert!(d.iter().any(|&z| z >= 6000.));
+            depthlab_stereo::export(&path.with_extension("station.ply"), &station)?;
+        }
+    }
     crate::tint::verify_room(&p, &path, &scene.points)?;
     Ok(())
 }

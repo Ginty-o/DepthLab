@@ -410,3 +410,7 @@ Studio tint handles bounded time pairing, sensor color and calibrated per-vertex
 ## E179 / Room finish and measured sections
 
 Stereo room/graph solves relative plane constraints between accepted keyframes in rectified millimeters. Studio room/finish defers fusion within a memory budget and publishes accepted poses, a native mesh and a geometry-bound DLROOM1 sidecar. Studio room/planes and room/plan produce gravity-level sections from measured surfaces. Optional distant context and RGB stay outside the solver. See [E179](e179.md).
+
+## E180 / 20 m Room trial
+
+Studio keeps the near tracker on Preview::room. A separate Preview::extended_room provides provisional wide samples and checked stationary estimates. DLROOM2 stores independent camera-local returns separately from registered context. The viewport offers click measurements for both. See [E180](e180.md).

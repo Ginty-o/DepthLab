@@ -1,6 +1,10 @@
 # Handoff · 2026-12-22
 
-## Current handoff - E179
+## Current handoff - E180
+
+[Experimental 20 m Room measurements](e180.md) installed. Choose New scan > Room > 20 m trial. Try Range points on local/E180/Hall.ply with its .room companion. Nearby Room 03 mesh, camera poses and RGB are byte-identical to E179. Single-view measurements work on synthetic 20 m recordings without a tracking lock. Physical 20 m performance remains unverified. No scanner commands or original project changes.
+
+## Previous handoff - E179
 
 [Room finish and floor plan](e179.md) installed. Open local/E179/Room03.ply with its .room and .rgb companions. Test / Scan 03 and its source are unchanged. Room now checks and refines accepted poses before fusion, blends RGB and offers Coverage and Floor plan beside Front. Independent odd-row mean disagreement fell from 17.054 to 15.027 mm on the same rays. Live acceptance stayed at 1577/1703. A measured physical loop is still needed. No scanner commands were issued.
 

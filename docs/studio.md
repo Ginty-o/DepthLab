@@ -1,5 +1,9 @@
 # DepthLab Studio · Acquisition and review
 
+## E180 / Room distance trial
+
+Choose **New scan > Room > 20 m trial** and hold still for a second at each useful view. **RGB depth** samples a wider stereo search. Open **Range points** after processing. Click once in **Best stationary view** for approximate camera distance or twice to estimate a span. **Aligned map** requires repeated distant points. The mesh and tracking still use nearby surfaces up to 3.4 m. See [20 m trial and limits](e180.md).
+
 ## E179 / Room review
 
 After a Room scan or rebuild, try **Coverage** beside Front. Orange areas have little repeat support. **Floor plan** opens a level section if enough quiet motion samples were available. Set the slice height, drag the teal handles and use **Export SVG** to keep a millimeter-scale draft. Furniture may appear as a wall. Keep the original PLY and its .room and .rgb files together. See [Room review, limits and verification](e179.md).

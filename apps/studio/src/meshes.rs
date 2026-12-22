@@ -190,7 +190,7 @@ fn check_saved_surfaces() -> depthlab_usb::Result<()> {
 
 /// Recognize the exact unmeshed DepthLab stereo export. Keep the existing
 /// mesh reader and its allocation guards independent of point-cloud review.
-fn cloud(path: &Path) -> depthlab_usb::Result<Option<Scene>> {
+pub(crate) fn cloud(path: &Path) -> depthlab_usb::Result<Option<Scene>> {
     use std::io::BufRead;
     let mut lines = std::io::BufReader::new(std::fs::File::open(path)?).lines();
     for tag in [
@@ -288,7 +288,17 @@ fn cloud(path: &Path) -> depthlab_usb::Result<Option<Scene>> {
         return Err("Truncated cloud".into());
     }
     Ok(Some(if samples.is_empty() {
-        Scene::point_cloud(points)
+        if path
+            .with_extension("health.txt")
+            .metadata()
+            .is_ok_and(|m| m.len() < 512)
+            && std::fs::read_to_string(path.with_extension("health.txt"))
+                .is_ok_and(|s| s.starts_with("Single stationary view only /"))
+        {
+            Scene::station(points)
+        } else {
+            Scene::point_cloud(points)
+        }
     } else {
         Scene::survey(points, samples)
     }))

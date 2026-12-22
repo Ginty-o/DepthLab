@@ -76,7 +76,13 @@ impl Panel {
         {
             self.hide = !self.hide;
         }
-        if depth > 0. && depth.is_finite() {
+        if far == super::room::EXTENDED {
+            if depth > 0. && depth.is_finite() {
+                ui.small(format!("Near map median {:.2} m", depth / 1000.));
+            } else {
+                ui.small("No nearby map depth");
+            }
+        } else if depth > 0. && depth.is_finite() {
             let outside = far > 0. && depth > far;
             let color = if outside { Color32::YELLOW } else { MINT };
             ui.colored_label(color, format!("Distance   {depth:.0} mm"));

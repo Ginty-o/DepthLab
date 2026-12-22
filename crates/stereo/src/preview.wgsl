@@ -1,6 +1,7 @@
 // Half-height stereo. Both directions search all integer shifts.
 override room: bool = false;
 override stress: bool = false;
+override extended: bool = false;
 // Diagnostics can check the interleaved rows, or use both layers for
 // unverified forward estimates. The normal matcher always uses both eyes.
 override odd_rows: bool = false;
@@ -27,7 +28,7 @@ fn main(@builtin(global_invocation_id) id:vec3u){
  let radius=select(2,5,room);
  let side=2*radius+1;
  let count=side*side;
- let first=select(select(65,12,room),3,stress);
+ let first=select(select(select(65,12,room),3,stress),0,extended);
  let limit=min(select(500,180,room),select(x,767-x,rev)-select(2*radius,10,slope||dx==4));
  if(y<radius*2||y>=632-radius*2||x<radius*2||x>=768-radius*2||limit<=first+1){return;}
  let a=i+select(0,n,rev);

@@ -196,6 +196,7 @@ fn replay_with_stages(
     let mut tracker = Tracker::default();
     let mut map = Volume::new(project.voxel)?;
     let available = super::fair::free_ram();
+    let mut station = super::room::Station::default();
     let mut room_finish = super::room::finish::Finish::new(project.room && stages.is_empty());
     map.reserve_for_extraction(available);
     let mut all = vec![];
@@ -292,6 +293,9 @@ fn replay_with_stages(
         let mut times = std::collections::HashMap::new();
         let mut gate = None;
         let mut dwell = super::room::Dwell::default();
+        let mut unlocked = super::room::Dwell::default();
+        dwell.far.extended = project.extended();
+        unlocked.far.extended = project.extended();
         let mut parallel = if !project.room
             && project.takes.len() == 1
             && stages.is_empty()
@@ -504,8 +508,16 @@ fn replay_with_stages(
                         } else {
                             cloud
                         };
-                        let filtered: Vec<_> =
-                            cloud.into_iter().filter(|p| p.z <= project.far).collect();
+                        let filtered: Vec<_> = cloud
+                            .into_iter()
+                            .filter(|p| {
+                                p.z <= if project.room {
+                                    super::room::FAR
+                                } else {
+                                    project.far
+                                }
+                            })
+                            .collect();
                         if room_finish.enabled() {
                             let up = super::room::finish::accel(&motion, t);
                             room_finish.push(
@@ -520,20 +532,27 @@ fn replay_with_stages(
                             map.integrate(fix.pose, &filtered)?;
                         }
                     }
+                } else if project.extended() {
+                    unlocked.without_lock(&model, p.left.id, planes)?;
                 }
-            } else if tracker.accepted > 0 && project.layout.is_none() {
-                row = "lost,0,,,,,,,,".into();
-                if !guided || project.auto {
-                    let spin = last.and_then(|t| zero.step(&gyro, t, p.left.tick));
-                    if tracker.recovery.enabled() && live_depth && pts.len() >= 2500 {
-                        tracker.sparse_hint(&rectified(&model, &pts), spin);
+            } else {
+                if project.extended() {
+                    unlocked.without_lock(&model, p.left.id, planes)?;
+                }
+                if tracker.accepted > 0 && project.layout.is_none() {
+                    row = "lost,0,,,,,,,,".into();
+                    if !guided || project.auto {
+                        let spin = last.and_then(|t| zero.step(&gyro, t, p.left.tick));
+                        if tracker.recovery.enabled() && live_depth && pts.len() >= 2500 {
+                            tracker.sparse_hint(&rectified(&model, &pts), spin);
+                        } else {
+                            tracker.missing(spin);
+                        }
+                        last = Some(p.left.tick);
                     } else {
-                        tracker.missing(spin);
+                        tracker.update(&[]);
+                        last = None;
                     }
-                    last = Some(p.left.tick);
-                } else {
-                    tracker.update(&[]);
-                    last = None;
                 }
             }
             rows.push((p.left.id, p.left.tick, pts.len(), row));
@@ -601,7 +620,12 @@ fn replay_with_stages(
         if project.room {
             crate::console::report!("Room dwell stacks {}", dwell.count);
         }
+        station.consider(dwell.far.best);
+        station.consider(unlocked.far.best);
         if project.room && !rows.iter().any(|(_, _, _, row)| row.starts_with("ok,")) {
+            if project.takes.len() == 1 && !station.points.is_empty() && stages.is_empty() {
+                return station.publish(out);
+            }
             return Err("Room could not lock. Start near a corner with the floor and nearby objects visible. Recording retained.".into());
         }
         if !hybrid && !rows.iter().any(|(_, _, _, row)| row.starts_with("ok,")) {
@@ -736,6 +760,9 @@ fn replay_with_stages(
         return Err("standard exceeds the viewer limit".into());
     }
     if project.room && mesh.faces.is_empty() {
+        if project.takes.len() == 1 && !station.points.is_empty() && stages.is_empty() {
+            return station.publish(out);
+        }
         return Err("Insufficient repeated room depth. Move closer and hold at a corner. Recording retained.".into());
     }
     if project.layout.is_some() && mesh.faces.is_empty() {
@@ -744,7 +771,12 @@ fn replay_with_stages(
         );
     }
     let mut mesh = mesh;
-    let support = room_finish.detail(&mut mesh, &model, project.voxel);
+    let mut support = room_finish.detail(&mut mesh, &model, project.voxel);
+    // Large maps can skip the detail pass. No vertex support is claimed
+    // then, but the independently measured station is still available.
+    if support.is_empty() && project.extended() && stages.is_empty() {
+        support.resize(mesh.vertices.len(), 0);
+    }
     let mut msg = format!(
         "{} tracked / {} lost / {} excluded · {} triangles · {}",
         tracker.accepted,
@@ -759,7 +791,12 @@ fn replay_with_stages(
     }
     super::layers::publish(&mesh, out)?;
     if !support.is_empty()
-        && let Err(e) = room_finish.save(out, &model, &support)
+        && let Err(e) = room_finish.save(
+            out,
+            &model,
+            &support,
+            project.extended().then_some(station.points),
+        )
     {
         msg.push_str(&format!(" / Room overlays unavailable. {e}"));
     }

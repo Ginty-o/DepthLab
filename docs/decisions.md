@@ -512,3 +512,7 @@ Promote Room to a scan type with guarded startup and independent recovery from s
 ## E179 / Room finish and measured sections
 
 Keep live pose admission unchanged. Apply room graph corrections only after scoring unused depth patches. Restrict loop closure to nearby, well-constrained returns and keep the original trajectory on insufficient evidence or memory pressure. The cost is a post-scan fusion stage and a finite correction basin. Preserve gaps in suggested wall outlines. Repeated far rays may have systematic errors and remain contextual. See [E179](e179.md).
+
+## E180 / 20 m Room trial
+
+Extend measurement range separately from mesh range. At 20 m a tenth of a pixel of disparity error moves depth by about 0.6 m. Keep an explicit 5% upper search margin so the edge is not biased entirely toward short estimates. Preserve the original Room default and never insert untracked points into the map. See [E180](e180.md).

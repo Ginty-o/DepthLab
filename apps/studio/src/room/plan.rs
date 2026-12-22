@@ -18,6 +18,10 @@ type Line = [Pos2; 2];
 pub struct Review {
     data: Option<Data>,
     plan: Option<Plan>,
+    ranges: bool,
+    aligned: bool,
+    range_view: Option<Box<crate::viewport::Scene>>,
+    range_available: Option<bool>,
     colors: Option<crate::tint::Colors>,
     pub coverage: bool,
     pub open: bool,
@@ -37,11 +41,25 @@ impl Review {
             .on_hover_text("Color the mesh by agreement with sampled depth frames")
             .clicked();
         let b = ui
-            .add_enabled(!trimmed, Button::selectable(self.open, "Floor plan"))
+            .add_enabled(
+                !trimmed,
+                Button::selectable(self.open && !self.ranges, "Floor plan"),
+            )
             .on_hover_text("Slice the gravity-aligned room, edit wall runs and export SVG")
             .on_disabled_hover_text("Undo trim to use the original room survey")
             .clicked();
-        if (a || b) && self.data.is_none() {
+        let extended = *self.range_available.get_or_insert_with(|| {
+            use std::io::Read;
+            let mut tag = [0; 8];
+            File::open(path.with_extension("room"))
+                .and_then(|mut f| f.read_exact(&mut tag))
+                .is_ok()
+                && &tag == b"DLROOM2 "
+        });
+        let range = extended && ui.add_enabled(!trimmed,Button::selectable(self.open && self.ranges, "Range points"))
+            .on_hover_text("Estimate distances using the best stationary view or repeated points in the map")
+            .on_disabled_hover_text("Undo trim to inspect original measurements").clicked();
+        if (a || b || range) && self.data.is_none() {
             self.data = Data::read(path, g.vertices.len());
             self.bad = self.data.is_none();
         }
@@ -64,8 +82,14 @@ impl Review {
                 )
             });
         }
+        if range {
+            self.open = !self.open || !self.ranges;
+            self.ranges = true;
+            self.coverage = false;
+        }
         if b {
-            self.open = !self.open;
+            self.open = !self.open || self.ranges;
+            self.ranges = false;
             self.coverage = false;
             if let Some(up) = d.up {
                 self.plan.get_or_insert_with(|| Plan::new(d, g, up));
@@ -81,7 +105,53 @@ impl Review {
         self.colors.as_ref().filter(|_| self.coverage).cloned()
     }
     pub fn show(&mut self, ui: &mut Ui, path: &Path, g: &Geometry) {
-        if let Some(plan) = &mut self.plan {
+        if self.ranges {
+            let Some(data) = self.data.as_ref() else {
+                return;
+            };
+            let single = data.station.as_deref().unwrap_or_default();
+            if single.is_empty() && data.far.is_empty() {
+                ui.label("No repeatable distant points. Hold still for a second on a well-lit, textured wall or doorway.");
+                return;
+            }
+            if single.is_empty() {
+                self.aligned = true;
+            }
+            ui.horizontal_wrapped(|ui| {
+                let old = self.aligned;
+                ui.add_enabled_ui(!single.is_empty(), |ui| {
+                    ui.selectable_value(&mut self.aligned, false, "Best stationary view");
+                });
+                ui.add_enabled_ui(!data.far.is_empty(), |ui| {
+                    ui.selectable_value(&mut self.aligned, true, "Aligned map");
+                });
+                if old != self.aligned {
+                    self.range_view = None;
+                }
+                ui.label(format!("{} repeated distant cells in map", data.far.len()));
+            });
+            self.range_view
+                .get_or_insert_with(|| {
+                    if !self.aligned {
+                        return Box::new(crate::viewport::Scene::station(single.to_vec()));
+                    }
+                    let stride = g.vertices.len().div_ceil(150000).max(1);
+                    let near = (0..g.vertices.len())
+                        .step_by(stride)
+                        .filter(|&i| data.support[i] >= 2)
+                        .map(|i| g.at(i as u32));
+                    let pts = near
+                        .chain(data.far.iter().copied())
+                        .map(|p| depthlab_stereo::Point {
+                            xyz: p.into(),
+                            confidence: 0.,
+                            intensity: 0,
+                        })
+                        .collect();
+                    Box::new(crate::viewport::Scene::registered(pts))
+                })
+                .ui(ui, path);
+        } else if let Some(plan) = &mut self.plan {
             plan.show(ui, path, g);
         } else {
             ui.label("Insufficient quiet motion samples to level this scan. Hold still for a second during the next pass.");
