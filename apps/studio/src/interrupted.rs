@@ -33,6 +33,18 @@ fn closed(path: &Path) -> Result<File> {
     }
     Ok(options.open(path)?)
 }
+/// Only an explicitly bounded recovery may lack a finalized session report.
+/// parallel_take must have validated the pinned block count and fingerprint.
+pub fn verify_take(audit: &session::Report, limit: Option<Prefix>) -> Result<()> {
+    if limit.is_some() {
+        if !audit.interrupted || audit.mapping_end() <= audit.mapping_start() {
+            return Err("Invalid interrupted mapping interval".into());
+        }
+        Ok(())
+    } else {
+        audit.verify()
+    }
+}
 pub fn open_take(path: &Path, limit: Option<Prefix>) -> Result<File> {
     if let Some(s) = limit {
         s.check()?;

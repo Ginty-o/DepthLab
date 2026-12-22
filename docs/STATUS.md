@@ -1,6 +1,10 @@
-# Handoff · 2026-12-18
+# Handoff · 2026-12-21
 
-## Current handoff - E166
+## Current handoff - E167
+
+[Recovered stereo detail and PCB inspection](e167.md) documents the finer independent finish for an interrupted single markerless scan. Rebuild checks the pinned boundary again. The depth-only route now validates rigid corrections on separate samples and rejects repeatedly contradicted foreground points. The private saved result opened in the regular Studio release beside its standard mesh. A representative PCB return improved from 2.07 to 0.26 mm median local height disagreement. Residual folds and overlapping layers remain. No live capture or absolute metrology was performed.
+
+## Previous handoff - E166
 
 Studio now preserves the intended recipe, recovers interrupted continuous USB takes offline, and builds stereo detail if the optional color solve fails. See [E166 evidence and scope](e166.md). Two real interrupted takes now have recovered standard meshes. Scan 01 has a separate 8,457,781-triangle stereo result. The original recordings are unchanged. Use the regular release executable. An older E164 binary cannot load DLRECOVERY1. No live USB fault was induced. The next physical check is an optional supervised overlapping continuation of a recovered scan. Confirm shutdown before a new Ready step. Investigate exposure-dependent camera timestamps before changing the 25-tick color gate.
 

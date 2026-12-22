@@ -453,3 +453,8 @@ Do not invent data to close an interrupted recording. A diagnostic PLY can use e
 An actual interrupted scan can contain thousands of good pairs. Keep the original, pin a run of sequential blocks and require fresh validation on every read. Use separate recovery recipes. The application never silently resumes illumination after losing USB. Restart as a new overlapping take, with no assumed maximum one-frame movement across the interruption. Display source, preview and tracking counters independently.
 
 A failed color pose graph should not invalidate measured stereo depth. Keep the original synchronization and independent correction checks. If they fail, require bidirectional depth agreement on the existing accepted poses and make the lack of color correction visible. If neither detail method is justified, retain the standard surface. Avoid presenting a large triangle count as evidence of dimensional accuracy.
+
+
+## E167 / Preserve the standard layer and validate depth revisits
+
+A finer lattice alone produced duplicate surfaces on the interrupted PCB replay. Permit a second layer from checked complete stereo pairs. Preserve the standard layer, original poses and capture. Restrict small rigid corrections to the independent depth finish, require out-of-fit sample improvement and screen foreground contradictions without filling gaps. Start recovered detail at 0.48 mm because the finer replay showed more sharp folds at similar coverage. Retain the primary color route on finalized sessions. See [E167 tradeoffs](e167.md).

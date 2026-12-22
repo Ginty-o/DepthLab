@@ -6,7 +6,7 @@ If capture stops unexpectedly, check that illumination is off. Power off the sca
 
 The live counters separate incoming stereo gaps, skipped preview work and tracking losses. A missing display update does not imply missing stored data. Recovery can end at an earlier clean block and does not certify a normal hardware shutdown.
 
-**Stereo detail** uses calibrated infrared depth at the accepted camera poses when color-assisted correction is unavailable. Compare it with **Standard** in the same view. The spacing label describes reconstruction sampling. It makes no accuracy guarantee. Interrupted and combined passes build a standard mesh. See [recovery, detail checks and test results](e166.md).
+**Stereo detail** uses calibrated infrared depth at the accepted camera poses when color-assisted correction is unavailable. Compare it with **Standard** in the same view. The spacing label describes reconstruction sampling. It makes no accuracy guarantee. Combined passes build a standard mesh. E167 adds an independent detail stage for an interrupted single markerless recording. See [recovery, detail checks and test results](e166.md).
 
 ## E165 / Interruptions during scanning
 
@@ -223,3 +223,8 @@ In the new build the first three point updates show provisional points. Confirme
 In Scan select Markerless. On a project containing one take, check Detail pass after Finish, then Finish. The regular mesh is saved first. A successful second pass displays and writes scene.ply in a separate .detail directory. On a failed check the regular result remains available. Check build.log for subprocess diagnostics. A Rapid recording needs matching color, stereo, motion and enough verified revisits. This experimental pass handles up to 7,200 pairs, requires Python with the E152 packages and can use several GB of private scratch space. It runs offline for minutes. The project, original pose CSV and DLFR remain intact.
 
 For an existing pose table use --finish-detail TAKE POSES NEW_DIR 0.38. To rerun only fusion use --detail-volume DEPTH.vol NEW.ply 0.38. Use --motion-csv TAKE NEW.csv for motion alone or --rgbd-motion TAKE POSES NEW_DIR for combined extraction. This job does not change capture settings, live pose estimation or standard Finish.
+
+
+## E167 / Reprocessing a recovered markerless scan
+
+After **Recover scan** or **Reprocess**, Studio saves the standard mesh first. For a single markerless take it then checks the complete pairs again, compares overlapping infrared views and attempts a separate **Stereo detail** surface. A recovered take starts at 0.48 mm spacing. In the viewer switch between **Standard** and **Stereo detail** at the same viewpoint. Look for doubled edges, especially after a return to an earlier view. Missing surfaces are left open. For small parts, start with a clear near-square view, keep the object fixed and add shallow angles with substantial overlap. See [E167](e167.md) for limits.

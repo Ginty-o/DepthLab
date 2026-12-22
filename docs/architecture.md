@@ -355,3 +355,8 @@ The USB capture owner selects Stream::continuous_fill for the zero-duration Rapi
 The USB session stream shares one block and timeline validator across ordinary replay, discovery and bounded replay. The latter two are explicit offline operations. Only a complete session can pass Report::verify. Studio interrupted.rs owns capture intent and project recovery. project.rs stores DLRECOVERY1 bounds alongside the normal tracking recipe. shelf.rs discovers candidates without replaying large recordings. scan.rs and rebuild.rs consume the same bounded source during pose and surface generation. New takes reset motion while retaining the spatial map.
 
 Studio detail.rs owns the optional color worker, standard result isolation and adaptive mesh extraction. stereo_finish.rs is an independent Rust route from checked DLMATCH1 observations or native recording replay to DLVOL040. The volume solver and surface support requirements remain shared. See [E166](e166.md).
+
+
+## E167 / Independent depth alignment
+
+Studio project.rs owns single-take detail eligibility. interrupted.rs shares read-only bounds and post-replay checks between standard and dense stereo. detail.rs keeps recovered prefixes out of whole-file color processing. stereo_finish.rs selects connected cameras and streams screened depth in ordered batches of at most eight. The stereo library trajectory/depth.rs uses the anchored block solver to adjust only volume camera rows, validates held-out source samples and checks free space. See [E167](e167.md).

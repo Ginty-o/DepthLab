@@ -45,6 +45,10 @@ impl Default for Project {
     }
 }
 impl Project {
+    /// Final eligibility is checked again after recovery has restored the recipe.
+    pub fn stereo_detail(&self) -> bool {
+        self.takes.len() == 1 && self.layout.is_none() && !self.auto && !self.hybrid
+    }
     pub fn continuation(folder: &Path, recipe: &Path) -> Result<Self> {
         if !folder.join(".dlspace").is_file()
             || recipe.parent() != Some(folder)
@@ -260,6 +264,33 @@ impl Project {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn recovered_single_markerless_take_can_finish_independently() {
+        let mut p = Project::default();
+        assert!(!p.stereo_detail());
+        let src = PathBuf::from("preview-4.partial");
+        p.takes.push(src.clone());
+        p.prefixes.insert(
+            src,
+            Prefix {
+                blocks: 100,
+                bytes: 5000,
+                fingerprint: 1,
+                pairs: 40,
+                missing: 0,
+                end: 40,
+            },
+        );
+        assert!(p.stereo_detail());
+        p.hybrid = true;
+        assert!(!p.stereo_detail());
+        p.hybrid = false;
+        p.auto = true;
+        assert!(!p.stereo_detail());
+        p.auto = false;
+        p.takes.push("take.dlfr".into());
+        assert!(!p.stereo_detail());
+    }
     #[test]
     fn recipe_roundtrip() {
         let path = std::env::temp_dir().join(format!("depthlab-{}.dlproj", std::process::id()));

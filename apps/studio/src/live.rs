@@ -1783,24 +1783,19 @@ impl Live {
             }
             if (rapid || replay) && (recover || !c.stopped()) && path.exists() {
                 let save_only = c.disk_stop.load(std::sync::atomic::Ordering::Acquire);
+                if !project.takes.contains(&path) {
+                    project.add(&path).map_err(|e| e.to_string())?;
+                    project.preview = s.lock().unwrap().preview.take();
+                }
                 let full = detail
-                    && !recover
-                    && project.prefixes.is_empty()
-                    && project.layout.is_none()
-                    && (rapid || finish_only)
-                    && !project.hybrid
-                    && !project.auto
-                    && !c.disk_stop.load(std::sync::atomic::Ordering::Acquire)
-                    && (project.takes.is_empty() || (finish_only && project.takes.len() == 1));
+                    && !save_only
+                    && (rapid || finish_only || recover)
+                    && project.stereo_detail();
                 {
                     let mut state = s.lock().unwrap();
                     state.building = !save_only;
                     state.started = Some(Instant::now());
                     state.detail_requested = full;
-                }
-                if !project.takes.contains(&path) {
-                    project.add(&path).map_err(|e| e.to_string())?;
-                    project.preview = s.lock().unwrap().preview.take();
                 }
                 let recipe = dest_mesh.with_extension("dlproj");
                 project.save(&recipe).map_err(|e| e.to_string())?;
@@ -1833,6 +1828,7 @@ impl Live {
                                         &path,
                                         &dest_mesh.with_extension("poses.csv"),
                                         &out,
+                                        project.prefixes.get(&path).copied(),
                                         &r.cancel,
                                         warm,
                                     )

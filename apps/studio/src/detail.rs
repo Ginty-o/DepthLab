@@ -1,6 +1,6 @@
 //! Optional offline job. Keep the normal mesh even if the detail checks fail.
 use depthlab_stereo::tracking::Mesh;
-use depthlab_usb::Result;
+use depthlab_usb::{Result, session::Prefix};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::{
     env,
@@ -14,7 +14,7 @@ pub fn finish(root: &Path, take: &Path, trace: &Path, out: &Path, pitch: f32) ->
         take,
         trace,
         out,
-        Some(pitch),
+        Mode::Fixed(pitch),
         &AtomicBool::new(false),
         Default::default(),
     )
@@ -24,22 +24,32 @@ pub fn controlled(
     take: &Path,
     trace: &Path,
     out: &Path,
+    limit: Option<Prefix>,
     cancel: &AtomicBool,
     warm: super::precompute::Cache,
 ) -> Result<Mesh> {
-    process(root, take, trace, out, None, cancel, warm)
+    process(root, take, trace, out, Mode::Auto(limit), cancel, warm)
+}
+enum Mode {
+    Auto(Option<Prefix>),
+    Fixed(f32),
 }
 fn process(
     root: &Path,
     take: &Path,
     trace: &Path,
     out: &Path,
-    fixed_pitch: Option<f32>,
+    mode: Mode,
     cancel: &AtomicBool,
     warm: super::precompute::Cache,
 ) -> Result<Mesh> {
-    let adapt = fixed_pitch.is_none();
-    let pitch = fixed_pitch.unwrap_or(0.38);
+    let (pitch, adapt, limit) = match mode {
+        Mode::Fixed(p) => (p, false, None),
+        // A conservative first spacing for recovered stereo detail. The finer
+        // grid amplified residual disagreement on the interrupted replay.
+        Mode::Auto(Some(limit)) => (0.48, true, Some(limit)),
+        Mode::Auto(None) => (0.38, true, None),
+    };
     let check = || -> Result<()> {
         if cancel.load(Ordering::Acquire) {
             Err("Detail cancelled".into())
@@ -55,7 +65,8 @@ fn process(
     let root = abs(root)?;
     let dest = abs(out)?;
     fs::create_dir(&dest)?;
-    let scratch = warm.publish(&dest);
+    // Never mix unfinalized precomputation or whole-file readers with a pinned prefix.
+    let scratch = limit.is_none().then(|| warm.publish(&dest));
     let log_path = dest.join("build.log");
     let log = File::create_new(&log_path)?;
     let mut cmd = Command::new("python");
@@ -64,7 +75,15 @@ fn process(
         use std::os::windows::process::CommandExt;
         cmd.creation_flags(0x08000000);
     }
-    let primary = (|| -> Result<()> {
+    let primary = (|| -> Result<bool> {
+        if limit.is_some() {
+            use std::io::Write;
+            writeln!(
+                &log,
+                "Recovered take. Rechecking complete stereo pairs inside the saved boundary."
+            )?;
+            return Ok(false);
+        }
         let mut child = cmd
             .current_dir(&root)
             .env(
@@ -107,31 +126,32 @@ fn process(
                 .unwrap_or_else(|_| "Detail worker stopped. Check the build log.".into())
                 .into());
         }
-        Ok(())
+        Ok(true)
     })();
     drop(scratch);
     let result = (|| -> Result<_> {
         check()?;
         match primary {
-            Ok(()) => Ok(dest.join("depth.vol")),
-            Err(e) if adapt => {
+            Ok(true) => Ok(dest.join("depth.vol")),
+            Err(e) if !adapt => Err(format!("{e} See {}", log_path.display()).into()),
+            fallback => {
                 use std::io::Write;
                 let mut log = fs::OpenOptions::new().append(true).open(&log_path)?;
-                writeln!(log, "Optional color correction unavailable. {e}")?;
-                let note = super::stereo_finish::build(&root, take, trace, &dest, check).map_err(
-                    |why| {
+                if let Err(e) = fallback {
+                    writeln!(log, "Optional color correction unavailable. {e}")?;
+                }
+                let note = super::stereo_finish::build(&root, take, trace, &dest, limit, check)
+                    .map_err(|why| {
                         let _ = writeln!(log, "Stereo detail unavailable. {why}");
                         format!(
                             "Stereo detail unavailable. {why}. See {}",
                             log_path.display()
                         )
-                    },
-                )?;
+                    })?;
                 writeln!(log, "{note}")?;
                 fs::write(dest.join("stereo.txt"), note)?;
                 Ok(dest.join("stereo.vol"))
             }
-            Err(e) => Err(format!("{e} See {}", log_path.display()).into()),
         }
     })();
     for name in ["matched.bin", "matched.ready", "stereo.bin", "stereo.rays"] {
@@ -237,4 +257,40 @@ fn only_resource_limits_can_trigger_an_adaptive_rebuild() {
     assert_eq!(next_pitch(0.60, why), None);
     assert_eq!(next_pitch(0.38, "no supported surface"), None);
     assert_eq!(next_pitch(0.38, "Detail cancelled"), None);
+}
+
+#[test]
+#[ignore = "needs a private recovered single-take recipe, its trace, GPU and a fresh output directory"]
+fn recovered_stereo_finish() -> Result<()> {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../..")
+        .canonicalize()?;
+    let recipe =
+        std::path::PathBuf::from(env::var_os("DEPTHLAB_RECOVERED_RECIPE").ok_or("missing recipe")?);
+    let dest = std::path::PathBuf::from(
+        env::var_os("DEPTHLAB_RECOVERED_DETAIL").ok_or("missing destination")?,
+    );
+    let p = super::project::Project::load(&recipe)?;
+    assert!(p.stereo_detail() && p.prefixes.len() == 1);
+    let take = &p.takes[0];
+    let trace = recipe.with_extension("poses.csv");
+    let m = controlled(
+        &root,
+        take,
+        &trace,
+        &dest,
+        Some(p.prefixes[take]),
+        &AtomicBool::new(false),
+        Default::default(),
+    )?;
+    let path = dest.join("scene.ply");
+    let expected = (m.vertices.len(), m.faces.len());
+    assert!(expected.1 > 0);
+    drop(m);
+    let check = super::fair::read_viewer(&path)?;
+    assert_eq!((check.vertices.len(), check.faces.len()), expected);
+    let info = Info::load(&dest);
+    assert!(info.stereo.is_some());
+    eprintln!("{} {:?} {:?}", info.caption(), expected, info.stereo);
+    Ok(())
 }

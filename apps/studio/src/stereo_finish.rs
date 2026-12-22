@@ -1,10 +1,10 @@
-//! Independent detail route. Use the existing, measured trajectory without
-//! fitting a correction graph when color or revisit evidence is insufficient.
-//! Accept only a connected set of mutually consistent calibrated depth views.
+//! Stereo-only finish. Start from the measured trajectory and a connected
+//! set of mutually supported views. Correct small errors only after validation.
 use crate::{dense, fine, live::Pairer};
 use depthlab_stereo::{
     dense::{FULL, HALF},
     tracking::Pose,
+    trajectory::depth::{DepthView, align, screen},
 };
 use depthlab_usb::{
     Result,
@@ -132,6 +132,7 @@ fn regenerate(
     take: &Path,
     trace: &Path,
     dir: &Path,
+    limit: Option<session::Prefix>,
     check: &impl Fn() -> Result<()>,
 ) -> Result<()> {
     let csv = fs::read_to_string(trace)?;
@@ -152,8 +153,9 @@ fn regenerate(
             dense::stream(model, rx, &dir.join("stereo.rays"), &dir.join("stereo.bin"))
                 .map_err(|e| e.to_string())
         });
-        let report = session::parallel(
-            File::open(take)?,
+        let report = session::parallel_take(
+            crate::interrupted::open_take(take, limit)?,
+            limit,
             |_, ev| {
                 if let Event::Usb(f) = ev
                     && let Some(pair) = pairs.accept(f)?
@@ -179,7 +181,7 @@ fn regenerate(
         drop(tx);
         worker.join().map_err(|_| "Stereo worker stopped")??;
         let r = report?;
-        r.verify()?;
+        crate::interrupted::verify_take(&r, limit)?;
         if !r.link.is_some_and(session::Link::rapid) || rows.next().is_some() {
             return Err("Mismatched rapid recording".into());
         }
@@ -191,18 +193,23 @@ pub fn build(
     take: &Path,
     trace: &Path,
     dir: &Path,
+    limit: Option<session::Prefix>,
     check: impl Fn() -> Result<()>,
 ) -> Result<String> {
     check()?;
     let model = crate::depth::model(root)?;
+    let cached = limit.is_none() && dir.join("matched.ready").is_file();
+    if !cached {
+        fs::write(
+            dir.join("stage.txt"),
+            "3 Reading verified stereo pairs and matching depth",
+        )?;
+        regenerate(&model, take, trace, dir, limit, &check)?;
+    }
     fs::write(
         dir.join("stage.txt"),
         "7 Checking infrared depth against tracked views",
     )?;
-    let cached = dir.join("matched.ready").is_file();
-    if !cached {
-        regenerate(&model, take, trace, dir, &check)?;
-    }
     let mut rays = File::open(dir.join(if cached {
         "capture.rays"
     } else {
@@ -261,26 +268,83 @@ pub fn build(
     let n = group.len().min(400);
     fs::write(
         dir.join("stage.txt"),
+        "8 Checking agreement across revisited surfaces",
+    )?;
+    let selected: Vec<_> = (0..n)
+        .map(|i| group[i * (group.len() - 1) / (n - 1)])
+        .collect();
+    let input: Vec<_> = selected
+        .iter()
+        .map(|&j| DepthView {
+            rows: views[j].rows,
+            depth: &views[j].depth,
+        })
+        .collect();
+    let aligned = align(&input, &check)?;
+    fs::write(
+        dir.join("stage.txt"),
         "9 Combining supported infrared views",
     )?;
     let mut dest = BufWriter::new(File::create_new(dir.join("stereo.vol"))?);
     dest.write_all(b"DLVOL040")?;
     dest.write_all(&(n as u32).to_le_bytes())?;
     dest.write_all(&2u32.to_le_bytes())?;
-    let mut bytes = vec![0; FULL * 4];
-    for i in 0..n {
+    // Bound memory and preserve stream order regardless of worker scheduling.
+    let batch = std::thread::available_parallelism().map_or(2, |v| v.get().clamp(1, 8));
+    let mut frames = vec![vec![0f32; FULL]; batch.min(n)];
+    let mut rejected = 0;
+    let mut checked = 0;
+    for first in (0..n).step_by(batch) {
         check()?;
-        let j = group[i * (group.len() - 1) / (n - 1)];
-        maps.seek(SeekFrom::Start(
-            16 + STRIDE * j as u64 + 8 + 4 * HALF as u64,
-        ))?;
-        maps.read_exact(&mut bytes)?;
-        dest.write_all(bytemuck::cast_slice(&views[j].rows))?;
-        dest.write_all(&bytes)?;
+        let frames = &mut frames[..batch.min(n - first)];
+        for (offset, frame) in frames.iter_mut().enumerate() {
+            let j = selected[first + offset];
+            maps.seek(SeekFrom::Start(
+                16 + STRIDE * j as u64 + 8 + 4 * HALF as u64,
+            ))?;
+            maps.read_exact(bytemuck::cast_slice_mut(frame))?;
+            #[cfg(target_endian = "big")]
+            frame
+                .iter_mut()
+                .for_each(|v| *v = f32::from_bits(v.to_bits().swap_bytes()));
+        }
+        std::thread::scope(|scope| -> Result<()> {
+            let mut jobs = vec![];
+            for (offset, frame) in frames.iter_mut().enumerate() {
+                let refs = &input;
+                let poses = &aligned.rows;
+                jobs.push(scope.spawn(move || {
+                    screen(frame, first + offset, refs, poses).map_err(|e| e.to_string())
+                }));
+            }
+            for job in jobs {
+                let (seen, outliers) =
+                    job.join().map_err(|_| "Depth screening worker stopped")??;
+                rejected += outliers;
+                checked += seen;
+            }
+            Ok(())
+        })?;
+        for (offset, frame) in frames.iter_mut().enumerate() {
+            dest.write_all(bytemuck::cast_slice(&aligned.rows[first + offset]))?;
+            #[cfg(target_endian = "big")]
+            frame
+                .iter_mut()
+                .for_each(|v| *v = f32::from_bits(v.to_bits().swap_bytes()));
+            dest.write_all(bytemuck::cast_slice(frame))?;
+        }
     }
     dest.flush()?;
     Ok(format!(
-        "Stereo detail from {n} of {count} depth views using tracked poses. No color-based pose correction."
+        "Stereo detail from {n} of {count} depth views. {}. Held-out agreement {:.3} to {:.3} mm over {} samples (capped mean). Rejected {rejected} of {checked} depth samples by visibility.",
+        if aligned.applied {
+            "Depth alignment applied"
+        } else {
+            "Tracked poses retained"
+        },
+        aligned.before,
+        aligned.after,
+        aligned.samples
     ))
 }
 

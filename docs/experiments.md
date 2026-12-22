@@ -967,3 +967,8 @@ cargo test --release --locked -p depthlab-studio check_saved_surfaces -- --ignor
 ~~~
 
 The first and fourth commands use DEPTHLAB_GAP_PREFIX. Set DEPTHLAB_INTERRUPTED, DEPTHLAB_RECOVERY_INPUT and DEPTHLAB_SURFACES for the second, third and fifth respectively. The surface check expects a local project and available input recordings. The synthetic wire test covers truncation inside the right eye, missing footer, pause and dark tail, changed bounds, checksum corruption and a valid but discontinuous stream. The first shorter combined replay fixture contained just 22 accepted poses in its first segment, below the initial 25-pose check. The longer test now requires at least 50 in each and compares repeated camera translations. The workspace passed 281 ordinary tests. Six opt-in checks ran. The native-only finish used an isolated process with Python absent from PATH. No hardware commands were sent.
+
+
+## E167 / Interrupted PCB replay
+
+Four standard builds were byte-identical. On 258 sampled views the return pass median discrepancy on 3,855 common board cells fell from 2.07 to 0.26 mm. Fold density in the inspected region fell from 28.58 to 13.84 per thousand two-face edges. The released reader reopened 6,227,472 triangles. The original standard layer remained unchanged. Multiple surface hits still exceed the standard result. [Methods, variants and reproduction](e167.md). Synthetic coverage includes rigid offsets, already aligned and disconnected views, cancellation, regression vetoes, missing depths and occlusion. No hardware was operated.

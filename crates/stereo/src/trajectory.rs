@@ -1,5 +1,6 @@
 //! Robust rigid loop corrections, with an anchored block Laplacian.
 //! Coalesce all feature matches of a pair before each linear solve.
+pub mod depth;
 use crate::Result;
 use nalgebra::{Isometry3, Matrix6, SMatrix, UnitQuaternion, Vector3, Vector6};
 use std::io::{Read, Write};

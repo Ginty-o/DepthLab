@@ -145,16 +145,7 @@ fn replay_with_stages(
         progress(part + 1, 0, 0)?;
         let limit = project.prefixes.get(path).copied();
         let open = || super::interrupted::open_take(path, limit);
-        let verify = |audit: &session::Report| -> Result<()> {
-            if limit.is_some() {
-                if !audit.interrupted || audit.mapping_end() <= audit.mapping_start() {
-                    return Err("Invalid interrupted mapping interval".into());
-                }
-                Ok(())
-            } else {
-                audit.verify()
-            }
-        };
+        let verify = |audit: &session::Report| super::interrupted::verify_take(audit, limit);
         tracker.new_take();
         tracker.recovery = project.recovery;
         if multi_assist && part > 0 {

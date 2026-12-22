@@ -132,12 +132,8 @@ impl Studio {
             self.setup.name.push_str(" / Rebuild");
         }
         let dir = file.parent().unwrap().to_owned();
-        let detail = !playback_only
-            && p.prefixes.is_empty()
-            && p.takes.len() == 1
-            && !p.hybrid
-            && !p.auto
-            && p.layout.is_none();
+        // Recovery obtains its actual recipe after the checked prefix replay.
+        let detail = !playback_only && (recovering || p.stereo_detail());
         self.live = Some(live::Live::start_in(
             self.root.clone(),
             live::Source::Replay(file),
