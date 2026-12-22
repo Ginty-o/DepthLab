@@ -28,7 +28,7 @@ impl Setup {
         if self.continuation.is_some() {
             "Continue scan"
         } else {
-            "New IR scan"
+            "New scan"
         }
     }
     pub fn new(folder: &std::path::Path) -> Self {
@@ -88,6 +88,7 @@ impl Setup {
             || p.prefixes != expected.prefixes
             || p.layout != expected.layout
             || p.hybrid != expected.hybrid
+            || p.room != expected.room
             || p.auto != expected.auto
             || p.recovery != expected.recovery
             || p.gyro != expected.gyro
@@ -444,8 +445,32 @@ impl Studio {
                             ui.label(if p.layout.is_some() {"Leave the fixed markers in place. Keep five or more visible."}else if p.hybrid{"Keep the stickers fixed. Begin with five or more previously seen markers."}else{"Begin at the end of the previous pass. Hold a familiar view before moving into new areas."});
                             ui.label("The preview shows the new pass. After Stop, Studio aligns the recordings and builds a combined surface. The previous version stays in the project.");
                         } else {
+                        ui.horizontal(|ui| {
+                            ui.strong("Scan type");
+                            let room = self.setup.mode == 3;
+                            if ui.selectable_label(!room, "Object").clicked() && room {
+                                self.setup.mode = if self.setup.layout.is_some(){2}else{0};
+                                self.ready = false;
+                            }
+                            if ui.selectable_label(room, "Room").clicked() && !room {
+                                self.setup.mode = 3;
+                                self.ready = false;
+                            }
+                        });
+                        ui.add_space(8.);
+                        if self.setup.mode == 3 {
+                            Frame::NONE.inner_margin(15.).corner_radius(9.).fill(PANEL).show(ui, |ui|{
+                                ui.set_width(w*0.53-34.);
+                                ui.colored_label(MINT, RichText::new("Room mapping").strong().size(18.));
+                                ui.label("Markerless   /   15 mm grid   /   Up to 3.4 m");
+                                ui.add_space(6.);
+                                ui.label("For walls, openings and furniture. Start near a corner where you can see both walls and the floor.");
+                                ui.label("Sweep slowly with overlapping views. Pause briefly at each new view for a denser surface.");
+                                ui.colored_label(MUTED, "Experimental. Distant surfaces can have gaps. Fixed markers are unused in this mode.");
+                            });
+                        }else{
                         ui.label(RichText::new("Tracking").strong().size(17.));
-                        let names=[("Markerless","Follow the shape of the scene. No stickers needed."),("Marker assist","Add five or more dots to help track smooth surfaces."),("Fixed markers","Keep the scan in your imported coordinate system."),("Room  ·  Experimental","Map walls and large objects with 15 mm voxels. Distant surfaces may have gaps.")];
+                        let names=[("Markerless","Follow the shape of the scene. No stickers needed."),("Marker assist","Add five or more dots to help track smooth surfaces."),("Fixed markers","Keep the scan in your imported coordinate system.")];
                         for (i,(name,note)) in names.into_iter().enumerate(){
                             if i==2 && self.setup.layout.is_none(){continue}
                             let selected=i==self.setup.mode;
@@ -467,6 +492,7 @@ impl Studio {
                             ui.colored_label(MUTED,"Have surveyed markers? Import a marker setup from the project first.");
                         }
                         if !self.setup.error.is_empty(){ui.colored_label(Color32::YELLOW,&self.setup.error);}
+                        }
                         }
                         if !self.setup.error.is_empty() && continuing {ui.colored_label(Color32::YELLOW,&self.setup.error);}
                         ui.add_space(6.);
@@ -492,7 +518,7 @@ impl Studio {
                             ui.horizontal_top(|ui|{ui.colored_label(MINT,RichText::new(key).strong());ui.add(Label::new(tip).wrap());});
                         }
                         ui.separator();
-                        ui.label(if self.setup.mode==3 {"Start about 1 m from a corner. Keep a nearby edge, doorway or furniture in view as you move slowly. A bare wall cannot show sideways motion. Returns past 1.4 m are experimental."}else if continuing {"Combined scans use the standard mesh. Existing detail layers stay available."}else if self.setup.mode==0 && self.quality==crate::quality::Quality::Fast {"Studio saves the base mesh. Choose Reprocess later for more detail."}else if self.setup.mode==0{"A standard mesh is saved first. Studio then checks whether it can recover finer detail."}else{"Marker tracking builds a standard mesh automatically."});
+                        ui.label(if self.setup.mode==3 {"Start about 1 m away. Keep a doorway or furniture in view to prevent sideways drift on blank walls. Use RGB to see the camera colors."}else if continuing {"Combined scans use the standard mesh. Existing detail layers stay available."}else if self.setup.mode==0 && self.quality==crate::quality::Quality::Fast {"Studio saves the base mesh. Choose Reprocess later for more detail."}else if self.setup.mode==0{"A standard mesh is saved first. Studio then checks whether it can recover finer detail."}else{"Marker tracking builds a standard mesh automatically."});
                         ui.add_space(6.);
                         ui.checkbox(&mut self.ready,"EXStar is closed. I am behind the scanner with a clear light path and open vents.");
                         let name=self.setup.name.trim();

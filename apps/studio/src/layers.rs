@@ -225,13 +225,14 @@ fn stl(input: &Path) -> Result<Mesh> {
     Ok(mesh)
 }
 pub fn import(input: &Path, dir: &Path, laser: bool) -> Result<PathBuf> {
+    let mut colors = Vec::new();
     let mesh = if input
         .extension()
         .is_some_and(|e| e.eq_ignore_ascii_case("stl"))
     {
         stl(input)?
     } else {
-        fair::read_viewer(input)?
+        fair::read_import(input, &mut colors)?
     };
     let path = dir.join(format!(
         "{}-{}.ply",
@@ -239,6 +240,9 @@ pub fn import(input: &Path, dir: &Path, laser: bool) -> Result<PathBuf> {
         stamp()
     ));
     write(&mesh, &path)?;
+    if !colors.is_empty() {
+        crate::tint::imported(&path, &colors)?;
+    }
     save_title(&path, &name(input));
     thumbnail(mesh, &path);
     Ok(path)

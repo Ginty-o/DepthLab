@@ -39,11 +39,31 @@ pub(in crate::tracking) struct Guard {
     offset: Pose,
     pub report: Assessment,
     paused: bool,
+    room_gap: bool,
     suspicion: usize,
     uncertain: bool,
     previous_slip: V,
 }
 impl Guard {
+    // Let the room tracker independently verify a short interruption. A gyro
+    // conflict or competing visual match still requires visual recovery.
+    pub(in crate::tracking) fn gap_pose(&self, tick: u32) -> Option<Pose> {
+        let (time, pose, _) = self.last.as_ref()?;
+        (self.paused
+            && self.room_gap
+            && *time == tick
+            && self.report.gyro_error.is_some_and(|e| e < 0.008)
+            && self.report.ratio > 0.001
+            && self.suspicion == 0)
+            .then(|| self.offset * pose)
+    }
+    pub(in crate::tracking) fn resume_room(&mut self) {
+        if self.room_gap {
+            self.paused = false;
+            self.room_gap = false;
+        }
+    }
+
     fn sliding(&mut self, result: &mut Assessment, speed: f32) -> bool {
         let moving = speed > 0.6;
         let weak = result.ratio < 0.005 && result.axes[0].min(result.axes[1]) < 0.014;
@@ -65,6 +85,7 @@ impl Guard {
     pub(in crate::tracking) fn break_chain(&mut self) {
         self.last = None;
         self.paused = false;
+        self.room_gap = false;
         self.uncertain = false;
         self.previous_slip = V::zeros();
         self.report = Assessment::default();
@@ -198,10 +219,14 @@ impl Tracker {
         let inconsistent = gyro_conflict(result.gyro_error);
         let uncertain = g.sliding(&mut result, speed);
         if interrupted && !result.recovered && g.atlas.established() {
+            if !g.paused {
+                g.room_gap = true;
+            }
             g.paused = true;
         }
         if inconsistent || matches!(decision, Decision::Unresolved) {
             g.paused = true;
+            g.room_gap = false;
             result.ambiguous = matches!(decision, Decision::Unresolved);
         }
         if let Decision::Verified(vote) = decision
@@ -223,6 +248,7 @@ impl Tracker {
             result.recovered |= g.paused;
             g.suspicion = 0;
             g.paused = false;
+            g.room_gap = false;
         }
         result.held = g.paused || (uncertain && result.color_links == 0);
         result.recovered |= g.uncertain && !result.held;

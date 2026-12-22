@@ -58,7 +58,7 @@ pub fn probe(root: &Path, input: &Path, out: &Path) -> Result<()> {
         gpu.name, model.baseline
     );
     let mut stack = Vec::new();
-    let registration = tracking::room::Registration::new(&model);
+    let mut registration = tracking::room::Registration::new(&model);
     let mut tracker = tracking::Tracker::default();
     tracker.recovery = tracking::Recovery::Guarded;
     let mut fixes = Vec::new();
@@ -230,4 +230,18 @@ fn range_requires_mutual_agreement() {
 }
 fn repeatable(d: f32, a: f32, b: f32) -> bool {
     (d - a).abs() <= 0.5 && (d - b).abs() <= 0.5 && (a - b).abs() <= 0.5
+}
+
+#[test]
+#[ignore = "Full offline mapping from a saved Room recipe into a fresh test directory"]
+fn build_room_recording() -> Result<()> {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let file = std::path::PathBuf::from(std::env::var_os("DEPTHLAB_ROOM_RECIPE").unwrap());
+    let path = std::path::PathBuf::from(std::env::var_os("DEPTHLAB_ROOM_OUTPUT").unwrap());
+    let p = crate::project::Project::load(&file)?;
+    assert!(p.room);
+    let (msg, scene, _) = crate::scan::build_project(&root, &p, &path, |_, _, _| Ok(()))?;
+    println!("{msg}");
+    crate::tint::verify_room(&p, &path, &scene.points)?;
+    Ok(())
 }

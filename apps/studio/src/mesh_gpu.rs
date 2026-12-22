@@ -14,6 +14,7 @@ pub struct Buffers {
     pub selected: Vec<[u32; 3]>,
 }
 pub struct Draw {
+    pub colors: Option<crate::tint::Colors>,
     pub model: Arc<Geometry>,
     pub faces: Arc<Buffers>,
     pub matrix: Matrix4<f32>,
@@ -27,6 +28,8 @@ const VS: &str = r#"#version 330 core
 layout(location=0) in vec3 position;
 layout(location=1) in vec3 normal;
 layout(location=2) in float strength;
+layout(location=3) in vec4 cameraRGB;
+out vec3 vertexRGB;
 out float confidence;
 uniform mat4 mvp;
 uniform int mode;
@@ -45,6 +48,7 @@ void main(){
   N=(rotation*normal)*vec3(-1.,1.,-1.);
   P=position;
   confidence=strength;
+  vertexRGB=cameraRGB.rgb;
   Z=gl_Position.z;
 }"#;
 const FS: &str = r#"#version 330 core
@@ -52,6 +56,7 @@ in vec3 N;
 in vec3 P;
 in float Z;
 in float confidence;
+in vec3 vertexRGB;
 uniform int mode;
 uniform float angle;
 uniform vec4 plane;
@@ -59,6 +64,7 @@ out vec4 outColor;
 void main(){
   if(dot(plane.xyz,P)>plane.w)discard;
   vec3 n=N/max(length(N),0.0001);
+  if(mode==11){outColor=vec4(vertexRGB,1.);return;}
   if(mode==4){outColor=vec4(n*.5+.5,1);return;}
   if(mode==6){outColor=vec4(0.07,0.12,0.16,1);return;}
   if(n.z<0.)n=-n;
@@ -84,6 +90,8 @@ struct Surface {
     program: glow::Program,
     vao: glow::VertexArray,
     vbo: glow::Buffer,
+    color_buffer: glow::Buffer,
+    colors: Weak<Vec<[u8; 4]>>,
     ibo: glow::Buffer,
     geom: Weak<Geometry>,
     indices: Weak<Buffers>,
@@ -114,6 +122,7 @@ impl Surface {
             }
             let vao = gl.create_vertex_array()?;
             let vbo = gl.create_buffer()?;
+            let color_buffer = gl.create_buffer()?;
             let ibo = gl.create_buffer()?;
             gl.bind_vertex_array(Some(vao));
             gl.bind_buffer(glow::ARRAY_BUFFER, Some(vbo));
@@ -130,6 +139,8 @@ impl Surface {
                 program,
                 vao,
                 vbo,
+                color_buffer,
+                colors: Weak::new(),
                 ibo,
                 geom: Weak::new(),
                 indices: Weak::new(),
@@ -165,6 +176,7 @@ impl Surface {
                     gl,
                     &Draw {
                         model: g.clone(),
+                        colors: None,
                         faces: ids,
                         matrix,
                         rotation: Matrix3::identity(),
@@ -229,6 +241,24 @@ impl Surface {
                 );
                 self.geom = Arc::downgrade(&d.model);
             }
+            if let Some(colors) = &d.colors {
+                if colors.len() != d.model.vertices.len() {
+                    return Err("RGB vertex count mismatch".into());
+                }
+                if self.colors.as_ptr() != Arc::as_ptr(colors) {
+                    gl.bind_buffer(glow::ARRAY_BUFFER, Some(self.color_buffer));
+                    gl.buffer_data_u8_slice(
+                        glow::ARRAY_BUFFER,
+                        bytemuck::cast_slice(colors.as_slice()),
+                        glow::STATIC_DRAW,
+                    );
+                    gl.vertex_attrib_pointer_f32(3, 4, glow::UNSIGNED_BYTE, true, 4, 0);
+                    self.colors = Arc::downgrade(colors);
+                }
+                gl.enable_vertex_attrib_array(3);
+            } else {
+                gl.disable_vertex_attrib_array(3);
+            }
             let main = &d.faces.ordinary;
             let hi = &d.faces.selected;
             if self.indices.as_ptr() != Arc::as_ptr(&d.faces) {
@@ -279,7 +309,11 @@ impl Surface {
                     (offset * 12) as i32,
                 );
             };
-            pass(d.material, main.len(), 0);
+            pass(
+                if d.colors.is_some() { 11 } else { d.material },
+                main.len(),
+                0,
+            );
             pass(5, hi.len(), main.len());
             if d.wire {
                 gl.enable(glow::POLYGON_OFFSET_LINE);
@@ -306,6 +340,7 @@ impl Surface {
         unsafe {
             gl.delete_vertex_array(self.vao);
             gl.delete_buffer(self.vbo);
+            gl.delete_buffer(self.color_buffer);
             gl.delete_buffer(self.ibo);
             gl.delete_program(self.program);
         }

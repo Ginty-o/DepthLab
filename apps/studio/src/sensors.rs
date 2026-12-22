@@ -8,6 +8,12 @@ pub struct Sample {
     high: usize,
 }
 impl Sample {
+    pub fn texture(packet: &[u8]) -> Option<Self> {
+        let data = crate::tint::data(packet)?;
+        let mut sample = Self::from_plane(&data[..1920 * 1200], 1920)?;
+        sample.image = crate::tint::thumbnail(data);
+        Some(sample)
+    }
     pub fn from_plane(data: &[u8], width: usize) -> Option<Self> {
         if width < 128 || data.len() / width < 80 {
             return None;
@@ -87,7 +93,7 @@ impl Panel {
         if self.hide {
             return;
         }
-        for (i, name) in ["Left", "Right", "Color"].iter().enumerate() {
+        for (i, name) in ["Left", "Right", "RGB"].iter().enumerate() {
             let (Some(t), Some(s)) = (&self.textures[i], &self.samples[i]) else {
                 continue;
             };

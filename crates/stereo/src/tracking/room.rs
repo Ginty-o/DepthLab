@@ -6,33 +6,91 @@ use nalgebra::Matrix3;
 const SCALE: f32 = 8.;
 pub const PITCHES: &[f32] = &[15., 20., 30.];
 
-pub struct Registration(Model);
+mod overlap;
+
+pub struct Registration {
+    model: Model,
+    seed: Option<(Box<Tracker>, u32, usize)>,
+    history: overlap::History,
+}
 impl Registration {
     pub fn new(m: &Model) -> Self {
         let mut texture = m.texture;
         texture.2 /= f64::from(SCALE);
-        Self(Model {
-            maps: Default::default(),
-            axes: m.axes,
-            right: m.right,
-            lens: m.lens,
-            texture,
-            baseline: m.baseline / f64::from(SCALE),
-        })
+        Self {
+            model: Model {
+                maps: Default::default(),
+                axes: m.axes,
+                right: m.right,
+                lens: m.lens,
+                texture,
+                baseline: m.baseline / f64::from(SCALE),
+            },
+            seed: None,
+            history: Default::default(),
+        }
     }
-    pub fn register(&self, tracker: &mut Tracker, o: Observation<'_>) -> Option<Fix> {
+    pub fn register(&mut self, tracker: &mut Tracker, o: Observation<'_>) -> Option<Fix> {
+        self.history.step(o.tick, o.spin);
         if !has_relief(o.cloud) {
-            tracker.missing(o.spin);
+            self.history.failed();
+            self.seed = None;
+            tracker.evidence.report = super::Assessment {
+                held: true,
+                ..Default::default()
+            };
+            if tracker.accepted > 0 {
+                tracker.missing(o.spin);
+            }
             return None;
         }
         let points = scaled(o.points);
         let cloud: Vec<_> = o.cloud.iter().map(|p| p / SCALE).collect();
-        let mut fix = tracker.verified(Observation {
-            model: &self.0,
-            points: &points,
-            cloud: &cloud,
-            ..o
-        })?;
+        let observe = |t: &mut Tracker| {
+            t.verified(Observation {
+                model: &self.model,
+                points: &points,
+                cloud: &cloud,
+                ..o
+            })
+        };
+        // The first illuminated pair can contain only a fraction of the scene.
+        // Keep its entire tracking state provisional. A second compatible frame
+        // must register before any pose, surface or history reaches the map.
+        let mut fix = if tracker.accepted == 0 {
+            let confirm = self.seed.take().and_then(|(mut seed, tick, n)| {
+                let dt = o.tick.wrapping_sub(tick);
+                if !(1..=500).contains(&dt) || n.max(points.len()) > 2 * n.min(points.len()) {
+                    return None;
+                }
+                let fix = observe(&mut seed)?;
+                *tracker = *seed;
+                Some(fix)
+            });
+            if let Some(fix) = confirm {
+                fix
+            } else {
+                let mut seed = Box::new(Tracker {
+                    recovery: tracker.recovery,
+                    ..Default::default()
+                });
+                if observe(&mut seed).is_some() {
+                    self.seed = Some((seed, o.tick, points.len()));
+                }
+                return None;
+            }
+        } else if let Some(fix) = observe(tracker) {
+            fix
+        } else {
+            if self
+                .history
+                .verify(o.tick, tracker.evidence.gap_pose(o.tick), &cloud)
+            {
+                tracker.evidence.resume_room();
+            }
+            return None;
+        };
+        self.history.record(o.tick, fix.pose, &cloud);
         fix.pose.translation.vector *= SCALE;
         fix.rms *= SCALE;
         Some(fix)
@@ -120,7 +178,7 @@ mod tests {
     fn moving_room_corner_retains_metric_translation_and_mesh() {
         use crate::gpu::Rectified;
         let m = Model::new(&depthlab_calibration::synthetic::reference()).unwrap();
-        let registration = Registration::new(&m);
+        let mut registration = Registration::new(&m);
         let mut tracker = Tracker {
             recovery: super::super::Recovery::Guarded,
             ..Default::default()
@@ -128,8 +186,9 @@ mod tests {
         let count = crate::W * crate::H;
         let images = Rectified(vec![1.; count], vec![1.; count]);
         let mut volume = crate::volume::Volume::new(PITCHES[0]).unwrap();
-        for step in 0..6 {
-            let dx = step as f32 * 4.;
+        // Simulate a weak first IR pair before exposure settles.
+        for step in 0..7 {
+            let dx = (step as f32 - 1.).max(0.) * 4.;
             let mut points = vec![];
             for y in (40..590).step_by(2) {
                 for x in (50..720).step_by(2) {
@@ -139,21 +198,27 @@ mod tests {
                     points.push(m.point(y * crate::W + x, 660. * m.baseline as f32 / z, 0.95, 2.));
                 }
             }
+            if step == 0 {
+                points.retain(|p| m.ray_index(p).unwrap() % crate::W < 320);
+            }
             let cloud = super::super::rectified(&m, &points);
-            let f = registration
-                .register(
-                    &mut tracker,
-                    Observation {
-                        tick: step * 250,
-                        model: &m,
-                        points: &points,
-                        cloud: &cloud,
-                        images: &images,
-                        spin: Some([0.; 3]),
-                        color: None,
-                    },
-                )
-                .unwrap();
+            let f = registration.register(
+                &mut tracker,
+                Observation {
+                    tick: step * 250,
+                    model: &m,
+                    points: &points,
+                    cloud: &cloud,
+                    images: &images,
+                    spin: Some([0.; 3]),
+                    color: None,
+                },
+            );
+            if step <= 1 {
+                assert!(f.is_none() && tracker.accepted == 0);
+                continue;
+            }
+            let f = f.unwrap();
             assert!(
                 (f.pose.translation.vector - V::x() * dx).norm() < 1.,
                 "step {step}, {:?}",
@@ -168,7 +233,7 @@ mod tests {
     #[test]
     fn scaling_keeps_pixels_and_stereo_parallax() {
         let m = Model::new(&depthlab_calibration::synthetic::reference()).unwrap();
-        let reduced = Registration::new(&m).0;
+        let reduced = Registration::new(&m).model;
         let p = [150., -420., 2950.];
         let a = m.texture_pixel(&m.view(Pose::identity()), p).unwrap();
         let b = reduced

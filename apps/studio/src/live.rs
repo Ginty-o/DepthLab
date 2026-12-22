@@ -136,6 +136,7 @@ impl Pairer {
 }
 #[derive(Default)]
 struct Stats {
+    rgb: crate::tint::Stream,
     warm_enabled: bool,
     standard_pitch: Option<f32>,
     integrated: Option<super::warm_standard::Prepared>,
@@ -247,7 +248,7 @@ fn process(
     let prep = Instant::now();
     let m = Arc::new(super::depth::model(root)?);
     let room = stats.lock().unwrap().room;
-    let registration = room.then(|| depthlab_stereo::tracking::room::Registration::new(&m));
+    let mut registration = room.then(|| depthlab_stereo::tracking::room::Registration::new(&m));
     let mut gpu = if room {
         Preview::room()?
     } else {
@@ -532,7 +533,7 @@ fn process(
                         spin,
                         color: color.as_ref().map(|(t, y)| (*t, y.as_slice())),
                     };
-                    let admitted = if let Some(registration) = &registration {
+                    let admitted = if let Some(registration) = &mut registration {
                         registration.register(&mut tracker, observation)
                     } else {
                         tracker.verified(observation)
@@ -781,6 +782,9 @@ fn process(
         if pose.is_some() || preview || !track || (lit && s.view.is_none()) {
             s.view = Some(m.view(pose.unwrap_or_else(depthlab_stereo::tracking::Pose::identity)));
         }
+        if (lit || preview) && !backlogged && median > 0. {
+            s.rgb.depth(tick, &pts, &m);
+        }
         if lit && track {
             s.trajectory = trajectory.clone();
         }
@@ -999,8 +1003,11 @@ fn run(
     let mut submit = |f: Frame<'_>| -> Result<()> {
         if f.channel == 2 {
             monitor.color(f.ticks, f.packet);
-            if show_sensors && let Some(luma) = f.packet.get(64..64 + 1920 * 1200) {
-                let data = super::sensors::Sample::from_plane(luma, 1920);
+            if let Ok(mut s) = stats.try_lock() {
+                s.rgb.camera(f.ticks, f.packet);
+            }
+            if show_sensors {
+                let data = super::sensors::Sample::texture(f.packet);
                 if let Ok(mut s) = stats.try_lock() {
                     s.sensor_frames[2] = data;
                 }
@@ -1262,6 +1269,8 @@ fn room_preview_replay() {
     {
         let mut s = stats.lock().unwrap();
         s.room = true;
+        s.rgb.enable(true);
+        s.show_sensors = true;
         s.recovery = depthlab_stereo::tracking::Recovery::Guarded;
         s.far = super::room::FAR;
         s.complete_replay = true;
@@ -1274,13 +1283,23 @@ fn room_preview_replay() {
         None,
     )
     .unwrap();
-    let s = stats.lock().unwrap();
+    let mut s = stats.lock().unwrap();
+    if let Some(p) = std::env::var_os("DEPTHLAB_ROOM_TRACE") {
+        write_trace(&s, Path::new(&p)).unwrap();
+    }
+    let (points, colors, _) = s.rgb.take().expect("paired view")();
+    let seen = colors.iter().filter(|c| c[3] != 0).count();
+    println!("Room live RGB {seen}/{}", points.len());
+    assert!(seen > 0);
     let f = s.fusion.lock().unwrap();
     println!(
         "room preview {} tracked / {} lost / {} triangles",
         s.tracked, s.lost, f.triangles
     );
     assert!(s.tracked >= 7 && f.triangles > 0 && f.error.is_none());
+    if std::env::var_os("DEPTHLAB_ROOM_MOVING").is_some() {
+        assert!(s.returns > 0 && s.tracked * 10 > 9 * (s.tracked + s.lost));
+    }
 }
 #[test]
 #[ignore = "Requires a local markerless scan with known drift and a GPU"]
@@ -1676,6 +1695,11 @@ pub struct Options {
     pub feedback: bool,
 }
 pub struct Live {
+    rgb: bool,
+    lift: bool,
+    rgb_cloud: Option<super::viewport::Scene>,
+    rgb_last: Option<Instant>,
+
     crop: Option<super::fine_panel::Panel>,
     fused: Option<super::viewport::Scene>,
     inset: Option<eframe::egui::TextureHandle>,
@@ -2139,6 +2163,11 @@ impl Live {
         });
         Self {
             use_fused: true,
+            rgb: false,
+            lift: false,
+            rgb_cloud: None,
+            rgb_last: None,
+
             isolation: String::new(),
             crop: None,
             fused: None,
@@ -2473,6 +2502,11 @@ impl Live {
             }
         }
         let final_mesh = self.scene.as_ref().is_some_and(|s| !s.faces.is_empty());
+        if self.rgb && (final_mesh || building) {
+            self.rgb = false;
+            self.stats.lock().unwrap().rgb.enable(false);
+            self.rgb_cloud = None;
+        }
         if final_mesh {
             if self.fused.take().is_some() || fine.is_some() {
                 feed.lock().unwrap().fine = None;
@@ -2521,6 +2555,28 @@ impl Live {
             ScrollArea::vertical().id_salt("instruments").show(ui,|ui|{
             ui.set_width(208.);
             ui.spacing_mut().item_spacing=vec2(6.,5.);
+            if !building && (active || self.rgb_cloud.is_some()){
+                ui.horizontal(|ui|{
+                    let old=self.rgb;
+                    ui.selectable_value(&mut self.rgb,false,"Map").on_hover_text("Accumulated surface and tracking");
+                    ui.selectable_value(&mut self.rgb,true,"RGB depth").on_hover_text("Current depth points with synchronized camera colors. Mapping continues in the background.");
+                    if self.rgb!=old{
+                        self.stats.lock().unwrap().rgb.enable(self.rgb);
+                        self.rgb_last=None;
+                        self.rgb_cloud=None;
+                    }
+                });
+                if self.rgb{
+                    ui.checkbox(&mut self.lift,"Lift shadows").on_hover_text("Brighten new RGB frames for display only");
+                    if self.rgb_last.is_none(){ui.small("Waiting for matching RGB and depth. Showing map.");}
+                    else if self.rgb_last.is_some_and(|t|t.elapsed()>Duration::from_millis(1000)){ui.colored_label(Color32::YELLOW,"Last RGB frame held");}
+                    else {ui.small("Current frame only. Gray outside camera coverage.");}
+                }
+                if self.stats.lock().unwrap().room{
+                    ui.colored_label(super::MINT,"Room  /  3.4 m limit");
+                    ui.small(if track.valid {"Pause at corners for more detail."}else{"Show the floor and a nearby edge."});
+                }
+            }
             if active&&!building{
             let (samples, far) = {
                 let mut s = self.stats.lock().unwrap();
@@ -2557,7 +2613,7 @@ impl Live {
                     }
                     let summary=self.stats.lock().unwrap().quality.clone();
                     if !summary.is_empty(){ui.colored_label(super::MUTED,summary);}
-                    if self.fused.is_some(){ui.checkbox(&mut self.use_fused,"Show live surface");}
+                    if !self.rgb && self.fused.is_some(){ui.checkbox(&mut self.use_fused,"Show live surface");}
                     if active && !building && cached>0 {
                         ui.small(format!("{cached} depth maps prepared")).on_hover_text("Finish rechecks each pair and its calibration before using this work.");
                     }
@@ -2640,14 +2696,26 @@ impl Live {
             ui.small(&self.isolation);
         }
         });}
+        if self.rgb{
+            let pair=self.stats.lock().unwrap().rgb.take();
+            if let Some(sample)=pair{
+                let (points,colors,eye)=sample();
+                let colors=if self.lift{crate::tint::brighten(&colors)}else{colors};
+                if let Some(cloud)=&mut self.rgb_cloud{cloud.replace(points)}
+                else{self.rgb_cloud=Some(super::viewport::Scene::new(points));}
+                self.rgb_cloud.as_mut().unwrap().instant_rgb(colors,eye);
+                self.rgb_last=Some(Instant::now());
+            }
+        }
+        let instant=self.rgb && self.rgb_cloud.is_some() && !final_mesh;
         let show_mesh =
-            self.use_fused && self.fused.is_some() && !final_mesh && (track.valid || building);
-        if let Some(scene) = if show_mesh {
+            !instant && self.use_fused && self.fused.is_some() && !final_mesh && (track.valid || building);
+        if let Some(scene) = if instant { &mut self.rgb_cloud } else if show_mesh {
             &mut self.fused
         } else {
             &mut self.scene
         } {
-            if !final_mesh && let Some(v) = view {
+            if !final_mesh && !instant && let Some(v) = view {
                 scene.scanner_view(v);
             }
             if held && active && !settling && !preparing && !building {ui.colored_label(Color32::YELLOW,"Low texture. Holding the last view.");}

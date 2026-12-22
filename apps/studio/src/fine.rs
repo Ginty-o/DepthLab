@@ -10,11 +10,14 @@ use depthlab_usb::{
 use std::{fs::File, io::Write, path::Path};
 
 pub(super) fn row(line: &str, id: u32, tick: u32) -> Result<Option<Pose>> {
+    row_for_take(line, id, tick, 1)
+}
+pub(super) fn row_for_take(line: &str, id: u32, tick: u32, take: usize) -> Result<Option<Pose>> {
     let cols: Vec<_> = line.split(',').collect();
     if cols.len() < 16
         || cols[0].parse::<u32>()? != id
         || cols[1].parse::<u32>()? != tick
-        || cols[15] != "1"
+        || cols[15].parse::<usize>()? != take
     {
         return Err("pose file is not for this single recording".into());
     }

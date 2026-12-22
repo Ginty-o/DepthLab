@@ -402,3 +402,7 @@ The stereo GPU and tracking modules own wide-range matching, connected support a
 ## E177 / Offline survey display
 
 Stereo owns the full-height forward search and interleaved checks. Studio burst owns time alignment, texture projection and export. The diagnostic PLY feeds only the review renderer. Neither unverified depths nor splats go to the map. See [E177](e177.md).
+
+## E178 / Room acquisition and color review
+
+Studio tint handles bounded time pairing, sensor color and calibrated per-vertex projection. Its saved module runs outside reconstruction and binds optional DLRGB1 layers to the exact PLY. The same vertex order feeds the CPU and GPU views. Room owns provisional startup and an archive of measured depth maps. The evidence guard distinguishes an interruption from a contradictory observation. Stereo owns both checked row sets. See [Room and RGB](e178.md).

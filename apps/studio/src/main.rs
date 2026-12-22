@@ -60,6 +60,7 @@ mod standard;
 mod station;
 mod stereo_finish;
 mod support;
+mod tint;
 #[cfg(test)]
 mod tracking_bench;
 mod trajectory;

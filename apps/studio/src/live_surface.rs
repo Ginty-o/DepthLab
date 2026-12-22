@@ -122,6 +122,7 @@ impl Camera {
     pub fn draw(&self, layer: &Layer, coarse: bool) -> Draw {
         Draw {
             model: layer.model.clone(),
+            colors: None,
             faces: layer.faces.clone(),
             matrix: self.matrix,
             rotation: self.rotation,

@@ -1,12 +1,16 @@
 # DepthLab Studio · Acquisition and review
 
+## E178 / Object, Room and RGB
+
+Choose **New scan > Room** for a markerless 15 mm grid. Keep a corner or nearby furniture in view, move slowly and pause at useful angles. **Map** shows coverage. **RGB depth** shows a current camera-colored point cloud during scanning. In review click **RGB** beside Front on the standard or detail mesh. Try **Lift shadows** in dim rooms. Gray indicates a missing camera match. First use needs the recording and writes an optional RGB companion. See [Room and RGB](e178.md) for coverage, recovery limits and import formats.
+
 ## E177 / Examine the hallway in color
 
 Open the [stationary color burst](e177.md) with --view NEW_DIR/all.ply. Switch between All estimates, Checked, Original and Unchecked only. Use Match status to see weak returns in orange, Camera RGB to see brightened texture and 3D overview to see depth spread. Disable Gaussian splats for individual points. A click inspects one depth estimate.
 
 ## E176 / Map a room
 
-In a project, start a new scan and select **Room · Experimental**. Begin around 1 m from a corner with the floor visible. Sweep slowly, pause for a second at useful angles and keep a nearby feature in view. Tracking can pause on featureless walls. This mode uses 15 mm voxels, a 3.4 m forward cutoff and automatic room reconstruction on Stop. Expect gaps beyond 1.4 m. See [room tests and PLY review](e176.md).
+In a project, start a new scan and select **Room**. Begin around 1 m from a corner with the floor visible. Sweep slowly, pause for a second at useful angles and keep a nearby feature in view. Tracking can pause on featureless walls. This mode uses 15 mm voxels, a 3.4 m forward cutoff and automatic room reconstruction on Stop. Expect gaps beyond 1.4 m. See [room tests and PLY review](e176.md).
 
 ## E175 / Choose recording and mesh quality
 

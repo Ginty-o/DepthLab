@@ -109,6 +109,7 @@ enum Tool {
     Section,
 }
 pub struct Bench {
+    rgb: crate::tint::Review,
     pub view: View,
     g: Arc<Geometry>,
     buf: Arc<Buffers>,
@@ -178,6 +179,7 @@ impl Bench {
             max,
             tool: Tool::Orbit,
             material: 0,
+            rgb: Default::default(),
             evidence: scene.evidence,
             confidence: false,
             light: 125.,
@@ -339,10 +341,13 @@ impl Bench {
                 self.view.pitch = 0.;
                 self.view.fit(self.min, self.max);
             }
+            self.rgb.toolbar(ui,path,||self.g.clone());
+            if self.rgb.active {self.confidence=false;}
             if self.evidence {
                 let hint="Color by repeated depth support and consistency. Strong areas can still have systematic error.";
                 ui.toggle_value(&mut self.confidence,"Confidence").on_hover_text(hint);
                 if self.confidence {
+                    self.rgb.active=false;
                     ui.colored_label(Color32::from_rgb(250,126,42),"Weak");
                     ui.colored_label(Color32::from_rgb(40,220,197),"Strong");
                 }
@@ -354,7 +359,7 @@ impl Bench {
                     .into_iter()
                     .enumerate()
                 {
-                    if ui.selectable_value(&mut self.material, i as i32, v).clicked(){self.confidence=false;}
+                    if ui.selectable_value(&mut self.material, i as i32, v).clicked(){self.confidence=false;self.rgb.active=false;}
                 }
                 ui.separator();
                 ui.checkbox(&mut self.wire, "Wireframe");
@@ -572,6 +577,7 @@ impl Bench {
             r,
             Draw {
                 model: self.g.clone(),
+                colors: self.rgb.selected(),
                 faces: self.buf.clone(),
                 matrix: m,
                 rotation: rotation.into_inner(),

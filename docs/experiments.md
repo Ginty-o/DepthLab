@@ -1018,3 +1018,7 @@ The all-ray field held 426,641 points. A second checked row set increased the co
 ## E177 follow-up / IR on and off, same stationary view
 
 Replayed three recorded E176 flashes. In the hallway 84,035 lit and 44,194 ambient rays survived the shared disparity and 50 mm spread tests. Direct pattern agreement supported 40,019 lit points. No new device use. See [IR comparison](e177-ir.md).
+
+## E178 / Room registration and camera review
+
+The operator ran Test / Scan 03. The recording was complete. From a baseline of 1/1703 accepted mapping frames, provisional startup retained 822. Two-view depth and continuous gyro corroboration after a flat interval restored another 755. Final preview and offline mapping agreed on 1577 pose IDs and translations. The recovered surface contains 151026 faces and 81713/83579 camera-colored vertices. No ground truth for motion, dimensions or closure. Verified Studio controls and RGB shading, 349 default tests, release builds, clippy, GPU room sweep, room preview and rebuild plus real object standard and detail color replays. See [E178](e178.md).

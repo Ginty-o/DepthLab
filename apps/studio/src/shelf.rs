@@ -125,7 +125,9 @@ fn recipe(p: PathBuf) -> Item {
                 .is_ok_and(|f| f.is_file() && f.len() > 10);
         e.note = format!(
             "IR   /   {}   /   {} take{}",
-            if s.layout.is_some() {
+            if s.room {
+                "Room"
+            } else if s.layout.is_some() {
                 "Fixed markers"
             } else if s.auto {
                 "Auto"
@@ -147,7 +149,11 @@ fn recipe(p: PathBuf) -> Item {
         if health.metadata().is_ok_and(|m| m.len() < 512)
             && let Ok(text) = fs::read_to_string(health)
         {
-            e.note = format!("{}   /   {}", text.trim(), e.note);
+            e.note = if s.room {
+                format!("{}   /   {}", e.note, text.trim())
+            } else {
+                format!("{}   /   {}", text.trim(), e.note)
+            };
         }
         if s.takes.len() > 1 && log.contains("could not lock to the map") {
             e.note = "Pass did not align. Use Actions to build the last pass separately.".into();

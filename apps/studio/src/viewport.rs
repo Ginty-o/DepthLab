@@ -4,6 +4,7 @@ use depthlab_stereo::Point;
 use eframe::egui::*;
 use std::path::Path;
 pub struct Scene {
+    rgb: crate::tint::Review,
     survey: Option<Survey>,
     pub points: Vec<Point>,
     pub normals: Vec<Vec3d>,
@@ -105,6 +106,7 @@ impl Scene {
         let span = (q[0][2] - q[0][0]).max((q[1][2] - q[1][0]) * 1.45).max(10.);
         Self {
             survey: None,
+            rgb: Default::default(),
             points,
             faces: vec![],
             normals: vec![],
@@ -190,7 +192,14 @@ impl Scene {
         }
         scene.dirty = true;
     }
+    pub fn instant_rgb(&mut self, colors: crate::tint::Colors, view: depthlab_stereo::View) {
+        self.rgb.colors = Some(colors);
+        self.rgb.active = true;
+        self.scanner_view(view);
+        self.dirty = true;
+    }
     pub fn replace(&mut self, points: Vec<Point>) {
+        self.rgb = Default::default();
         self.picks.clear();
         self.survey = None;
         self.points = points;
@@ -309,6 +318,7 @@ impl Scene {
         let mut splats = vec![];
         let mut count = 0;
         let ratio = (w as f32 / 768.).min(h as f32 / 632.) * self.zoom;
+        let colors = self.rgb.selected().filter(|c| c.len() == self.points.len());
         for (i, &p) in self.points.iter().enumerate() {
             if p.xyz[2] > self.clip || self.survey.as_ref().is_some_and(|s| !s.includes(i, p)) {
                 continue;
@@ -379,6 +389,7 @@ impl Scene {
                 .survey
                 .as_ref()
                 .and_then(|s| s.tint(i, self.mode))
+                .or_else(|| colors.as_ref().map(|c| crate::tint::pixel(c[i])))
                 .unwrap_or_else(|| self.color(p));
             if let Some(s) = self.survey.as_ref().filter(|s| s.gaussian && !self.moving) {
                 splats.push(s.splat(i, pixel, depth, color, pitch));
@@ -461,6 +472,15 @@ impl Scene {
                             img.pixels[k] = Color32::from_rgb(255, 136, 58);
                             continue;
                         }
+                        if let Some(colors) = &colors {
+                            let [a, b, c] = face.map(|i| colors[i]);
+                            let [r, g, b] = [0, 1, 2].map(|k| {
+                                ((1. - u - v) * a[k] as f32 + u * b[k] as f32 + v * c[k] as f32)
+                                    .round() as u8
+                            });
+                            img.pixels[k] = Color32::from_rgb(r, g, b);
+                            continue;
+                        }
                         let shade = s0 + (s1 - s0) * u + (s2 - s0) * v;
                         img.pixels[k] = Color32::from_rgb(
                             (base.r() as f32 * shade) as u8,
@@ -489,6 +509,24 @@ impl Scene {
                 ui.colored_label(Color32::YELLOW, format!("CPU viewer / {e}"));
             }
             _ => {}
+        }
+        if !self.faces.is_empty() {
+            let was = self.rgb.selected();
+            let points = &self.points;
+            self.rgb.toolbar(ui, path, || {
+                std::sync::Arc::new(crate::workbench::Geometry {
+                    vertices: points
+                        .iter()
+                        .map(|p| {
+                            let [x, y, z] = p.xyz;
+                            [x, y, z, 0., 0., 0., 1.]
+                        })
+                        .collect(),
+                    faces: vec![],
+                })
+            });
+            self.dirty |= was.as_ref().map(std::sync::Arc::as_ptr)
+                != self.rgb.selected().as_ref().map(std::sync::Arc::as_ptr);
         }
         self.ui(ui, path);
     }

@@ -113,6 +113,14 @@ pub fn read_viewer(src: &Path) -> Result<Mesh> {
     parse(src, true)
 }
 fn parse(src: &Path, viewer: bool) -> Result<Mesh> {
+    parse_mesh(src, viewer, None)
+}
+pub fn read_import(src: &Path, colors: &mut Vec<[u8; 4]>) -> Result<Mesh> {
+    parse_mesh(src, true, Some(colors))
+}
+fn parse_mesh(src: &Path, viewer: bool, mut colors: Option<&mut Vec<[u8; 4]>>) -> Result<Mesh> {
+    let mut colored = false;
+    let mut ordinary_header = false;
     let mut lines = BufReader::new(File::open(src)?).lines();
     let mut line = || -> Result<String> { Ok(lines.next().ok_or("truncated mesh")??) };
     let mut counts = [0usize; 2];
@@ -131,7 +139,36 @@ fn parse(src: &Path, viewer: bool) -> Result<Mesh> {
     .iter()
     .enumerate()
     {
-        let s = line()?;
+        if colors.is_some() && i == 3 {
+            continue;
+        }
+        let mut s = line()?;
+        if colors.is_some() && i == 2 {
+            // Import also accepts XYZ + uchar RGB with optional comments.
+            // Keep the original strict reader for all internal geometry.
+            ordinary_header = s == *expected || s == "comment DepthLab D38 local mm";
+            while s.starts_with("comment ") {
+                s = line()?;
+            }
+            counts[0] = s
+                .strip_prefix("element vertex ")
+                .ok_or("Expected vertex count")?
+                .parse()?;
+            continue;
+        }
+        if colors.is_some() && i == 7 {
+            if s == "property uchar red" {
+                if line()? != "property uchar green" || line()? != "property uchar blue" {
+                    return Err("Expected RGB channel order".into());
+                }
+                colored = true;
+                s = line()?;
+            } else if !ordinary_header {
+                return Err(
+                    "Choose a DepthLab mesh or an XYZ + RGB triangle PLY in millimeters.".into(),
+                );
+            }
+        }
         if i == 3 || i == 7 {
             counts[usize::from(i == 7)] = s
                 .strip_prefix(expected)
@@ -163,6 +200,13 @@ fn parse(src: &Path, viewer: bool) -> Result<Mesh> {
         let mut p = [0f32; 3];
         for v in &mut p {
             *v = it.next().ok_or("missing coordinate")?.parse()?
+        }
+        if colored && let Some(rgb) = &mut colors {
+            let mut c = [255; 4];
+            for v in &mut c[..3] {
+                *v = it.next().ok_or("Missing RGB channel")?.parse()?;
+            }
+            rgb.push(c);
         }
         if it.next().is_some() || p.iter().any(|v| !v.is_finite() || v.abs() > 1e6) {
             return Err("invalid vertex".into());

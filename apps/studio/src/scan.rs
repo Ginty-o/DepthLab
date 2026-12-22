@@ -181,7 +181,7 @@ fn replay_with_stages(
         }
     }
     let model = super::depth::model(root)?;
-    let registration = project
+    let mut registration = project
         .room
         .then(|| depthlab_stereo::tracking::room::Registration::new(&model));
     let mut gpu = if project.room {
@@ -189,6 +189,8 @@ fn replay_with_stages(
     } else {
         Preview::detailed()?
     };
+    let mut dwell_gpu = None;
+    let mut skip_odd = false;
     let mut pose_gpu = None;
     let mut tracker = Tracker::default();
     let mut map = Volume::new(project.voxel)?;
@@ -404,7 +406,7 @@ fn replay_with_stages(
                             spin,
                             color: p.color.as_ref().map(|(t, y)| (*t, y.as_slice())),
                         };
-                        if let Some(registration) = &registration {
+                        if let Some(registration) = &mut registration {
                             registration.register(&mut tracker, observation)
                         } else {
                             tracker.verified(observation)
@@ -468,7 +470,26 @@ fn replay_with_stages(
                         } else if project.room
                             && let Some(mean) = dwell.push(p.left.id, fix.pose, planes)?
                         {
-                            let burst = rectified(&model, &gpu.prepared(&model, mean)?);
+                            // A verified stop provides time to sample both row sets.
+                            // Feed one cloud to the volume, never an extra pose or vote.
+                            let mut burst = rectified(&model, &gpu.borrowed(&model, &mean)?);
+                            if !skip_odd {
+                                let extra = (|| -> Result<_> {
+                                    if dwell_gpu.is_none() {
+                                        dwell_gpu = Some(Preview::room_interleaved()?);
+                                    }
+                                    dwell_gpu.as_mut().unwrap().borrowed(&model, &mean)
+                                })();
+                                match extra {
+                                    Ok(points) => burst.extend(rectified(&model, &points)),
+                                    Err(e) => {
+                                        skip_odd = true;
+                                        crate::console::report!(
+                                            "Room supplemental rows unavailable: {e}"
+                                        );
+                                    }
+                                }
+                            }
                             if burst.len() > cloud.len() {
                                 burst
                             } else {

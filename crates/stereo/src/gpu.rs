@@ -152,6 +152,10 @@ impl Preview {
     pub fn room() -> Result<Self> {
         Self::configured(1, ROOM_FAR, Raster::Normal)
     }
+    /// Same range and consistency checks as Room, on complementary rows.
+    pub fn room_interleaved() -> Result<Self> {
+        Self::configured(1, ROOM_FAR, Raster::Odd)
+    }
     /// Offline only. The 12 m ceiling is a diagnostic search bound.
     pub fn hallway() -> Result<Self> {
         Self::configured(1, 12000., Raster::Normal)

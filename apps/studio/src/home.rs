@@ -382,7 +382,7 @@ impl Home {
                 if primary(
                     ui,
                     if folder {
-                        "+  New IR scan"
+                        "+  New scan"
                     } else {
                         "+  New project"
                     },
@@ -990,7 +990,7 @@ impl Home {
             }
             Page::Import => {
                 ui.heading("Import scan");
-                ui.label("Choose a binary STL in millimeters or a DepthLab PLY. Studio keeps a separate copy for alignment.");
+                ui.label("Choose a binary STL, DepthLab PLY or ASCII XYZ + RGB triangle PLY in millimeters. Studio keeps a separate copy.");
                 ui.horizontal(|ui| {
                     ui.selectable_value(&mut self.laser, true, "Laser line");
                     ui.selectable_value(&mut self.laser, false, "IR");
@@ -1256,7 +1256,7 @@ fn empty(ui: &mut Ui, folder: bool, width: f32) {
         r.center_bottom() - vec2(0., 36.),
         Align2::CENTER_CENTER,
         if folder {
-            "Choose New IR scan or import an existing mesh."
+            "Choose New scan or import an existing mesh."
         } else {
             "Choose New project to keep your scans and meshes together."
         },

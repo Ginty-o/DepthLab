@@ -1,6 +1,10 @@
 # Handoff · 2026-12-22
 
-## Current handoff - E177
+## Current handoff - E178
+
+[Room and camera RGB](e178.md) installed. Select New scan > Room. Map and RGB depth switch during capture. Use RGB beside Front on a saved mesh. The operator ran Test / Scan 03 during development. Its first weak pair stranded tracking at 1/1703 mapping poses. The final replay retained 1577/1703, withheld a flat interval, returned with two archived views and gyro agreement, and matched the offline pose IDs and translations. Open local/E178/Room03.ply with --view, keeping Room03.rgb alongside. Room03-color.ply embeds the colors for import. The original project is unchanged. Next validate a second, independent, measured room loop on the installed build. Do not infer drift or dimensions from the acceptance rate.
+
+## Previous handoff - E177
 
 [Color clouds and Gaussian splats](e177.md) are installed for offline stationary flash inspection. The hallway recording yielded 426,641 estimates with 104,459 passing stereo checks on both row sets combined. Use Match status and orbit before interpreting the color image. No camera, registration, room fusion or exposure changes.
 

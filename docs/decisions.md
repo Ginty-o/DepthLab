@@ -504,3 +504,7 @@ Expose every solvable ray for inspection, preserve the previous checked set and 
 ## E177 follow-up / Keep stationary IR subtraction offline
 
 The projected pattern improves close coverage. Combining off and lit views added little in the hallway, dropped far returns and needs a static viewpoint. Keep the normal illuminated stereo workflow and validate far surfaces from another pose. See [IR comparison](e177-ir.md).
+
+## E178 / Room acquisition and color review
+
+Promote Room to a scan type with guarded startup and independent recovery from short, plane-induced interruptions. Keep uncertain frames out of the map. Prefer repeatable, checked complementary scanlines over the all-ray view. Offer real camera color independently of surface shading. On-demand projection adds one verified read to first use and requires keeping a small companion file. It preserves existing geometry, defers storage cost and avoids blocking the ordinary reconstruction. See [E178](e178.md).

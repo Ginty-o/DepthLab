@@ -15,6 +15,8 @@ const OUTPUTS: &[&str] = &[
     "ply.partial",
     "history.txt",
     "health.txt",
+    "rgb",
+    "rgb.partial",
     "poses.csv",
     "poses.tracking.csv",
     "poses.landmarks.csv",
@@ -59,6 +61,8 @@ const DETAIL: &[&str] = &[
     "stereo.vol.ready.writing",
     "depth.vol.ready",
     "depth.vol.ready.writing",
+    "scene.rgb",
+    "scene.rgb.partial",
     "scene.support",
     "stereo.vol",
     "stereo.rays",
@@ -197,6 +201,8 @@ impl Plan {
             }
             if path.extension().is_some_and(|e| e == "ply") {
                 plan.add(&path.with_extension("alignment.txt"), Kind::Output)?;
+                plan.add(&path.with_extension("rgb"), Kind::Output)?;
+                plan.add(&path.with_extension("rgb.partial"), Kind::Output)?;
                 continue;
             }
             recipes.insert(path.canonicalize()?);
