@@ -452,3 +452,8 @@ The tracker consumes the nominal wireless rate separately from frame timestamps.
 ## E189 / Room tracking and point preview
 
 Wireless Room now pairs by sensor time before release, tracks color patches with gyro and stereo scale, and uses bounded accelerometer tilt feedback. The visual solver works in full millimeters before the existing registration scaling. Both the live path and the standard rebuild use this estimate. Transient room points live entirely outside the mesh worker. See [E189](e189.md).
+
+
+## E190 / Room alignment
+
+Wireless Room registration owns the gravity-aware wall bank and the bounded RGB-D archive. Both preview and reconstruction provide the same measured vertical. Corrections transform the output frame while local depth references stay local. Room mesh cleanup precedes support indexing. See [E190](e190.md).

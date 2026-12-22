@@ -96,6 +96,24 @@ fn scanner_indicators() -> Result<()> {
 }
 
 #[test]
+#[ignore = "Offline Room project, local GPU and calibration"]
+fn room_project_rebuild() -> Result<()> {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let src = std::path::PathBuf::from(std::env::var_os("DEPTHLAB_ROOM_PROJECT").unwrap());
+    let project = project::Project::load(&src)?;
+    assert!(project.room);
+    let dir = root
+        .join("local")
+        .join(format!("offline-room-{}", layers::stamp()));
+    std::fs::create_dir(&dir)?;
+    let out = dir.join("room.ply");
+    let (msg, scene, _) = scan::build_project(&root, &project, &out, |_, _, _| Ok(()))?;
+    println!("{msg}");
+    assert!(out.is_file() && !scene.faces.is_empty());
+    Ok(())
+}
+
+#[test]
 #[ignore = "Local Wi-Fi scan, GPU and calibration, offline"]
 fn wireless_room_build() -> Result<()> {
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");

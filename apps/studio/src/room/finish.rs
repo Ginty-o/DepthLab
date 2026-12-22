@@ -10,6 +10,7 @@ use depthlab_stereo::{
 use depthlab_usb::Result;
 use nalgebra::Vector3;
 type V = Vector3<f32>;
+mod clean;
 pub mod metadata;
 mod surface;
 struct Frame {

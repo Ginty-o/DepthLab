@@ -115,7 +115,7 @@ fn waits_for_matching_quiet_imu_and_locks_once() {
 #[derive(Default)]
 pub struct Tilt {
     prior: Option<(u32, Pose)>,
-    gravity: Option<V>,
+    pub(crate) gravity: Option<V>,
     initial: Vec<V>,
     bias: V,
     pub updates: usize,

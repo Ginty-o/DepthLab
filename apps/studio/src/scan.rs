@@ -434,6 +434,7 @@ fn replay_with_stages(
                             color: p.color.as_ref().map(|(t, y)| (*t, y.as_slice())),
                         };
                         if let Some(registration) = &mut registration {
+                            registration.up = tilt.gravity;
                             let result = registration.register(&mut tracker, observation);
                             tilt.observe(t, result.as_ref().map(|f| f.pose));
                             result

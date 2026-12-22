@@ -214,11 +214,17 @@ impl Tracker {
         let g = &mut self.evidence;
         let f = corners(&o.images.0, o.cloud, false);
         let mut speed = 0.;
+        let mut visual_agreement = false;
         if let Some((tick, old, prior)) = &g.last
             && g.clock.consecutive(o.tick, *tick)
         {
             let delta = old.inverse() * fix.pose;
             speed = delta.translation.vector.norm();
+            visual_agreement = self.room_consensus
+                && self.room_motion.is_some_and(|m| {
+                    (m.translation.vector - delta.translation.vector).norm() < 1.25
+                        && m.rotation.angle_to(&delta.rotation) < 0.006
+                });
             result.gyro_error = o
                 .spin
                 .map(|s| (delta.rotation.scaled_axis() - V::from(s)).norm());
@@ -238,7 +244,9 @@ impl Tracker {
         };
         let mut applied = Pose::identity();
         let inconsistent = gyro_conflict(result.gyro_error);
-        let uncertain = g.sliding(&mut result, speed);
+        // Coherent color flow, depth support and the fitted pose can
+        // explain a weak wall axis. Never override a gyro or place conflict.
+        let uncertain = g.sliding(&mut result, speed) && !visual_agreement;
         // In wireless Room captures a delayed JPEG is useful for checking
         // overlap, but cannot unpause the current pose. Do not latch a
         // transient gyro rejection until an unavailable same-frame JPEG.

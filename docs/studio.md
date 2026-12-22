@@ -315,3 +315,8 @@ For automatic processing Studio can retry a failed color volume using stereo, re
 ## E189 / Room tracking and point preview
 
 Room opens in **Points**. Warm colors mean nearer points. New points show the latest aligned view over accumulated coverage. **Mesh** previews the fused surface. **RGB** shows the current colored depth frame. During a loss the room map stays put and the inset shows the live view. After processing Studio opens the finished mesh. See [Room tracking](e189.md).
+
+
+## E190 / Room alignment
+
+Wi-Fi Room tracking now checks previously seen wall patches and visual landmarks. Auto brightness lifts the live camera and RGB display while retaining recorded values. Reprocess to apply tracking and fragment cleanup to an old recording. A high tracked percentage cannot guarantee alignment on a long walk. See [E190](e190.md).

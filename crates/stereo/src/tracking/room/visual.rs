@@ -51,7 +51,8 @@ impl Frame {
             }
         }
         // Uniform coverage. Every candidate is tied to an actual stereo ray.
-        let mut cells: [(f32, Option<Corner>); 20 * 13] = std::array::from_fn(|_| (0., None));
+        let spacing = if cloud.len() < 12000 { 12 } else { 24 };
+        let mut cells: [(f32, Option<Corner>); 40 * 25] = std::array::from_fn(|_| (0., None));
         let mut depth = vec![0f32; crate::W * crate::H / 2];
         for &p in cloud {
             if !(320.0..=3400.0).contains(&p.z) {
@@ -65,7 +66,7 @@ impl Frame {
             }
             let Some(uv) = project(m, p) else { continue };
             let i = index(uv);
-            let cell = &mut cells[(i / W / 24) * 20 + i % W / 24];
+            let cell = &mut cells[(i / W / spacing) * (W / spacing) + i % W / spacing];
             let (mut a, mut b, mut c) = (0., 0., 0.);
             for j in [i - 1, i + 1, i, i - W, i + W] {
                 let dx = (image[j + 1] - image[j - 1]) as f32;
@@ -157,7 +158,7 @@ fn median(v: &mut [f32]) -> f32 {
     let k = v.len() / 2;
     *v.select_nth_unstable_by(k, f32::total_cmp).1
 }
-fn depth_at(now: &Frame, p: V) -> Option<f32> {
+pub(super) fn depth_at(now: &Frame, p: V) -> Option<f32> {
     let i = super::super::project(p)?;
     let z = now.depth[i];
     if z > 0. {
@@ -171,6 +172,11 @@ fn depth_at(now: &Frame, p: V) -> Option<f32> {
         .filter_map(|k| now.depth.get(k))
         .copied()
         .find(|&d| d > 0.)
+}
+// Preserve two disjoint ray samples on sparse distant walls. A fixed
+// 1-in-13 stride can discard nearly every ray with a usable predecessor.
+fn stride(cloud: &[V]) -> usize {
+    if cloud.len() < 12000 { 4 } else { 13 }
 }
 fn estimate(m: &Model, old: &Frame, cloud: &[V], matched: &[Match], seed: Pose) -> Option<Motion> {
     if matched.len() < 8 {
@@ -189,7 +195,7 @@ fn estimate(m: &Model, old: &Frame, cloud: &[V], matched: &[Match], seed: Pose) 
         // Estimate axial motion from hundreds of corresponding depth rays,
         // not the handful of RGB corners (often on occlusion boundaries).
         // Residuals are in the previous camera. Change sign when inverting.
-        for &q in cloud.iter().step_by(13) {
+        for &q in cloud.iter().step_by(stride(cloud)) {
             let p = seed.rotation * (q - shift);
             let Some(z) = depth_at(old, p) else { continue };
             let dz = p.z - z;
@@ -282,7 +288,7 @@ impl Frame {
         let strong = motion.links >= 16 && motion.links * 5 >= matches.len() * 4;
         let mut signed = Vec::new();
         let (mut known, mut hits, mut sum, mut bins) = (0, 0, 0., 0u16);
-        for &q in cloud.iter().skip(3).step_by(13) {
+        for &q in cloud.iter().skip(3).step_by(stride(cloud)) {
             let p = motion.delta * q + motion.delta.translation.vector;
             let Some(z) = depth_at(self, p) else { continue };
             known += 1;
@@ -312,6 +318,98 @@ impl Frame {
         motion.support = hits;
         motion.rms = (sum / hits as f32).sqrt();
         Some(motion)
+    }
+}
+
+// Sample a repeatable color corner independently of the (moving) IR dot
+// pattern. Keep the actual nearby measured ray for scale.
+impl Frame {
+    pub(super) fn features(&self, m: &Model, cloud: &[V]) -> Vec<super::places::Feature> {
+        use super::places::Feature;
+        let mut map = vec![None; W * H];
+        for &p in cloud {
+            if (320.0..=3400.).contains(&p.z)
+                && let Some(uv) = project(m, p)
+            {
+                map[index(uv)] = Some(p);
+            }
+        }
+        let mut cells = [(0f32, 0usize); 32 * 20];
+        let y = &self.y;
+        for j in 16..H - 16 {
+            for i in 16..W - 16 {
+                let k = j * W + i;
+                if (y[k + 2] - y[k - 2]).abs() + (y[k + 2 * W] - y[k - 2 * W]).abs() < 14 {
+                    continue;
+                }
+                let (mut a, mut b, mut c) = (0., 0., 0.);
+                for l in [k - 1, k + 1, k, k - W, k + W] {
+                    let dx = (y[l + 1] - y[l - 1]) as f32;
+                    let dy = (y[l + W] - y[l - W]) as f32;
+                    a += dx * dx;
+                    b += dy * dy;
+                    c += dx * dy;
+                }
+                let s = (a * b - c * c) / (a + b + 1.);
+                let cell = &mut cells[j / 15 * 32 + i / 15];
+                if s > cell.0.max(90.) {
+                    *cell = (s, k);
+                }
+            }
+        }
+        let mut features = vec![];
+        for (_, k) in cells.into_iter().filter(|(_, k)| *k != 0) {
+            let mut points = vec![];
+            for j in 0..5 {
+                let row = k + j * W - 2 * W;
+                points.extend(map[row - 2..=row + 2].iter().flatten().copied());
+            }
+            if points.len() < 3 {
+                continue;
+            }
+            points.sort_unstable_by(|a, b| a.z.total_cmp(&b.z));
+            let p = points[points.len() / 2];
+            if points[points.len() * 3 / 4].z - points[points.len() / 4].z > p.z * 0.04 {
+                continue;
+            }
+            let uv = Pixel::new((k % W) as f32, (k / W) as f32);
+            let Some(base) = project(m, p) else { continue };
+            let (Some(x), Some(v)) = (project(m, p + V::x()), project(m, p + V::y())) else {
+                continue;
+            };
+            let Some(inv) = nalgebra::Matrix2::from_columns(&[x - base, v - base]).try_inverse()
+            else {
+                continue;
+            };
+            let offset = inv * (uv - base);
+            // Normalize the descriptor footprint to metric scale across
+            // visits from different distances. Clamp for very near geometry.
+            let scale = (1850. / p.z).clamp(0.6, 1.85);
+            let half = (15. * scale).ceil() as usize + 2;
+            if !(half..W - half).contains(&(k % W)) || !(half..H - half).contains(&(k / W)) {
+                continue;
+            }
+            let mut seed = 1619u32;
+            let mut sample = || {
+                seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+                let [a, b, c, d] = seed.to_le_bytes();
+                let axis = |a: u8, b: u8| {
+                    (15. + (f32::from((a >> 4) + (b >> 4)) - 15.) * scale).round() as isize
+                };
+                let i = k.wrapping_add_signed(axis(a, b) - 15 + (axis(c, d) - 15) * W as isize);
+                y[i - 1] + y[i + 1] + y[i - W] + y[i + W] + y[i] * 2
+            };
+            let mut bits = 0;
+            for _ in 0..128 {
+                bits = (bits << 1) | u128::from(sample() > sample());
+            }
+            features.push(Feature {
+                p: p + V::new(offset.x, offset.y, 0.),
+                bits,
+                tile: k % W / 80 + (k / W / 60) * 6,
+            });
+        }
+        features
     }
 }
 

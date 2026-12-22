@@ -1066,3 +1066,8 @@ Direct Wi-Fi logged 3,555 consecutive pairs and RGB frames. The 140.32 s mapping
 ## E189 / Room tracking and point preview
 
 The 623.35 s full-view walk improved from 10,060 to 11,968 placed frames. The earlier paced crop replay placed 3,461 of 3,508. Both stationary recordings passed mesh build and color review. [E189](e189.md) records a rejected three-minute loss, the revised range check and the remaining gaps. No new hardware session.
+
+
+## E190 / Room alignment
+
+Replayed the verified Wi-Fi recovery prefix and rebuilt the same 15 mm Room project separately. Long-return median disagreement fell from 278 to 80 mm across 50 image pairs. A late desk return remains visibly displaced. Workspace tests passed with 402 active and 72 ignored. The accelerated replay and isolated rebuild ran separately. No scanner commands. See [E190](e190.md).

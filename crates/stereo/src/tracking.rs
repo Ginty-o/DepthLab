@@ -470,6 +470,7 @@ impl Reference {
 pub struct Tracker {
     room_baseline: Option<f32>,
     room_motion: Option<Pose>,
+    room_consensus: bool,
     atlas: natural::Atlas,
     evidence: natural::evidence::Guard,
     restarting: bool,

@@ -99,6 +99,7 @@ impl Finish {
         if self.frames.is_empty() || m.vertices.len() > 2_000_000 || m.faces.len() > 4_000_000 {
             return vec![];
         }
+        super::clean::clean(m, pitch);
         let mut splits = if pitch <= 15. && m.faces.len() <= 1_000_000 {
             candidates(m)
         } else {

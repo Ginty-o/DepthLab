@@ -554,3 +554,8 @@ For wireless Room, reserve additional depth samples to verify challenging fits. 
 ## E189 / Room tracking and point preview
 
 Use gyro and color to propose motion on wireless Room. Confirm depth scale and overlapping measurements before publishing. Keep acceleration limited to tilt and residual gyro bias. A consistent turn does not establish position. Default Room to live points and let the operator select Mesh or RGB. [E189](e189.md) explains the range-dependent stereo check and tradeoffs.
+
+
+## E190 / Room alignment
+
+A flat wall can bound heading and distance but cannot identify lateral position. Anchor the remaining axes with stereo-verified color features. Require multiple confirmations and keep the original recording because filtering small disconnected surfaces can also remove genuine fragments. See [E190](e190.md).

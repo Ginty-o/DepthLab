@@ -390,6 +390,10 @@ fn process(
     tracker.set_wireless_rate(zero.wifi_rate.map(|r| r.hz()));
     let mut gravity = super::room::level::Level::default();
     let mut tilt = super::room::level::Tilt::default();
+    #[cfg(test)]
+    let mut probes = std::env::var_os("DEPTHLAB_ROOM_PROBES")
+        .map(|path| std::fs::File::create_new(path).map(std::io::BufWriter::new))
+        .transpose()?;
     let mut previous = None;
     let mut first = None;
     let mut stable = 0;
@@ -564,6 +568,21 @@ fn process(
         let enough = pts.len() >= 4000 || (room_wifi && tracker.accepted > 0 && pts.len() >= 2500);
         if track && lit && enough && median > 0. {
             let cloud = depthlab_stereo::tracking::rectified(&m, &pts);
+            #[cfg(test)]
+            if let Some(buf) = probes.as_mut()
+                && ordinal % 10 == 5
+            {
+                use std::io::Write;
+                let eye = m.view(depthlab_stereo::tracking::Pose::identity());
+                buf.write_all(&(ordinal as u32).to_le_bytes())?;
+                buf.write_all(&(pts.len() as u32).to_le_bytes())?;
+                for (q, p) in pts.iter().zip(&cloud) {
+                    let [x, y, _] = m.texture_pixel(&eye, q.xyz).unwrap_or_default();
+                    for v in [x, y, p.x, p.y, p.z] {
+                        buf.write_all(&v.to_le_bytes())?;
+                    }
+                }
+            }
             let gyro = control.recent_motion();
             let from = previous.replace(tick);
             let mut fix = if let Some(map) = &layout {
@@ -598,6 +617,7 @@ fn process(
                         color: color.as_ref().map(|(t, y)| (*t, y.as_slice())),
                     };
                     let admitted = if let Some(registration) = &mut registration {
+                        registration.up = tilt.gravity;
                         registration.register(&mut tracker, observation)
                     } else {
                         tracker.verified(observation)
@@ -1003,7 +1023,11 @@ fn process(
         map
     });
     if let Some(r) = &registration {
-        crate::console::report!("Room tilt updates {}", tilt.updates);
+        crate::console::report!(
+            "Room tilt updates {} (wall, visual, distant, recovered) {:?}",
+            tilt.updates,
+            r.corrections()
+        );
         crate::console::report!(
             "Room insufficient relief {} synchronized RGB {} motion votes {} independent bridges {}",
             r.flat,
@@ -1070,12 +1094,27 @@ fn run(
     } else {
         None
     };
+    let limit = match &source {
+        Source::Replay(path) if super::interrupted::partial_name(path) => {
+            let project = super::project::Project::load(&path.with_extension("dlproj"))?;
+            Some(
+                *project
+                    .prefixes
+                    .get(path)
+                    .ok_or("Missing checked Room recovery bounds")?,
+            )
+        }
+        _ => None,
+    };
     if matches!(session, Some(3..=6))
         && let Source::Replay(path) = &source
     {
-        let report =
-            depthlab_usb::session::survey(std::fs::File::open(path)?, None, |_, _| Ok(()))?;
-        report.verify()?;
+        let report = depthlab_usb::session::survey(
+            super::interrupted::open_take(path, limit)?,
+            limit,
+            |_, _| Ok(()),
+        )?;
+        super::interrupted::verify_take(&report, limit)?;
         let mut s = stats.lock().unwrap();
         s.rapid = true;
         profile = report.wifi_profile;
@@ -1267,7 +1306,7 @@ fn run(
                         write_time: Duration::ZERO,
                     };
                     let mut clock = None;
-                    let report = session::replay(&mut io, |us, e| {
+                    let mut visit = |us: u64, e: Event<'_>| {
                         if recorded {
                             let (start, base) = *clock.get_or_insert((Instant::now(), us));
                             let target = Duration::from_micros(us.saturating_sub(base));
@@ -1286,8 +1325,13 @@ fn run(
                             Event::Jpeg { .. } => Err("native USB only".into()),
                             _ => Ok(()),
                         }
-                    })
-                    .and_then(|r| r.verify());
+                    };
+                    let report = if limit.is_some() {
+                        session::parallel_take(&mut io, limit, &mut visit, |_| Ok(()))
+                    } else {
+                        session::replay(&mut io, &mut visit)
+                    }
+                    .and_then(|r| super::interrupted::verify_take(&r, limit));
                     if let Some(f) = io.scratch {
                         f.sync_all()?;
                         crate::console::report!(

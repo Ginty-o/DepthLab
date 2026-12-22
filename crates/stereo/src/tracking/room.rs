@@ -8,7 +8,9 @@ pub const PITCHES: &[f32] = &[15., 20., 30.];
 
 pub mod graph;
 mod overlap;
+mod places;
 mod visual;
+mod walls;
 struct Anchor {
     at: u32,
     last: u32,
@@ -23,6 +25,10 @@ pub struct Registration {
     history: overlap::History,
     pub flat: usize,
     anchor: Option<Anchor>,
+    pub up: Option<V>,
+    walls: walls::Walls,
+    places: places::Atlas,
+    predicted: Option<(u32, u32, Pose)>,
     pub visual_frames: usize,
     pub visual_votes: usize,
     pub visual_bridges: usize,
@@ -44,10 +50,22 @@ impl Registration {
             history: Default::default(),
             flat: 0,
             anchor: None,
+            up: None,
+            walls: Default::default(),
+            places: Default::default(),
+            predicted: None,
             visual_frames: 0,
             visual_votes: 0,
             visual_bridges: 0,
         }
+    }
+    pub fn corrections(&self) -> (usize, usize, usize, usize) {
+        (
+            self.walls.updates,
+            self.places.returns,
+            self.places.distant,
+            self.places.recovered,
+        )
     }
     /// Preserve inertial continuity, but never accept a view without depth.
     pub fn missing(&mut self, tracker: &mut Tracker, tick: u32, spin: Option<[f32; 3]>) {
@@ -60,6 +78,18 @@ impl Registration {
     pub fn register(&mut self, tracker: &mut Tracker, o: Observation<'_>) -> Option<Fix> {
         let clock = tracker.evidence.clock;
         self.history.step(o.tick, o.spin, clock);
+        // The inertial prediction is a search center only. It cannot
+        // publish a pose, author a landmark, or bridge missing measurements.
+        self.predicted = self.predicted.and_then(|(start, last, mut pose)| {
+            if !clock.consecutive(o.tick, last)
+                || o.tick.wrapping_sub(start) > 60000
+                || tracker.restarting
+            {
+                return None;
+            }
+            pose.rotation *= nalgebra::UnitQuaternion::from_scaled_axis(V::from(o.spin?));
+            Some((start, o.tick, pose))
+        });
         let frame = o
             .color
             .filter(|(t, _)| {
@@ -70,7 +100,7 @@ impl Registration {
         if self.anchor.as_ref().is_some_and(|a| {
             tracker.restarting
                 || !clock.consecutive(o.tick, a.last)
-                || o.tick.wrapping_sub(a.at) > 2500
+                || o.tick.wrapping_sub(a.at) > 10000
                 || o.spin.is_none()
         }) {
             self.anchor = None;
@@ -124,7 +154,24 @@ impl Registration {
             t.room_motion = vote
                 .as_ref()
                 .filter(|_| t.failures == 0)
-                .map(|(_, v)| v.delta);
+                // A held geometric pose advances local odometry, but the
+                // visual anchor stays on the last *published* pose. Convert
+                // its cumulative target back to a single local step.
+                .map(|(world, v)| {
+                    if self
+                        .anchor
+                        .as_ref()
+                        .is_some_and(|a| clock.consecutive(o.tick, a.at))
+                    {
+                        // Avoid a world-scale round trip and cancellation on the common path.
+                        v.delta
+                    } else {
+                        t.last.inverse() * t.evidence.offset.inverse() * world
+                    }
+                });
+            t.room_consensus = vote
+                .as_ref()
+                .is_some_and(|(_, v)| v.links >= 16 && v.support >= 150);
             let result = t.verified(Observation {
                 // The object archive uses a different time and distance model.
                 color: if clock.wireless() { None } else { o.color },
@@ -135,11 +182,13 @@ impl Registration {
             });
             t.room_baseline = None;
             t.room_motion = None;
+            t.room_consensus = false;
             result
         };
         // The first illuminated pair can contain only a fraction of the scene.
         // Keep its entire tracking state provisional. A second compatible frame
         // must register before any pose, surface or history reaches the map.
+        let mut rejoined = false;
         let mut fix = if tracker.accepted == 0 {
             let confirm = self.seed.take().and_then(|(mut seed, tick, n)| {
                 if !clock.consecutive(o.tick, tick) || n.max(points.len()) > 2 * n.min(points.len())
@@ -177,10 +226,49 @@ impl Registration {
             {
                 tracker.evidence.resume_room();
             }
-            return None;
+            if tracker.failures < 2 || tracker.evidence.report.ambiguous {
+                return None;
+            }
+            let (_, _, guess) = self.predicted?;
+            let delta =
+                self.places
+                    .locate(frame.as_ref()?, o.model, o.cloud, guess, self.up?, true)?;
+            let mut target = delta.correction * guess;
+            target.translation.vector /= SCALE;
+            rejoined = true;
+            tracker.relocalizations += 1;
+            tracker.visual_lock(
+                &cloud,
+                target,
+                &visual::Motion {
+                    delta: Pose::identity(),
+                    links: delta.hits,
+                    rms: delta.rms,
+                    support: delta.support,
+                },
+            )
         };
         if let Some((_, v)) = &vote {
             tracker.evidence.report.color_links = v.links;
+        }
+        if clock.wireless()
+            && !rejoined
+            && let Some(up) = self.up
+        {
+            let mut full = fix.pose;
+            full.translation.vector *= SCALE;
+            let visual = frame
+                .as_ref()
+                .and_then(|f| self.places.locate(f, o.model, o.cloud, full, up, false));
+            if let Some(mut adjustment) = visual
+                .map(|v| v.correction)
+                .or_else(|| self.walls.correct(o.cloud, full, up))
+            {
+                adjustment.translation.vector /= SCALE;
+                tracker.evidence.offset = adjustment * tracker.evidence.offset;
+                tracker.evidence.offset.rotation.renormalize();
+                fix.pose = adjustment * fix.pose;
+            }
         }
         self.anchor = frame.map(|frame| Anchor {
             at: o.tick,
@@ -191,6 +279,7 @@ impl Registration {
         });
         self.history.record(o.tick, fix.pose, &cloud);
         fix.pose.translation.vector *= SCALE;
+        self.predicted = clock.wireless().then_some((o.tick, o.tick, fix.pose));
         fix.rms *= SCALE;
         Some(fix)
     }
@@ -213,6 +302,7 @@ impl Tracker {
         self.bridged += 1;
         self.evidence.break_chain();
         self.evidence.report.recovered = recovering;
+        self.evidence.report.color_links = motion.links;
         Fix {
             pose,
             support: motion.support,

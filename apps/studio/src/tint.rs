@@ -20,7 +20,7 @@ pub(super) fn data(packet: &[u8]) -> Option<&[u8]> {
     packet.get(64..64 + W * H * 3 / 2)
 }
 
-// Set the 65th percentile near mid-gray with a soft highlight shoulder.
+// Meter the median so a bright screen or window does not sink a dim room.
 // Cap shadow gain in very dark frames to limit sensor noise. Never change
 // the actual NV12, tracking inputs, histogram, or saved vertex colors.
 fn curve(colors: impl Iterator<Item = [u8; 4]>) -> [u8; 256] {
@@ -37,14 +37,14 @@ fn curve(colors: impl Iterator<Item = [u8; 4]>) -> [u8; 256] {
         .iter()
         .position(|h| {
             sum += h;
-            sum * 100 >= 65 * n
+            sum * 2 >= n
         })
         .unwrap_or(255)
         .max(1) as f32;
     let gain = if n == 0 {
         1.
     } else {
-        (135. * (255. - y) / (120. * y)).clamp(1., 6.)
+        (148. * (255. - y) / (107. * y)).clamp(1., 6.)
     };
     std::array::from_fn(|i| {
         let v = i as f32;

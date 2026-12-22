@@ -1,0 +1,333 @@
+//! Persistent Wi-Fi room landmarks. Color supplies place identity. A match
+//! needs metrically consistent stereo rays on both visits and an independent
+//! depth overlap test. The projected IR pattern never supplies identity.
+use super::visual::Frame;
+use super::{Pose, V};
+use nalgebra::UnitQuaternion;
+use std::collections::VecDeque;
+
+#[derive(Clone, Copy)]
+pub(super) struct Feature {
+    pub p: V,
+    pub bits: u128,
+    pub tile: usize,
+}
+struct Key {
+    at: usize,
+    pose: Pose,
+    features: Vec<Feature>,
+    rays: Vec<V>,
+}
+#[derive(Clone, Copy)]
+struct Match {
+    now: V,
+    old: V,
+    tile: usize,
+}
+#[derive(Clone, Copy)]
+pub(super) struct Return {
+    at: usize,
+    pub correction: Pose,
+    pub hits: usize,
+    pub support: usize,
+    pub rms: f32,
+}
+
+#[derive(Default)]
+pub(super) struct Atlas {
+    keys: VecDeque<Key>,
+    index: usize,
+    pending: Option<Return>,
+    pub returns: usize,
+    pub distant: usize,
+    pub recovered: usize,
+}
+
+fn pairs(first: &Key, next: &Key) -> Vec<Match> {
+    let mut matches = vec![];
+    let mut used = vec![false; first.features.len()];
+    let delta = first.pose.inverse() * next.pose;
+    for f in &next.features {
+        let mut best = 129;
+        let mut second = 129;
+        let mut at = 0;
+        for (i, b) in first.features.iter().enumerate() {
+            let distance = (f.bits ^ b.bits).count_ones();
+            if distance < best {
+                second = best;
+                best = distance;
+                at = i;
+            } else if distance < second {
+                second = distance;
+            }
+        }
+        if best > 34 || best * 5 >= second * 4 || used[at] {
+            continue;
+        }
+        let p = first.features[at].p;
+        if (delta * f.p + delta.translation.vector - p).norm() > 750. {
+            continue;
+        }
+        used[at] = true;
+        matches.push(Match {
+            now: next.pose * f.p + next.pose.translation.vector,
+            old: first.pose * p + first.pose.translation.vector,
+            tile: f.tile,
+        });
+    }
+    matches
+}
+
+fn solve(a: V, b: V, up: V) -> Option<UnitQuaternion<f32>> {
+    let u = a - up * a.dot(&up);
+    let v = b - up * b.dot(&up);
+    let angle = u.cross(&v).dot(&up).atan2(u.dot(&v));
+    (angle.abs() < 0.23).then(|| UnitQuaternion::from_scaled_axis(up * angle))
+}
+fn error(m: Match, p: Pose) -> f32 {
+    (p * m.now + p.translation.vector - m.old).norm_squared()
+}
+
+// With the IMU vertical fixed, two separated matches determine yaw and
+// translation. Refit on the consensus and demand broad horizontal support.
+fn estimate(matches: &[Match], up: V) -> Option<(Pose, usize)> {
+    if matches.len() < 9 {
+        return None;
+    }
+    let mut best = 0;
+    let mut pose = Pose::identity();
+    let every = matches.len().div_ceil(17);
+    for (i, a) in matches.iter().enumerate().step_by(every) {
+        for b in matches.iter().skip(i + 1).step_by(every) {
+            let u = a.now - b.now;
+            let v = a.old - b.old;
+            if u.cross(&up).norm() < 240. || (u.norm() - v.norm()).abs() > 65. {
+                continue;
+            }
+            let Some(q) = solve(u, v, up) else { continue };
+            let t = (a.old + b.old - q * (a.now + b.now)) * 0.5;
+            let hypothesis = Pose::from_parts(t.into(), q);
+            let n = matches
+                .iter()
+                .filter(|&&m| error(m, hypothesis) < 45. * 45.)
+                .count();
+            if n > best {
+                pose = hypothesis;
+                best = n;
+            }
+        }
+    }
+    let mut hits = 0;
+    for tol in [50., 35.] {
+        let ok: Vec<_> = matches
+            .iter()
+            .filter(|&&m| error(m, pose) < tol * tol)
+            .collect();
+        hits = ok.len();
+        let tiles = ok.iter().fold(0u32, |a, m| a | (1 << m.tile));
+        if hits < 9 || hits * 5 < matches.len() * 3 || tiles.count_ones() < 4 {
+            return None;
+        }
+        let a = ok.iter().map(|m| m.now).sum::<V>() / hits as f32;
+        let b = ok.iter().map(|m| m.old).sum::<V>() / hits as f32;
+        let (mut dot, mut cross, mut spread) = (0., 0., 0.);
+        for m in ok {
+            let u = m.now - a;
+            let v = m.old - b;
+            let h = u - up * u.dot(&up);
+            dot += h.dot(&v);
+            cross += h.cross(&v).dot(&up);
+            spread += h.norm_squared();
+        }
+        if spread < 120. * 120. * hits as f32 {
+            return None;
+        }
+        let angle = cross.atan2(dot);
+        if angle.abs() > 0.22 {
+            return None;
+        }
+        let q = UnitQuaternion::from_scaled_axis(up * angle);
+        pose = Pose::from_parts((b - q * a).into(), q);
+    }
+    Some((pose, hits))
+}
+
+fn verify(first: &Key, next: &Key, frame: &Frame, delta: Pose) -> Option<(usize, f32)> {
+    let inv = (delta * next.pose).inverse() * first.pose;
+    let mut hits = 0;
+    let mut seen = 0;
+    let mut sum = 0.;
+    for &ray in &first.rays {
+        let p = inv * ray + inv.translation.vector;
+        if let Some(z) = super::visual::depth_at(frame, p) {
+            seen += 1;
+            if (z - p.z).abs() < (p.z * 0.028).clamp(27., 80.) {
+                hits += 1;
+                sum += (z - p.z).powi(2);
+            }
+        }
+    }
+    (hits >= 44 && hits * 10 >= seen * 7).then(|| (hits, (sum / hits as f32).sqrt()))
+}
+fn distance(p: Pose, q: Pose, c: V) -> f32 {
+    (p * c + p.translation.vector - q * c - q.translation.vector).norm()
+        + 1000. * p.rotation.angle_to(&q.rotation)
+}
+impl Atlas {
+    pub fn locate(
+        &mut self,
+        frame: &Frame,
+        m: &super::Model,
+        cloud: &[V],
+        pose: Pose,
+        up: V,
+        lost: bool,
+    ) -> Option<Return> {
+        self.index += 1;
+        if !self.index.is_multiple_of(if lost { 2 } else { 5 }) {
+            return None;
+        }
+        let mut next = Key {
+            at: self.index,
+            pose,
+            features: frame.features(m, cloud),
+            rays: Vec::new(),
+        };
+        let pending = self.pending.take();
+        if next.features.len() < 12 {
+            return None;
+        }
+        let mut choices = vec![];
+        for key in &self.keys {
+            let dt = self.index - key.at;
+            if !lost && dt < 20 {
+                continue;
+            }
+            let d = (pose.translation.vector - key.pose.translation.vector).norm();
+            let angle = pose.rotation.angle_to(&key.pose.rotation);
+            if angle > 1.2 || d > 2600. {
+                continue;
+            }
+            choices.push((d + angle * 1400., key));
+        }
+        choices.sort_by(|a, b| a.0.total_cmp(&b.0));
+        let mut votes = vec![];
+        for (_, key) in choices.into_iter().take(24) {
+            let ms = pairs(key, &next);
+            if let Some((correction, hits)) = estimate(&ms, up)
+                && distance(correction, Pose::identity(), pose.translation.vector) < 850.
+                && let Some((support, rms)) = verify(key, &next, frame, correction)
+            {
+                votes.push(Return {
+                    at: key.at,
+                    correction,
+                    hits,
+                    support,
+                    rms,
+                });
+            }
+        }
+        let mut change = None;
+        let center = pose.translation.vector;
+        votes.sort_by_key(|v| v.at);
+        if let Some(&best) = votes.first() {
+            let consistent = |v: &Return| distance(v.correction, best.correction, center) < 65.;
+            let confirms =
+                pending.as_ref().is_some_and(consistent) || votes.iter().skip(1).any(consistent);
+            let conflict = votes.iter().skip(1).any(|v| {
+                v.hits >= best.hits && distance(v.correction, best.correction, center) > 110.
+            });
+            if !conflict && confirms {
+                let d = best.correction;
+                let target = d * pose;
+                let large = distance(d, Pose::identity(), center) > 85.;
+                let w = if large || lost { 1. } else { 0.45 };
+                next.pose = pose.lerp_slerp(&target, w);
+                change = Some(Return {
+                    correction: next.pose * pose.inverse(),
+                    ..best
+                });
+                self.returns += 1;
+                self.distant += usize::from(self.index - best.at > 200);
+                self.pending = Some(Return {
+                    correction: Pose::identity(),
+                    ..best
+                });
+            } else if !conflict {
+                self.pending = Some(best);
+            }
+        }
+        if lost {
+            self.recovered += usize::from(change.is_some());
+            return change;
+        }
+        if self.keys.back().is_none_or(|k| {
+            self.index - k.at >= 15
+                && (self.index - k.at >= 40
+                    || (pose.translation.vector - k.pose.translation.vector).norm() > 70.
+                    || pose.rotation.angle_to(&k.pose.rotation) > 0.06)
+        }) {
+            next.rays = cloud
+                .iter()
+                .step_by(cloud.len().div_ceil(1400).max(1))
+                .copied()
+                .collect();
+            if self.keys.len() >= 384 {
+                self.keys.pop_front();
+            }
+            self.keys.push_back(next);
+        }
+        change
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn revisit_handles_height_and_heading_error_but_needs_spread() {
+        let drift = Pose::new(V::new(180., -80., 140.), V::y() * 0.14);
+        let mut matches: Vec<_> = (0..20)
+            .map(|i| {
+                let now = V::new((i % 5) as f32 * 160., (i / 5) as f32 * 100., 1500.);
+                Match {
+                    now,
+                    old: drift * now + drift.translation.vector,
+                    tile: i,
+                }
+            })
+            .collect();
+        for m in &mut matches[16..] {
+            m.old.z += 80.;
+        }
+        let (fit, n) = estimate(&matches, V::y()).unwrap();
+        assert_eq!(n, 16);
+        assert!(distance(fit, drift, V::zeros()) < 0.01);
+        for m in &mut matches {
+            m.tile = 0;
+        }
+        assert!(estimate(&matches, V::y()).is_none());
+        for (i, m) in matches.iter_mut().enumerate() {
+            m.tile = i;
+            m.now.x = 0.;
+        }
+        assert!(estimate(&matches, V::y()).is_none());
+    }
+    #[test]
+    fn repeated_descriptors_have_no_unique_matches() {
+        let key = Key {
+            at: 1,
+            pose: Pose::identity(),
+            rays: vec![],
+            features: vec![
+                Feature {
+                    bits: 11,
+                    p: V::z() * 1500.,
+                    tile: 1
+                };
+                20
+            ],
+        };
+        assert!(pairs(&key, &key).is_empty());
+    }
+}

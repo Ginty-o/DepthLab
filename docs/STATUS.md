@@ -1,6 +1,10 @@
 # Handoff · 2026-12-22
 
-## Current handoff - E189
+## Current handoff - E190
+
+[Wall tracking and visual returns](e190.md). Installed Studio in place. Offline replay of the interrupted 20 Hz Room walk placed 4,672 of 4,710 frames. Rebuilt separately, with saved-pose mismatch on 437 repeated views down from 64 to 23 mm median. The monitor still disagrees by about 176 mm. No hardware session. See local/E190/Room-01.html for the comparison. Retain the original. Next address long oblique returns and propagate loop corrections through the saved trajectory.
+
+## Previous handoff - E189
 
 [Wireless Room tracking and point preview](e189.md). Updated release installed in place. No active hardware session. The original W25 scans and meshes remain untouched. The second walk used 20 Hz full view and the extended trial. Accelerated replay placed 11,968 of 12,467 frames, with 3.35 s unresolved at the end. First walk paced replay placed 3,461 of 3,508 at 25 Hz. See private local/E189 for traces and Scan-02.html. Neither global drift nor dimensional accuracy is certified. Next validate with an independent measured loop and a new paced walk before drawing accuracy conclusions.
 
