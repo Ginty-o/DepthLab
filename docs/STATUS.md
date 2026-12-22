@@ -1,6 +1,10 @@
 # Handoff · 2026-12-22
 
-## Current handoff - E180
+## Current handoff - E181
+
+[Room illumination at startup](e181.md) installed. The interrupted Room Scan 01 passes the revised response check offline. The earlier complete Room session passes startup, sustained response and shutdown. A supervised retry is still needed to confirm live behavior. Start stationary near a textured corner. No device commands or edits to existing projects.
+
+## Previous handoff - E180
 
 [Experimental 20 m Room measurements](e180.md) installed. Choose New scan > Room > 20 m trial. Try Range points on local/E180/Hall.ply with its .room companion. Nearby Room 03 mesh, camera poses and RGB are byte-identical to E179. Single-view measurements work on synthetic 20 m recordings without a tracking lock. Physical 20 m performance remains unverified. No scanner commands or original project changes.
 

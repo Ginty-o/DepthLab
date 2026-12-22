@@ -477,7 +477,7 @@ impl Studio {
                                     }
                                 });
                                 if self.setup.extended {
-                                    ui.label("Hold still for a second at each view. Keep a nearby corner in frame to align the map.");
+                                    ui.label("Start about 1 m from a textured corner. Hold still until tracking begins, then aim farther and pause at each view.");
                                     ui.label("After processing, open Range points to measure distant features.");
                                     ui.colored_label(MUTED,"Rough distances only. The mesh still ends at 3.4 m. Without a map, only one stationary view can be saved.");
                                 } else {

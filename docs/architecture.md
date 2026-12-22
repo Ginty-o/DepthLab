@@ -414,3 +414,7 @@ Stereo room/graph solves relative plane constraints between accepted keyframes i
 ## E180 / 20 m Room trial
 
 Studio keeps the near tracker on Preview::room. A separate Preview::extended_room provides provisional wide samples and checked stationary estimates. DLROOM2 stores independent camera-local returns separately from registered context. The viewport offers click measurements for both. See [E180](e180.md).
+
+## E181 / Room light response
+
+Studio opts into the supplemental check through DepthControl at continuous Room setup. The USB stream samples both decoded images in place, keeps one ambient tile table and folds per-pair evidence alongside its bounded brightness history. No session format or reconstruction changes. See [evidence and reproduction](e181.md).

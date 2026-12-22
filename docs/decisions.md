@@ -516,3 +516,7 @@ Keep live pose admission unchanged. Apply room graph corrections only after scor
 ## E180 / 20 m Room trial
 
 Extend measurement range separately from mesh range. At 20 m a tenth of a pixel of disparity error moves depth by about 0.6 m. Keep an explicit 5% upper search margin so the edge is not biased entirely toward short estimates. Preserve the original Room default and never insert untracked points into the map. See [E180](e180.md).
+
+## E181 / Room light response
+
+Retain the original response test and add a narrowly scoped alternative for dim Room starts. Require distributed, prompt contrast gains in both sensors and a fresh color response before any exposure increase. Keep the watchdog deadlines and check the dark tail for residual structure. Distinguish recovered geometry from a complete scan. See [evidence and reproduction](e181.md).

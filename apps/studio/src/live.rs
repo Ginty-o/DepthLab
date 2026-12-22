@@ -1784,7 +1784,10 @@ fn phase(
         if failed {
             return "Check log";
         }
-        if control.stopped() && stats.interrupted.is_empty() {
+        if !stats.interrupted.is_empty() {
+            return "Recovered";
+        }
+        if control.stopped() {
             return "Cancelled";
         }
         if control.paused() && stats.project.is_some() && !stats.building {
@@ -1994,6 +1997,9 @@ impl Live {
                 );
                 control.exposure.enable();
                 if project.room {
+                    control
+                        .room_response
+                        .store(true, std::sync::atomic::Ordering::Release);
                     // Request the validated mid exposure once the firmware
                     // session has confirmed the normal optical response.
                     control.exposure.step(true);
@@ -2053,10 +2059,10 @@ impl Live {
                         if !path.is_file() {
                             path = path.with_extension("partial");
                         }
+                        s.lock().unwrap_or_else(|e| e.into_inner()).interrupted = note.clone();
                         if !super::interrupted::candidate(&path) {
                             return Err(note);
                         }
-                        s.lock().unwrap_or_else(|e| e.into_inner()).interrupted = note.clone();
                         recover = true;
                         note
                     }
@@ -2075,7 +2081,7 @@ impl Live {
                 let (saved, why) =
                     checked.map_err(|e| format!("{result} / Recovery unavailable. {e}"))?;
                 project = saved;
-                result.push_str(&format!("Recovered recording / {why}"));
+                result.push_str(&format!("\nRecovered recording / {why}"));
             }
             let (warm, integrated) = {
                 let mut state = s.lock().unwrap();
@@ -2261,6 +2267,9 @@ impl Live {
             let state = self.stats.lock().unwrap();
             if !state.interrupted.is_empty() {
                 ui.colored_label(Color32::YELLOW,"Capture interrupted. Check that both lights are off before reconnecting. If still lit, power off the scanner.");
+                if state.room && state.interrupted.contains("brightness") {
+                    ui.label("Light response too weak. Start about 1 m from a textured corner or door frame. Hold still until tracking begins, then aim farther.");
+                }
                 ui.collapsing("Capture fault", |ui| {
                     ui.label(&state.interrupted);
                 });
@@ -2893,6 +2902,8 @@ mod tests {
         s.building = true;
         assert_eq!(state(&s, true), "Processing");
         assert_eq!(state(&s, false), "Complete");
+        s.interrupted = "brightness".into();
+        assert_eq!(state(&s, false), "Recovered");
         r.cancel.store(true, Release);
         assert_eq!(state(&s, true), "Cancelling");
         assert_eq!(phase(&c, &s, &r, false, false, true), "Cancelled");

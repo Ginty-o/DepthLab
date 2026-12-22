@@ -1,5 +1,7 @@
 //! Incremental TX2 full-frame decoder. Retain one packet and one prior image per channel.
 use crate::{Result, trace::Header};
+#[path = "room_response.rs"]
+mod room_response;
 pub(crate) fn window_complete(
     elapsed: std::time::Duration,
     seconds: u64,
@@ -87,6 +89,7 @@ pub struct Stream {
     channels: [Channel; 3],
     pending: Option<(u32, u32)>,
     rapid: Option<Vec<[f64; 2]>>,
+    room: Option<Box<room_response::Room>>,
     folded: usize,
     bright: usize,
     pairs: u64,
@@ -114,6 +117,14 @@ impl Stream {
             c.gap_policy = GapPolicy::Continuous;
         }
         s
+    }
+    pub(crate) fn enable_room_response(&mut self) {
+        self.room = Some(Box::default());
+    }
+    pub(crate) fn mark_onset(&mut self) {
+        if let Some(room) = &mut self.room {
+            room.onset = Some(self.pairs);
+        }
     }
     pub(crate) fn recording() -> Self {
         let mut s = Self::default();
@@ -153,7 +164,18 @@ impl Stream {
             if let Some(levels) = &mut self.rapid {
                 if i == 1 {
                     levels.push([self.channels[0].mean, self.channels[1].mean]);
-                    fold(levels, &mut self.folded, &mut self.bright);
+                    if let Some(room) = &mut self.room {
+                        room.observe(
+                            levels,
+                            [&self.channels[0].previous, &self.channels[1].previous],
+                        );
+                    }
+                    fold(
+                        levels,
+                        &mut self.folded,
+                        &mut self.bright,
+                        self.room.as_deref_mut(),
+                    );
                 }
             } else if self.pairs.abs_diff(self.channels[2].count) > 2 {
                 return Err("Texture stream falling behind or ahead".into());
@@ -173,14 +195,30 @@ impl Stream {
         n >= 3
             && ambient > 0.
             && texture > ambient * 1.08 + 1.
-            && (0..2).all(|k| {
+            && ((0..2).all(|k| {
                 let base = levels[10..25].iter().map(|p| p[k]).sum::<f64>() / 15.;
                 levels[levels.len() - 8..]
                     .iter()
                     .filter(|p| p[k] > 1.5 * base + 1.)
                     .count()
                     >= 6
-            })
+            }) || self.room.as_ref().is_some_and(|r| r.recent()))
+    }
+    pub(crate) fn response_details(&self, ambient: f64) -> String {
+        let mut message = format!("{} texture baseline={ambient:.2}", self.summary());
+        if let Some(levels) = &self.rapid
+            && levels.len() >= 25
+        {
+            message.push_str(&format!(" stereo baseline={:.3?}", baseline(levels)));
+        }
+        if let Some(r) = &self.room {
+            message.push_str(&format!(
+                " room joint tiles={}/108 recent={}",
+                r.common,
+                r.recent()
+            ));
+        }
+        message
     }
     pub(crate) fn texture_stats(&self) -> (u64, f64) {
         (self.channels[2].count, self.channels[2].mean)
@@ -212,6 +250,7 @@ impl Stream {
             at.saturating_sub(8),
             self.folded,
             self.bright,
+            self.room.as_deref(),
         )
     }
     pub fn finish(&self, seconds: u64) -> Result<()> {
@@ -219,7 +258,13 @@ impl Stream {
             if !matches!(seconds, 6 | 14 | 32) || self.pairs.abs_diff(seconds * 40) > 4 {
                 return Err(format!("Rapid pair count failed {}", self.summary()).into());
             }
-            return verify_folded(levels, seconds as usize * 40 - 56, self.folded, self.bright);
+            return verify_folded(
+                levels,
+                seconds as usize * 40 - 56,
+                self.folded,
+                self.bright,
+                self.room.as_deref(),
+            );
         }
         if self.pairs < 5
             || self.pairs.abs_diff(self.channels[2].count) > 1
@@ -237,25 +282,42 @@ fn verify_rapid(levels: &[[f64; 2]]) -> Result<()> {
 }
 #[cfg(test)]
 fn verify_lit(levels: &[[f64; 2]], end: usize) -> Result<()> {
-    verify_folded(levels, end, 0, 0)
+    verify_folded(levels, end, 0, 0, None)
 }
 fn baseline(levels: &[[f64; 2]]) -> [f64; 2] {
     [0, 1].map(|k| levels[10..25].iter().map(|p| p[k]).sum::<f64>() / 15.)
 }
-fn bright_count(rows: &[[f64; 2]], base: [f64; 2]) -> usize {
-    rows.iter()
-        .filter(|row| (0..2).all(|k| row[k] > 1.5 * base[k] + 1.))
+fn bright_count(levels: &[[f64; 2]], end: usize, room: Option<&room_response::Room>) -> usize {
+    let base = baseline(levels);
+    (48..end)
+        .filter(|&i| {
+            (0..2).all(|k| levels[i][k] > 1.5 * base[k] + 1.) || room.is_some_and(|r| r.evidence[i])
+        })
         .count()
 }
 // Never fold the baseline or the rolling optical watchdog and shutdown window.
-fn fold(levels: &mut Vec<[f64; 2]>, count: &mut usize, lit: &mut usize) {
+fn fold(
+    levels: &mut Vec<[f64; 2]>,
+    count: &mut usize,
+    lit: &mut usize,
+    room: Option<&mut room_response::Room>,
+) {
     if levels.len() >= 256 {
-        *lit += bright_count(&levels[48..160], baseline(levels));
+        *lit += bright_count(levels, 160, room.as_deref());
+        if let Some(room) = room {
+            room.evidence.drain(48..160);
+        }
         *count += 112;
         levels.drain(48..160);
     }
 }
-fn verify_folded(levels: &[[f64; 2]], end: usize, count: usize, prior: usize) -> Result<()> {
+fn verify_folded(
+    levels: &[[f64; 2]],
+    end: usize,
+    count: usize,
+    prior: usize,
+    room: Option<&room_response::Room>,
+) -> Result<()> {
     if end < 56 || end.saturating_sub(count) < 48 {
         return Err("Insufficient illuminated frames before pause".into());
     }
@@ -266,7 +328,7 @@ fn verify_folded(levels: &[[f64; 2]], end: usize, count: usize, prior: usize) ->
         |rows: &[[f64; 2]], k: usize| rows.iter().map(|v| v[k]).sum::<f64>() / rows.len() as f64;
     let base = baseline(levels);
     let tail = [0, 1].map(|k| avg(&levels[levels.len() - 12..], k));
-    let lit = prior + bright_count(&levels[48..end - count], base);
+    let lit = prior + bright_count(levels, end - count, room);
     println!("rapid baseline={base:?} bright={lit} through {end} tail={tail:?}");
     if lit * 136 < 125 * (end - 48) {
         return Err(format!(
@@ -275,7 +337,9 @@ fn verify_folded(levels: &[[f64; 2]], end: usize, count: usize, prior: usize) ->
         )
         .into());
     }
-    if (0..2).any(|k| (base[k] - tail[k]).abs() > 1. + base[k] * 0.2) {
+    if room.is_some_and(room_response::Room::residual)
+        || (0..2).any(|k| (base[k] - tail[k]).abs() > 1. + base[k] * 0.2)
+    {
         return Err(format!("Return to ambient unverified. Check lights are off. Baseline {base:.3?}, final {tail:.3?}").into());
     }
     Ok(())
@@ -537,7 +601,7 @@ mod tests {
                 };
                 let v = s.rapid.as_mut().unwrap();
                 v.push(row);
-                fold(v, &mut s.folded, &mut s.bright);
+                fold(v, &mut s.folded, &mut s.bright, None);
                 assert!(v.len() < 256);
             }
             assert_eq!(s.finish_paused(144036).is_ok(), !lost && !stuck);

@@ -1030,3 +1030,7 @@ Scan 03 retained 1577/1703 mapping frames. Six revisit links, 3386 unused patch 
 ## E180 / 20 m Room trial
 
 Native synthetic 20 m wall medians were 20.035 and 20.054 m. Hallway replay produced 569 repeated distant cells and 202 points beyond 6 m in the best stop. Moving Room 03 retained 1577/1703 mapping poses and identical pose, RGB and mesh outputs. No physical 20 m test yet. See [E180](e180.md).
+
+## E181 / Room light response
+
+On the interrupted 75-pair Room scan the previous detector failed throughout. The updated detector passed at pair 55. Both detectors passed the complete 1,783-pair control at pair 56. Identical noise in both eyes initially fooled the candidate. Adding a local variation floor rejected that case and retained both replay results. No live trial. See [evidence and reproduction](e181.md).

@@ -289,6 +289,8 @@ pub struct DepthControl {
     pub key_start: std::sync::atomic::AtomicBool,
     pub armed: std::sync::atomic::AtomicBool,
     pub stage: std::sync::atomic::AtomicU8,
+    /// Opt in before starting a continuous Room session. Other modes keep the standard check.
+    pub room_response: std::sync::atomic::AtomicBool,
     pub optical_response: std::sync::atomic::AtomicBool,
     pub fill_ack: std::sync::atomic::AtomicBool,
     gyro: MotionBuffer,

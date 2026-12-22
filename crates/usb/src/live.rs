@@ -363,7 +363,11 @@ fn run(
     // Keep the optical trial's bounded raw buffer for the onset and return checks.
     let mut stream = if rapid {
         Some(if manual {
-            crate::stream::Stream::continuous_fill()
+            let mut s = crate::stream::Stream::continuous_fill();
+            if depth.is_some_and(|c| c.room_response.load(std::sync::atomic::Ordering::Acquire)) {
+                s.enable_room_response();
+            }
+            s
         } else if fill {
             crate::stream::Stream::rapid_fill()
         } else {
@@ -660,25 +664,35 @@ fn run(
             let c = depth.unwrap();
             let current = stream.as_ref().unwrap();
             let texture = current.texture_stats().0;
-            if texture != responding_texture && current.light_response(ambient) {
+            let fault = if texture != responding_texture && current.light_response(ambient) {
                 responding_texture = texture;
                 response_at = t.elapsed();
                 c.optical_response
                     .store(true, std::sync::atomic::Ordering::Release);
+                None
             } else if response_at != Duration::ZERO
                 && t.elapsed().saturating_sub(response_at) > Duration::from_millis(1500)
             {
-                return Err(
-                    "Sustained camera brightness response lost. Stopping both lights.".into(),
-                );
+                Some("Sustained camera brightness response lost.")
             } else if t.elapsed() >= start + Duration::from_millis(1050)
                 && !c
                     .optical_response
                     .load(std::sync::atomic::Ordering::Acquire)
             {
-                return Err(
-                    "No verified brightness increase on all cameras. Stopping both lights.".into(),
-                );
+                Some("No verified brightness increase on all cameras.")
+            } else {
+                None
+            };
+            if let Some(reason) = fault {
+                // Always attempt both shutdowns before formatting diagnostics.
+                // A failed end() keeps the corresponding Drop retry armed.
+                let ir = pulse.end();
+                let fill = white.end();
+                return Err(format!(
+                    "{reason} Off commands IR={ir:?} white={fill:?}. {}",
+                    current.response_details(ambient)
+                )
+                .into());
             }
         }
         if manual && !ended {
@@ -764,6 +778,8 @@ fn run(
                         return Err("Missing pre-light texture baseline".into());
                     }
                     ambient = y;
+                    responding_texture = n;
+                    stream.as_mut().unwrap().mark_onset();
                     white = pulse::Pulse::begin(&h, Light::Texture)?;
                     let c = depth.unwrap();
                     c.fill_ack.store(true, std::sync::atomic::Ordering::Release);

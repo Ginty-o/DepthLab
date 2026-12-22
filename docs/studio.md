@@ -1,5 +1,9 @@
 # DepthLab Studio · Acquisition and review
 
+## E181 / Starting Room scans
+
+Start about 1 m from a textured corner or door frame. Hold still until tracking starts, then aim farther. If the light response is too weak, verify that both lights have gone out before retrying. A **Recovered** scan contains only the usable part of an interrupted recording. See [Room startup checks](e181.md).
+
 ## E180 / Room distance trial
 
 Choose **New scan > Room > 20 m trial** and hold still for a second at each useful view. **RGB depth** samples a wider stereo search. Open **Range points** after processing. Click once in **Best stationary view** for approximate camera distance or twice to estimate a span. **Aligned map** requires repeated distant points. The mesh and tracking still use nearby surfaces up to 3.4 m. See [20 m trial and limits](e180.md).
