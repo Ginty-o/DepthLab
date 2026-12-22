@@ -48,12 +48,15 @@ impl Registration {
         let points = scaled(o.points);
         let cloud: Vec<_> = o.cloud.iter().map(|p| p / SCALE).collect();
         let observe = |t: &mut Tracker| {
-            t.verified(Observation {
+            t.room_baseline = Some(self.model.baseline as f32);
+            let result = t.verified(Observation {
                 model: &self.model,
                 points: &points,
                 cloud: &cloud,
                 ..o
-            })
+            });
+            t.room_baseline = None;
+            result
         };
         // The first illuminated pair can contain only a fraction of the scene.
         // Keep its entire tracking state provisional. A second compatible frame
@@ -97,6 +100,47 @@ impl Registration {
         Some(fix)
     }
 }
+impl super::Reference {
+    pub(super) fn room_fit(
+        &self,
+        points: &[V],
+        seed: Pose,
+        baseline: f32,
+    ) -> Option<(Pose, usize, f32)> {
+        if points.len() < 12000 {
+            return None;
+        }
+        let (pose, count, rms) = self.fit_window(points, seed, true, true, true, 2.1)?;
+        let d = seed.inverse() * pose;
+        if d.rotation.angle() >= 0.010 || d.translation.vector.norm() >= 2.5 {
+            return None;
+        }
+        // Test exact depth rays excluded from both the normal and edge solves.
+        // Retain the ordinary 16 mm agreement floor. On a second pass account
+        // for the quadratic increase in range error at 0.30 px disparity noise.
+        let mut compared = 0;
+        let mut consistent = 0;
+        let mut tiles = 0u16;
+        for &v in points.iter().skip(8).step_by(17) {
+            let p = pose * v + pose.translation.vector;
+            let Some(i) = super::project(p) else { continue };
+            let z = self.grid[i].z;
+            if z <= 0. {
+                continue;
+            }
+            compared += 1;
+            let tolerance = (0.30 * z * z / (super::F as f32 * baseline)).clamp(2., 3.);
+            if (p.z - z).abs() < tolerance {
+                consistent += 1;
+                tiles |=
+                    1 << ((i % super::W) * 4 / super::W + (i / super::W) * 4 / (super::H / 2) * 4);
+            }
+        }
+        (consistent >= 200 && consistent * 100 >= compared * 65 && tiles.count_ones() >= 6)
+            .then_some((pose, count, rms))
+    }
+}
+
 fn scaled(pts: &[Point]) -> Vec<Point> {
     pts.iter()
         .map(|p| Point {
@@ -203,6 +247,22 @@ mod tests {
                 points.retain(|p| m.ray_index(p).unwrap() % crate::W < 320);
             }
             let cloud = super::super::rectified(&m, &points);
+            if step == 1 {
+                // Only corrupt the test rays. The optimizer still sees a
+                // perfect corner but the Room retry must decline the pose.
+                let mut c: Vec<_> = cloud.iter().map(|v| v / SCALE).collect();
+                let r = super::super::Reference::build(&c, Pose::identity(), true);
+                let baseline = registration.model.baseline as f32;
+                assert!(r.room_fit(&c, Pose::identity(), baseline).is_some());
+                assert!(
+                    r.room_fit(&c[..11999], Pose::identity(), baseline)
+                        .is_none()
+                );
+                for v in c.iter_mut().skip(8).step_by(17) {
+                    *v *= 1. + 5. / v.z;
+                }
+                assert!(r.room_fit(&c, Pose::identity(), baseline).is_none());
+            }
             let f = registration.register(
                 &mut tracker,
                 Observation {

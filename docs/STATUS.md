@@ -1,6 +1,10 @@
 # Handoff · 2026-12-22
 
-## Current handoff - E182
+## Current handoff - E183
+
+[Room sweeps and tracking](e183.md) installed. Latest interruption at 911 pairs came from sustained RGB verification. The earlier tracking gaps were separate. On replay the updated optical check covers the saved interval and 874 of 876 mapping pairs track, including every pair after 37. A previous Room scan retains its 124-pair gap. Projects and scanner untouched. Next validation is a supervised sweep past 23 seconds, manual stop and light shutdown.
+
+## Previous handoff - E182
 
 [Room startup with a weak stereo return](e182.md) installed. A second Room Scan 01 exposed a fixed percentage gate in E181. New onset checks pass the saved interruption, the earlier full Room session and independent IR-only wall and hallway windows. Verify the new executable on a supervised fresh start and normal stop. No hardware commands or project changes.
 

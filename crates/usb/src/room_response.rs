@@ -1,6 +1,9 @@
 //! Extra evidence for continuous Room captures at a dim, fixed startup exposure.
 //! Compare the same patches in each eye over time. This is an illumination
 //! check, not feature matching, range estimation or proof of depth quality.
+#[path = "room_color.rs"]
+mod color;
+
 const COLS: usize = 12;
 const TILES: usize = 9 * COLS;
 const WIDTH: usize = 1536;
@@ -80,6 +83,7 @@ impl Reference {
 
 #[derive(Default)]
 pub(super) struct Room {
+    pub(super) color: color::Color,
     ambient: Vec<[Reference; 2]>,
     required: [f64; 2],
     peak: usize,

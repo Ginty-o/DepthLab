@@ -1038,3 +1038,7 @@ On the interrupted 75-pair Room scan the previous detector failed throughout. Th
 ## E182 / Weak Room startup response
 
 The second Room attempt had no missing pairs. IR rose by about 51 and 46 percent. The adjusted detector accepted all 39 lit pairs and passed at pair 55. The full control recording passed at 56. Both independent IR windows passed seven out of seven lit pairs and rejected a simulated start in the dark tail. Offline only. See [E182](e182.md).
+
+## E183 / Moving Room views
+
+At 40 Hz the interrupted recording had 911 complete stereo pairs, 34 RGB frames and no missing pairs. The two final RGB frames failed the global test but retained over 98 percent of matched patch brightness. The longest interval between confirmations fell below 0.78 s. Replay increased accepted poses from 638 to 874 of 876. Capped depth discrepancy fell from 15.032 to 14.442 mm on shared rays. The complete control retained 1,577 poses with a change from 15.008 to 14.127 mm. No live capture. See [E183](e183.md).

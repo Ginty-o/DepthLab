@@ -16,6 +16,7 @@ struct View {
     poses: [Pose; 2],
     z: Vec<f32>,
     index: usize,
+    added: bool,
 }
 impl View {
     fn error(&self, p: V) -> Option<f32> {
@@ -35,6 +36,12 @@ fn independent_room_depth() -> Result<()> {
     let path = |s| PathBuf::from(std::env::var_os(s).unwrap());
     let m = crate::depth::model(&root)?;
     let take = path("DEPTHLAB_ROOM_TAKE");
+    let compare = std::env::var_os("DEPTHLAB_COMPARE_TRACKING").is_some();
+    let limit = if compare && take.extension().is_some_and(|e| e == "partial") {
+        Some(session::inspect(fs::File::open(&take)?)?.0)
+    } else {
+        None
+    };
     let first = fs::read_to_string(path("DEPTHLAB_ROOM_BASE"))?;
     let second = fs::read_to_string(path("DEPTHLAB_ROOM_OUTPUT").with_extension("poses.csv"))?;
     let mut rows = first.lines().skip(1).zip(second.lines().skip(1));
@@ -42,11 +49,14 @@ fn independent_room_depth() -> Result<()> {
     let mut pairer = crate::live::Pairer::default();
     let mut views: Vec<View> = vec![];
     let mut scores = [[0u64; 5]; 2];
+    let mut added_score = [0u64; 2];
+    let mut lost = 0;
+    let mut added = 0;
     let mut last: Option<(usize, Pose)> = None;
     let mut n = 0;
     let r = session::parallel_take(
         fs::File::open(take)?,
-        None,
+        limit,
         |_, e| {
             let Event::Usb(f) = e else { return Ok(()) };
             let Some(pair) = pairer.accept(f)? else {
@@ -55,22 +65,30 @@ fn independent_room_depth() -> Result<()> {
             let (a, b) = rows.next().ok_or("Missing poses")?;
             let read = |row: &str| crate::fine::row_for_take(row, pair.left.id, pair.left.tick, 1);
             let (before, after) = (read(a)?, read(b)?);
-            assert_eq!(before.is_some(), after.is_some());
-            let (Some(p), Some(q)) = (before, after) else {
+            if !compare {
+                assert_eq!(before.is_some(), after.is_some());
+            }
+            let Some(q) = after else {
+                lost += usize::from(before.is_some());
                 return Ok(());
             };
+            let p = before.unwrap_or(q);
+            let extra = before.is_none();
+            added += usize::from(extra);
             let i = n;
             n += 1;
-            if last.is_none_or(|(j, k)| {
-                i - j >= 6
-                    && (i - j >= 20
-                        || k.rotation.angle_to(&p.rotation) >= 0.06
-                        || (k.translation.vector - p.translation.vector).norm() >= 45.)
-            }) {
+            if !compare
+                && last.is_none_or(|(j, k)| {
+                    i - j >= 6
+                        && (i - j >= 20
+                            || k.rotation.angle_to(&p.rotation) >= 0.06
+                            || (k.translation.vector - p.translation.vector).norm() >= 45.)
+                })
+            {
                 last = Some((i, p));
                 return Ok(());
             }
-            if i % 23 != 4 {
+            if i % (if compare { 11 } else { 23 }) != 4 {
                 return Ok(());
             }
             let pair = m.prepare(&pair.left.data, &pair.right.data)?;
@@ -85,6 +103,20 @@ fn independent_room_depth() -> Result<()> {
                 }
             }
             for v in &views {
+                if extra || v.added {
+                    // No before pose exists. Check each new sample against
+                    // a view the original solver also accepted, separately.
+                    if extra != v.added && i - v.index <= 200 {
+                        let d = v.poses[1].inverse() * q;
+                        for &s in cloud.iter().step_by(5) {
+                            if let Some(err) = v.error(d * s + d.translation.vector) {
+                                added_score[0] += 1;
+                                added_score[1] += (err.min(50.) * 1000.).round() as u64;
+                            }
+                        }
+                    }
+                    continue;
+                }
                 if i - v.index < 200 || v.poses[0].rotation.angle_to(&p.rotation) > 0.65 {
                     continue;
                 }
@@ -109,12 +141,20 @@ fn independent_room_depth() -> Result<()> {
                 poses: [p, q],
                 z,
                 index: i,
+                added: extra,
             });
             Ok(())
         },
         |_| Ok(()),
     )?;
-    crate::interrupted::verify_take(&r, None)?;
+    crate::interrupted::verify_take(&r, limit)?;
+    if compare {
+        println!(
+            "additional poses {added}, previously admitted now lost {lost}, extra vs common {} rays, capped mean {:.3} mm",
+            added_score[0],
+            added_score[1] as f64 / 1000. / added_score[0].max(1) as f64
+        );
+    }
     assert!(rows.next().is_none());
     for [count, total, five, fifteen, thirty] in scores {
         println!(

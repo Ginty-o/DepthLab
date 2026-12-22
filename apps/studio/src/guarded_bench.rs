@@ -28,9 +28,13 @@ fn paced_guarded_scan() -> Result<()> {
         s.monitor = monitor.clone();
         s.rapid = true;
         s.far = p.far;
-        s.detail_retry = true;
-        s.live_detail = true;
-        s.dense_preview = true;
+        s.room = p.room;
+        s.detail_retry = !p.room;
+        s.live_detail = !p.room;
+        s.dense_preview = !p.room || p.dense_preview;
+        if p.room {
+            s.rgb.enable(true);
+        }
         s.replay_start = report.mapping_start() as usize;
         s.replay_end = report.mapping_end() as usize;
         s.recovery = depthlab_stereo::tracking::Recovery::Guarded;

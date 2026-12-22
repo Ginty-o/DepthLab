@@ -662,7 +662,7 @@ fn run(
             && let Some(start) = onset
         {
             let c = depth.unwrap();
-            let current = stream.as_ref().unwrap();
+            let current = stream.as_mut().unwrap();
             let texture = current.texture_stats().0;
             let fault = if texture != responding_texture && current.light_response(ambient) {
                 responding_texture = texture;

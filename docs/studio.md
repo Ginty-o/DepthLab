@@ -1,5 +1,9 @@
 # DepthLab Studio · Acquisition and review
 
+## E183 / Moving through a room
+
+When turning, keep a textured edge or corner in view and overlap consecutive views. During a pan, Room can check the brightness of surfaces that stayed visible as darker areas entered the image. A sustained loss of camera evidence still stops capture. Check that both lights went out. If either stays lit, power off the scanner. The interruption message now distinguishes a weak start from a loss during motion. See [Room sweep checks](e183.md).
+
 ## E182 / Starting Room scans
 
 Start about 1 m from a textured corner or door frame. Hold still until tracking starts, then aim farther. If the light response is too weak, verify that both lights have gone out before retrying. A **Recovered** scan contains only the usable part of an interrupted recording. See [Room startup checks](e182.md).

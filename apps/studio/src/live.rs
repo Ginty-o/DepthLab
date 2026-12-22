@@ -2267,7 +2267,13 @@ impl Live {
             let state = self.stats.lock().unwrap();
             if !state.interrupted.is_empty() {
                 ui.colored_label(Color32::YELLOW,"Capture interrupted. Check that both lights are off before reconnecting. If still lit, power off the scanner.");
-                if state.room && state.interrupted.contains("brightness") {
+                if state.room
+                    && state
+                        .interrupted
+                        .contains("Sustained camera brightness response lost")
+                {
+                    ui.label("The cameras could no longer confirm illumination during the sweep. Restart near a textured surface and keep part of it in view as you turn.");
+                } else if state.room && state.interrupted.contains("brightness") {
                     ui.label("Light response too weak. Start about 1 m from a textured corner or door frame. Hold still until tracking begins, then aim farther.");
                 }
                 ui.collapsing("Capture fault", |ui| {

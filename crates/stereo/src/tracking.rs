@@ -256,10 +256,21 @@ impl Reference {
     fn fit(
         &self,
         src: &[V],
+        pose: Pose,
+        inertial: bool,
+        neighbors: bool,
+        robust: bool,
+    ) -> Option<(Pose, usize, f32)> {
+        self.fit_window(src, pose, inertial, neighbors, robust, 3.)
+    }
+    fn fit_window(
+        &self,
+        src: &[V],
         mut pose: Pose,
         inertial: bool,
         neighbors: bool,
         robust: bool,
+        final_gate: f32,
     ) -> Option<(Pose, usize, f32)> {
         let mut quality = None;
         let seed = pose;
@@ -284,7 +295,13 @@ impl Reference {
             let mut rhs = SVector::<f64, 6>::zeros();
             let mut error = 0.;
             let mut count = 0;
-            let gate = if iter < 4 { 10. } else { 3. };
+            let gate = if iter < 4 {
+                10.
+            } else if iter < 7 {
+                3.
+            } else {
+                final_gate
+            };
             // For sparse views retain the same disjoint validation rays (8 mod 17).
             let stride = if inertial && src.len() < 9000 {
                 1
@@ -412,6 +429,7 @@ impl Reference {
 }
 #[derive(Default, Clone)]
 pub struct Tracker {
+    room_baseline: Option<f32>,
     atlas: natural::Atlas,
     evidence: natural::evidence::Guard,
     restarting: bool,
@@ -652,6 +670,16 @@ impl Tracker {
                 }
                 r.align(points, seed).filter(bounded)
             });
+        // Room depth scatter grows with distance. For a failed local fit,
+        // tighten the last three iterations and require independent depth
+        // support and a small correction to the inertial motion seed.
+        let fit = fit.or_else(|| {
+            if !gyro_ok || !adaptive {
+                return None;
+            }
+            r.room_fit(points, guess, self.room_baseline?)
+                .filter(bounded)
+        });
         // If the keyframe no longer overlaps, validate against the most recent measured view.
         if fit.is_none() && gyro_ok && !self.recent.is_empty() {
             let last = Reference::build(&self.recent, self.last, true);

@@ -422,3 +422,7 @@ Studio opts into the supplemental check through DepthControl at continuous Room 
 ## E182 / Weak Room startup response
 
 The supplemental Room detector keeps running first and second moments for the ambient tile means and contrast. It uses the same rolling stereo evidence and scan session format. Failures report the required means, last and peak counts and the reason for blocking supplemental verification. See [E182](e182.md).
+
+## E183 / Moving Room views
+
+The Room USB verifier now retains a reduced image of the latest absolute color pass plus a cached overlap score. It uses no tracker output. Room registration passes its scaled stereo baseline to a guarded local retry and limits camera motion introduced by color updates. Object alignment, optical control, storage and calibration formats remain unchanged. See [E183](e183.md).

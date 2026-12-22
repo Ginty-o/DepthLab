@@ -235,10 +235,27 @@ impl Tracker {
             let d = vote.delta;
             let pivot = transform(proposed, center(o.cloud));
             let shift = transform(d, pivot) - pivot;
-            let w = if g.paused || shift.norm() > 4. || d.rotation.angle() > 0.04 {
+            let w: f32 = if g.paused || shift.norm() > 4. || d.rotation.angle() > 0.04 {
                 1.
             } else {
                 0.65
+            };
+            // Room landmarks can be metres from the camera. A small angular
+            // update about that surface can move the camera by centimetres.
+            // Limit the incremental color correction on a continuous lock.
+            // Measured stereo motion and verified recovery remain independent.
+            let w = if self.room_baseline.is_some()
+                && !g.paused
+                && !interrupted
+                && !uncertain
+                && !result.underconstrained
+            {
+                let camera = proposed.translation.vector;
+                let excursion = (transform(d, camera) - camera).norm().max(shift.norm());
+                w.min(1.0 / excursion.max(1.))
+                    .min(0.004 / d.rotation.angle().max(0.004))
+            } else {
+                w
             };
             let r = nalgebra::UnitQuaternion::identity().slerp(&d.rotation, w);
             applied = Pose::from_parts((pivot + shift * w - r * pivot).into(), r);

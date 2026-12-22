@@ -524,3 +524,7 @@ Retain the original response test and add a narrowly scoped alternative for dim 
 ## E182 / Weak Room startup response
 
 A fixed fractional increase rejected a real IR response in one eye at the dark offset. Compare each camera and tile against measured pre-light variation with absolute floors and denser spatial sampling. Keep the independent white check, joint coverage, timing and shutdown criteria. See [E182](e182.md).
+
+## E183 / Moving Room views
+
+Use overlapping bright surfaces to corroborate a moving view only after normal white verification and with recent structured IR in both eyes. Keep the last absolute reference fixed during supplemental checks. For noisy Room alignments, try a narrower fit and require agreement with the motion seed and held-out depths. Limit corrections from color landmarks on a continuous lock because a small rotation around a distant feature can shift the camera by centimeters. Leave measured motion and explicit recovery independent. See [E183](e183.md).

@@ -341,3 +341,72 @@ fn independent_ir_windows() -> Result<()> {
     }
     Ok(())
 }
+
+#[test]
+#[ignore = "private E183 continuous Room interruption"]
+fn moving_room_watchdog() -> Result<()> {
+    let path = std::env::var_os("DEPTHLAB_ROOM_MOVING").unwrap();
+    let limit = session::inspect(File::open(&path)?)?.0;
+    let mut s = Stream::continuous_fill();
+    s.enable_room_response();
+    let mut ambient = 0.;
+    let mut seen = 0;
+    let mut last = 0;
+    let mut global = 0;
+    let mut longest = 0;
+    let mut end = 0;
+    let mut matched = Vec::new();
+    let mut peak = std::time::Duration::ZERO;
+    let report = session::parallel_take(
+        File::open(path)?,
+        Some(limit),
+        |us, event| {
+            let Event::Usb(f) = event else { return Ok(()) };
+            for chunk in f.packet.chunks(123457) {
+                s.push(chunk)?;
+            }
+            end = us;
+            let (n, y) = s.texture_stats();
+            if ambient == 0. && s.pairs() >= 33 && n >= 2 {
+                ambient = y;
+                seen = n;
+                s.mark_onset();
+            }
+            if ambient > 0. && n > seen {
+                let t = std::time::Instant::now();
+                let accepted = s.light_response(ambient);
+                peak = peak.max(t.elapsed());
+                if accepted {
+                    if last > 0 {
+                        longest = longest.max(us - last);
+                    }
+                    last = us;
+                    seen = n;
+                    if y > ambient * 1.08 + 1. {
+                        global = us;
+                    } else {
+                        println!("color {n} {}", s.response_details(ambient));
+                        matched.push(n);
+                    }
+                }
+            }
+            Ok(())
+        },
+        |_| Ok(()),
+    )?;
+    println!(
+        "longest confirmed interval {longest} us, last absolute check {} us before end, final check {} us before end, peak cost {peak:?}",
+        end - global,
+        end - last
+    );
+    assert!(report.interrupted && report.verify().is_err());
+    assert_eq!(report.frames[1], 911);
+    assert_eq!(report.exposure_changes, [(57, 2000)]);
+    // The last saved packet can precede the host timer firing.
+    // Five 40 Hz pairs follow the final color sample in this fixture.
+    assert!(end - global > 1_450_000 && end - last < 6 * 25_000);
+    assert!(longest.max(end - last) < 1_500_000);
+    assert_eq!(matched, [33, 34]);
+    assert!(s.finish_paused(911).is_err());
+    Ok(())
+}

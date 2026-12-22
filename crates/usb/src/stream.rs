@@ -184,25 +184,31 @@ impl Stream {
         }
         Ok(())
     }
-    pub(crate) fn light_response(&self, ambient: f64) -> bool {
+    pub(crate) fn light_response(&mut self, ambient: f64) -> bool {
         let Some(levels) = &self.rapid else {
             return false;
         };
-        if levels.len() < 48 {
+        let (n, texture) = self.texture_stats();
+        if levels.len() < 48 || n < 3 || ambient <= 0. || !ambient.is_finite() {
             return false;
         }
-        let (n, texture) = self.texture_stats();
-        n >= 3
-            && ambient > 0.
-            && texture > ambient * 1.08 + 1.
-            && ((0..2).all(|k| {
-                let base = levels[10..25].iter().map(|p| p[k]).sum::<f64>() / 15.;
-                levels[levels.len() - 8..]
-                    .iter()
-                    .filter(|p| p[k] > 1.5 * base + 1.)
-                    .count()
-                    >= 6
-            }) || self.room.as_ref().is_some_and(|r| r.recent()))
+        let base = baseline(levels);
+        let strong = (0..2).all(|k| {
+            levels[levels.len() - 8..]
+                .iter()
+                .filter(|p| p[k] > 1.5 * base[k] + 1.)
+                .count()
+                >= 6
+        });
+        let threshold = ambient * 1.08 + 1.;
+        let white = texture > threshold;
+        let Some(r) = self.room.as_mut() else {
+            return strong && white;
+        };
+        let structured = r.recent();
+        (strong || structured)
+            && r.color
+                .verify(n, &self.channels[2].previous, threshold, white, structured)
     }
     pub(crate) fn response_details(&self, ambient: f64) -> String {
         let mut message = format!("{} texture baseline={ambient:.2}", self.summary());
@@ -214,6 +220,8 @@ impl Stream {
         if let Some(r) = &self.room {
             message.push(' ');
             message.push_str(&r.diagnostics());
+            message.push(' ');
+            message.push_str(&r.color.detail());
         }
         message
     }
