@@ -532,3 +532,7 @@ Use overlapping bright surfaces to corroborate a moving view only after normal w
 ## E184 / Room tracking through a turn
 
 After full startup, Room can retire white fill on verified stereo evidence and confirmed white shutdown. This keeps IR depth available during a dark turn at the cost of dimmer RGB. Use one distance-aware validation on Room retries to avoid a second fixed object gate. See [E184](e184.md).
+
+## E185 / Room illumination and gravity
+
+During Room sweeps, changing views can defeat brightness verification despite healthy camera delivery. Warn on weak image evidence after verified startup and keep stream timeouts, manual stop and shutdown checks. Use gravity and brightness in the viewer to keep the raw measurement frame and stored sensor values reproducible. See [E185](e185.md).

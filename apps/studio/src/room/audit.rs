@@ -277,3 +277,111 @@ fn room_pass_overlap() -> Result<()> {
     );
     Ok(())
 }
+
+// Export a thin, independent set of odd-row stereo measurements for
+// revisited landmarks. Native room poses stay read-only.
+#[test]
+#[ignore = "Private single Room session, calibrated GPU, optional new local audit file"]
+fn room_return_samples() -> Result<()> {
+    use std::io::Write;
+    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let m = crate::depth::model(&root)?;
+    let path = |k| PathBuf::from(std::env::var_os(k).unwrap());
+    let recipe = path("DEPTHLAB_ROOM_RECIPE");
+    let p = crate::project::Project::load(&recipe)?;
+    assert!(p.room && p.takes.len() == 1);
+    let take = &p.takes[0];
+    let limit = p.prefixes.get(take).copied();
+    let text = fs::read_to_string(recipe.with_extension("poses.csv"))?;
+    let mut rows = text.lines().skip(1);
+    let mut out = std::env::var_os("DEPTHLAB_ROOM_SAMPLES")
+        .map(fs::File::create_new)
+        .transpose()?
+        .map(std::io::BufWriter::new);
+    let mut live = super::level::Level::default();
+    let mut lock_pair = None;
+    let mut gpu = Preview::room_interleaved()?;
+    let mut pairer = crate::live::Pairer::default();
+    let mut imu = Vec::new();
+    let mut frames = Vec::new();
+    let mut n = 0u32;
+    let report = session::parallel_take(
+        crate::interrupted::open_take(take, limit)?,
+        limit,
+        |_, ev| {
+            if let Event::Motion(a) = ev {
+                imu.push((a.ticks, a.axes));
+                return Ok(());
+            }
+            let Event::Usb(f) = ev else { return Ok(()) };
+            let Some(pair) = pairer.accept(f)? else {
+                return Ok(());
+            };
+            n += 1;
+            let Some(pose) = crate::fine::row_for_take(
+                rows.next().ok_or("missing pose")?,
+                pair.left.id,
+                pair.left.tick,
+                1,
+            )?
+            else {
+                return Ok(());
+            };
+            frames.push((n, pair.left.tick, pose));
+            if !live.locked() {
+                live.observe(
+                    pair.left.tick,
+                    Some(pose),
+                    &imu[imu.len().saturating_sub(1280)..],
+                );
+                if live.locked() {
+                    lock_pair = Some(n);
+                }
+            }
+            let Some(out) = out.as_mut() else {
+                return Ok(());
+            };
+            if !n.is_multiple_of(10) {
+                return Ok(());
+            }
+            let image = m.prepare(&pair.left.data, &pair.right.data)?;
+            let pts = gpu.borrowed(&m, &image)?;
+            let cloud = rectified(&m, &pts);
+            out.write_all(&n.to_le_bytes())?;
+            out.write_all(&(cloud.len() as u32).to_le_bytes())?;
+            for v in cloud {
+                for x in (pose * v + pose.translation.vector).iter() {
+                    out.write_all(&x.to_le_bytes())?;
+                }
+            }
+            Ok(())
+        },
+        |_| Ok(()),
+    )?;
+    crate::interrupted::verify_take(&report, limit)?;
+    if let Some(mut out) = out {
+        out.flush()?;
+    }
+    assert!(rows.next().is_none());
+    let mesh = recipe.with_extension("ply");
+    let size = crate::fair::read_viewer(&mesh)?.vertices.len();
+    let saved = super::finish::metadata::Data::read(&mesh, size)
+        .ok_or("invalid room metadata")?
+        .up
+        .ok_or("no saved up")?;
+    let y = V::from(live.world(&m).ok_or("failed to level in replay")?);
+    let difference = y.angle(&saved).to_degrees();
+    println!("Locked on pair {lock_pair:?}, live vs saved vertical {difference:.3} deg");
+    assert!(difference < 3.0);
+    assert!((super::level::basis(saved) * saved - V::y()).norm() < 1e-4);
+
+    let ups: Vec<_> = frames
+        .iter()
+        .filter_map(|&(i, t, p)| super::finish::accel(&imu, t).map(|a| (i, p * a)))
+        .collect();
+    for (i, v) in &ups {
+        println!("up {i} {} {} {}", v.x, v.y, v.z);
+    }
+    println!("{} poses {} quiet gravity windows", frames.len(), ups.len());
+    Ok(())
+}

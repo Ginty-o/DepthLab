@@ -31,6 +31,7 @@ pub struct Scene {
     clip: f32,
     clip_limit: f32,
     camera: Option<depthlab_stereo::View>,
+    up: Option<Vec3d>,
     follow: bool,
     perspective: bool,
     nominal: f64,
@@ -164,6 +165,7 @@ impl Scene {
             clip: clip_limit,
             clip_limit,
             camera: None,
+            up: None,
             follow: true,
             perspective: false,
             nominal: 0.,
@@ -189,6 +191,19 @@ impl Scene {
         self.span = (max[0] - min[0]).max((max[1] - min[1]) * 1.45);
         self.dirty = true;
     }
+    pub fn set_up(&mut self, up: Option<Vec3d>) {
+        self.dirty |= self.up != up;
+        self.up = up;
+    }
+    fn eye(&self) -> Option<depthlab_stereo::View> {
+        let eye = self.camera.filter(|_| self.follow)?;
+        Some(self.up.map_or(eye, |u| eye.leveled(u)))
+    }
+    fn basis(&self) -> nalgebra::Rotation3<f32> {
+        self.up.map_or_else(nalgebra::Rotation3::identity, |u| {
+            crate::room::level::basis(u.into())
+        })
+    }
     pub fn scanner_view(&mut self, camera: depthlab_stereo::View) {
         self.dirty |= self.follow && self.camera != Some(camera);
         self.camera = Some(camera);
@@ -204,6 +219,7 @@ impl Scene {
     pub fn copy_view(&self, scene: &mut Self) {
         scene.follow = self.follow;
         scene.camera = self.camera;
+        scene.up = self.up;
         scene.pan = self.pan;
         scene.zoom = self.zoom;
         scene.yaw = self.yaw;
@@ -229,6 +245,14 @@ impl Scene {
             scene.mode = self.mode;
         }
         scene.dirty = true;
+    }
+    pub fn show_bright_rgb(&mut self, on: bool) {
+        if let Some(colors) = &self.rgb.colors
+            && self.rgb.lifted.is_some() != on
+        {
+            self.rgb.lifted = on.then(|| crate::tint::brighten(colors));
+            self.dirty = true;
+        }
     }
     pub fn instant_rgb(&mut self, colors: crate::tint::Colors, view: depthlab_stereo::View) {
         self.rgb.colors = Some(colors);
@@ -349,11 +373,14 @@ impl Scene {
         let (s, c) = self.yaw.sin_cos();
         let (a, b) = self.pitch.sin_cos();
         let scale = (w as f32).min(h as f32 * 1.45) * self.zoom * 0.72 / self.span;
+        let eye = self.eye();
+        let basis = self.basis();
+        let rotate = |p: Vec3d| -> Vec3d { (basis * nalgebra::Vector3::from(p)).into() };
         let lighting = |n: Vec3d| {
-            let [x, y, z] = if let Some(view) = self.camera.filter(|_| self.follow) {
+            let [x, y, z] = if let Some(view) = eye {
                 view.direction(n)
             } else {
-                let [x, y, z] = n;
+                let [x, y, z] = rotate(n);
                 let v = c * z - s * x;
                 [c * x + s * z, b * y - a * v, a * y + b * v]
             };
@@ -391,7 +418,7 @@ impl Scene {
                         + self.pan * self.dpi,
                     d,
                 )
-            } else if let Some(view) = self.camera.filter(|_| self.follow) {
+            } else if let Some(view) = eye {
                 let Some([x, y, z]) = view.project(p.xyz) else {
                     continue;
                 };
@@ -402,7 +429,7 @@ impl Scene {
                     z,
                 )
             } else {
-                let [x, y, z] = [0, 1, 2].map(|k| p.xyz[k] - self.center[k]);
+                let [x, y, z] = rotate([0, 1, 2].map(|k| p.xyz[k] - self.center[k]));
                 let u = c * x + s * z;
                 let v = c * z - s * x;
                 let depth = a * y + b * v;
@@ -776,11 +803,18 @@ impl Scene {
             use super::live_surface::Camera;
             let size = [rect.width(), rect.height()];
             let pan = [self.pan.x, self.pan.y];
-            let camera = if let Some(v) = self.camera.filter(|_| self.follow) {
+            let camera = if let Some(v) = self.eye() {
                 Camera::follow(v.camera_matrix(), size, pan, self.zoom)
             } else {
                 let scale = rect.width().min(rect.height() * 1.45) * self.zoom * 0.72 / self.span;
-                Camera::orbit(self.center, size, pan, scale, [self.yaw, self.pitch])
+                Camera::orbit(
+                    self.center,
+                    size,
+                    pan,
+                    scale,
+                    [self.yaw, self.pitch],
+                    self.basis(),
+                )
             };
             device.paint_layers(
                 ui,

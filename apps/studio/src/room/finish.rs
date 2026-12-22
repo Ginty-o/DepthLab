@@ -166,7 +166,7 @@ pub fn accel(samples: &[(u32, [i16; 6])], t: u32) -> Option<V> {
     ((0.95..1.05).contains(&m.norm()) && energy / 70. - m.norm_squared() < 0.0009)
         .then(|| m.normalize())
 }
-fn gravity(u: &[V]) -> Option<V> {
+pub(super) fn gravity(u: &[V]) -> Option<V> {
     if u.len() < 8 {
         return None;
     }

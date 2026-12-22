@@ -1,6 +1,10 @@
 # DepthLab Studio · Acquisition and review
 
-## E184 / White fill during a Room sweep
+## E185 / Room views and illumination
+
+After verified startup, a weak light return warns during a Room scan. Move closer or include a nearby edge. Both lights stay requested until stop or a fault. Stop manually for abnormal behavior and power off if lights stay on afterward. Hold briefly at the start to establish Gravity. Disable Gravity to see the original scanner orientation. In saved Room review use Front for the upright starting view. Auto brightness applies to the camera, RGB depth and RGB review without changing recording or export. See [Room results](e185.md).
+
+## E184 / White fill during a Room sweep (superseded by E185)
 
 Room starts with IR and white fill. If Studio can no longer verify white fill but both depth cameras have strong evidence, it turns off white fill and shows an ambient color message. Keep scanning normally. RGB can be darker until the next scan. Stop if the light stays on after its off message. Check both lights at stop and power off the scanner if needed. For a continuation, start on a previously scanned textured corner. Only views that align to the earlier pass can be merged. See [Room sweep tests](e184.md).
 

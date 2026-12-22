@@ -298,6 +298,7 @@ impl Review {
                         "{:.0}% colored",
                         count as f32 * 100. / colors.len().max(1) as f32
                     );
+                    self.lifted = Some(brighten(&colors));
                     self.colors = Some(colors);
                 }
                 Err(e) => {
@@ -355,7 +356,7 @@ impl Review {
         {
             let mut on = self.lifted.is_some();
             if ui
-                .checkbox(&mut on, "Lift shadows")
+                .checkbox(&mut on, "Auto brightness")
                 .on_hover_text("Brighten the display without changing the recorded colors.")
                 .changed()
             {
@@ -366,6 +367,49 @@ impl Review {
             ui.small(&self.message).on_hover_text(hint);
         }
     }
+}
+
+#[test]
+#[ignore = "Private mesh with cached RGB. Read only."]
+fn verify_auto_brightness() -> Result<()> {
+    let path = PathBuf::from(std::env::var_os("DEPTHLAB_ROOM_OUTPUT").unwrap());
+    let key = crate::checkpoint::digest(&path, || Ok(()))?;
+    let raw = Arc::new(
+        cache(&path, crate::fair::read_viewer(&path)?.vertices.len(), &key)
+            .ok_or("no RGB cache")?,
+    );
+    let display = brighten(&raw);
+    let median = |colors: &Colors| {
+        let mut y = colors
+            .iter()
+            .filter(|c| c[3] > 0)
+            .map(|c| (77 * c[0] as usize + 150 * c[1] as usize + 29 * c[2] as usize + 128) >> 8)
+            .collect::<Vec<_>>();
+        let k = y.len() / 2;
+        *y.select_nth_unstable(k).1
+    };
+    println!("Vertex luma {} -> {}", median(&raw), median(&display));
+    assert!(median(&display) >= median(&raw));
+    if let Some(folder) = std::env::var_os("DEPTHLAB_ROOM_COMPARISON") {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let model = crate::depth::model(&root)?;
+        let up = crate::room::finish::metadata::Data::read(&path, raw.len())
+            .and_then(|data| data.up)
+            .ok_or("missing gravity")?;
+        let mut scene = crate::scan::render(crate::fair::read_viewer(&path)?);
+        scene.instant_rgb(raw.clone(), model.view(Pose::identity()));
+        scene.set_up(Some(up.into()));
+        for (name, auto) in [("original.png", false), ("adjusted.png", true)] {
+            scene.show_bright_rgb(auto);
+            crate::depth::save_image(&mut scene, &Path::new(&folder).join(name))?;
+        }
+    }
+    assert!(
+        raw.iter()
+            .zip(display.iter())
+            .all(|(a, b)| a[3] == b[3] && (a[3] != 0 || a == b))
+    );
+    Ok(())
 }
 
 /// Same review operation for offline checks without starting a viewer.

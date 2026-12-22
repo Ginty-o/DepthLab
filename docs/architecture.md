@@ -430,3 +430,7 @@ The Room USB verifier now retains a reduced image of the latest absolute color p
 ## E184 / Room tracking through a turn
 
 The USB response watch tracks confirmed camera samples and requests white shutdown through a callback. Live capture owns the device, acknowledgement and UI flags. Registration selects the held-out depth test by fit type. The recording format is unchanged. See [E184](e184.md).
+
+## E185 / Room illumination and gravity
+
+The bounded motion buffer now carries all six channels. Room pairs quiet acceleration windows with poses to level the cameras and orbit basis. The RGB transfer curve runs on display copies. The optical watch only reports status, with separate frame freshness and brightness checks after verified Room startup. See [E185](e185.md).

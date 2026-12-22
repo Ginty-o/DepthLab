@@ -20,27 +20,83 @@ pub(super) fn data(packet: &[u8]) -> Option<&[u8]> {
     packet.get(64..64 + W * H * 3 / 2)
 }
 
-/// Display only. Preserve the camera bytes and the unknown-color sentinel.
-pub fn brighten(colors: &Colors) -> Colors {
-    let lut: [u8; 256] = std::array::from_fn(|v| (255. * (v as f32 / 255.).sqrt()).round() as u8);
-    Arc::new(
-        colors
-            .iter()
-            .map(|&c| {
-                if c[3] == 0 {
-                    c
-                } else {
-                    [
-                        lut[c[0] as usize],
-                        lut[c[1] as usize],
-                        lut[c[2] as usize],
-                        255,
-                    ]
-                }
-            })
-            .collect(),
-    )
+// Set the 65th percentile near mid-gray with a soft highlight shoulder.
+// Cap shadow gain in very dark frames to limit sensor noise. Never change
+// the actual NV12, tracking inputs, histogram, or saved vertex colors.
+fn curve(colors: impl Iterator<Item = [u8; 4]>) -> [u8; 256] {
+    let mut hist = [0usize; 256];
+    let mut n = 0;
+    for [r, g, b, alpha] in colors {
+        if alpha != 0 {
+            hist[(77 * r as usize + 150 * g as usize + 29 * b as usize + 128) >> 8] += 1;
+            n += 1;
+        }
+    }
+    let mut sum = 0;
+    let y = hist
+        .iter()
+        .position(|h| {
+            sum += h;
+            sum * 100 >= 65 * n
+        })
+        .unwrap_or(255)
+        .max(1) as f32;
+    let gain = if n == 0 {
+        1.
+    } else {
+        (135. * (255. - y) / (120. * y)).clamp(1., 6.)
+    };
+    std::array::from_fn(|i| {
+        let v = i as f32;
+        (255. * gain * v / (255. + (gain - 1.) * v)).round() as u8
+    })
 }
+fn apply(lut: &[u8; 256], mut c: [u8; 4]) -> [u8; 4] {
+    if c[3] != 0 {
+        for v in &mut c[..3] {
+            *v = lut[*v as usize];
+        }
+    }
+    c
+}
+pub fn brighten(colors: &Colors) -> Colors {
+    let lut = curve(colors.iter().copied());
+    if lut[32] == 32 && lut[128] == 128 {
+        return colors.clone();
+    }
+    Arc::new(colors.iter().map(|&c| apply(&lut, c)).collect())
+}
+pub fn brighten_camera(image: &mut ColorImage) {
+    let lut = curve(image.pixels.iter().map(Color32::to_array));
+    for c in &mut image.pixels {
+        *c = pixel(apply(&lut, c.to_array()));
+    }
+}
+
+#[test]
+fn auto_brightness_is_display_only_and_preserves_endpoints() {
+    let raw = Arc::new(vec![
+        [30, 30, 30, 255],
+        UNKNOWN,
+        [40, 40, 40, 255],
+        [255; 4],
+        [30, 30, 30, 255],
+    ]);
+    let shown = brighten(&raw);
+    assert_eq!(shown[1], UNKNOWN);
+    assert_eq!(shown[3], [255; 4]);
+    assert_eq!(raw[0][0], 30);
+    assert!(shown[0][0] > 100 && shown[2][0] > shown[0][0]);
+    let ramp = curve(raw.iter().copied());
+    assert_eq!(ramp[0], 0);
+    assert!(ramp.windows(2).all(|x| x[0] <= x[1]));
+    let bright = Arc::new(vec![[160, 180, 210, 255]; 5]);
+    assert_eq!(brighten(&bright), bright);
+    let mut image = ColorImage::filled([2, 2], Color32::from_gray(30));
+    brighten_camera(&mut image);
+    assert_eq!(image.pixels[0], pixel(shown[0]));
+}
+
 pub fn pixel(c: [u8; 4]) -> Color32 {
     Color32::from_rgb(c[0], c[1], c[2])
 }
@@ -151,7 +207,9 @@ fn compatible_views_blend_but_dark_and_foreground_do_not() {
     assert_eq!(total, 10000);
 }
 
-type Depth = (u32, Vec<Point>, Arc<Model>);
+type Up = Option<[f32; 3]>;
+type Depth = (u32, Vec<Point>, Arc<Model>, Up);
+type ColoredFrame = (Vec<Point>, Colors, View, Up);
 type Pair = (Depth, Vec<u8>);
 /// Latest-only preview. USB and depth workers can deliver in either order.
 /// No stale frame carry or unbounded queue when either stream stalls.
@@ -187,11 +245,11 @@ impl Stream {
             self.images.push_back((t, bytes.to_vec()));
         }
     }
-    pub fn depth(&mut self, t: u32, points: &[Point], model: &Arc<Model>) {
+    pub fn depth(&mut self, t: u32, points: &[Point], model: &Arc<Model>, up: Up) {
         if !self.enabled || points.is_empty() {
             return;
         }
-        let depth = || (t, points.to_vec(), model.clone());
+        let depth = || (t, points.to_vec(), model.clone(), up);
         if let Some(i) = self.images.iter().position(|f| delta(t, f.0) < MAX_DT) {
             self.pair = Some((depth(), self.images.remove(i).unwrap().1));
         } else {
@@ -201,12 +259,12 @@ impl Stream {
             self.depths.push_back(depth());
         }
     }
-    pub fn take(&mut self) -> Option<impl FnOnce() -> (Vec<Point>, Colors, View) + use<>> {
-        let ((_, points, m), bytes) = self.pair.take()?;
+    pub fn take(&mut self) -> Option<impl FnOnce() -> ColoredFrame + use<>> {
+        let ((_, points, m, up), bytes) = self.pair.take()?;
         Some(move || {
             let mut paint = Paint::new(points.len());
             paint.add(&m, &m.view(Pose::identity()), &bytes, |i| points[i].xyz);
-            (points, Arc::new(paint.colors), m.view(Pose::identity()))
+            (points, Arc::new(paint.colors), m.view(Pose::identity()), up)
         })
     }
 }
@@ -248,20 +306,20 @@ fn instant_color_works_in_both_orders_and_does_not_show_occluded_points() {
         let mut s = Stream::default();
         s.enable(true);
         if reverse {
-            s.depth(200, &points, &model);
+            s.depth(200, &points, &model, None);
         }
         s.camera(240, &packet);
         if !reverse {
-            s.depth(200, &points, &model);
+            s.depth(200, &points, &model, None);
         }
-        let (p, colors, _) = s.take().unwrap()();
+        let (p, colors, _, _) = s.take().unwrap()();
         assert_eq!(p[0].xyz, points[0].xyz);
         assert_eq!(
             colors.as_slice(),
             &[[128, 128, 128, 255], UNKNOWN, UNKNOWN, UNKNOWN]
         );
         assert!(s.take().is_none());
-        s.depth(5040, &points, &model);
+        s.depth(5040, &points, &model, None);
         s.camera(5200, &packet);
         assert!(s.take().is_none());
         s.enable(false);

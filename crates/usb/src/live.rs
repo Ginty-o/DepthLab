@@ -662,18 +662,9 @@ fn run(
         {
             let c = depth.unwrap();
             let current = stream.as_mut().unwrap();
-            let was_ambient = watch.ambient_color();
-            let check = watch.update(t.elapsed().saturating_sub(start), current, ambient, || {
-                white.end()
-            });
-            if !was_ambient && watch.ambient_color() {
-                c.fill_ack
-                    .store(false, std::sync::atomic::Ordering::Release);
-                println!(
-                    "Room white fill off acknowledged at pair {}. Continuing with monitored IR and ambient color.",
-                    current.pairs()
-                );
-            }
+            let check = watch.update(t.elapsed().saturating_sub(start), current, ambient);
+            c.room_weak
+                .store(watch.weak(), std::sync::atomic::Ordering::Release);
             if watch.verified() {
                 c.optical_response
                     .store(true, std::sync::atomic::Ordering::Release);

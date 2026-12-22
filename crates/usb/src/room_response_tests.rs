@@ -417,7 +417,7 @@ use super::super::watch::Watch;
 use std::time::Duration;
 
 #[test]
-fn room_may_retire_fill_only_with_fresh_stereo_color_and_ack() {
+fn verified_room_warns_for_darkness_but_requires_both_streams() {
     let dark = vec![1; PIXELS];
     let lit = pattern();
     let ms = Duration::from_millis;
@@ -426,36 +426,28 @@ fn room_may_retire_fill_only_with_fresh_stereo_color_and_ack() {
     s.mark_onset();
     w.start(2);
     pairs(&mut s, 15, [&lit; 2]);
-    w.update(ms(500), &mut s, 38., || unreachable!()).unwrap();
-    assert!(w.verified() && !w.ambient_color());
-    assert!(w.update(ms(2001), &mut s, 38., || unreachable!()).is_err());
+    w.update(ms(500), &mut s, 38.).unwrap();
+    assert!(w.verified() && !w.weak());
+    assert!(w.update(ms(2001), &mut s, 38.).is_err());
     s.channels[2].count = 4;
     s.channels[2].mean = 24.;
     // New RGB with an old IR window cannot keep the scanner running.
-    assert!(w.update(ms(2001), &mut s, 38., || unreachable!()).is_err());
+    assert!(w.update(ms(2001), &mut s, 38.).is_err());
     pairs(&mut s, 24, [&lit; 2]);
-    // Without Room evidence the original stop still applies.
     let room = s.room.take();
-    assert!(w.update(ms(2001), &mut s, 38., || unreachable!()).is_err());
+    assert!(w.update(ms(2001), &mut s, 38.).is_err());
     s.room = room;
-    assert!(
-        w.update(ms(2001), &mut s, 38., || Err("no ack".into()))
-            .is_err()
-    );
-    assert!(!w.ambient_color());
-    w.update(ms(2001), &mut s, 38., || Ok(())).unwrap();
-    assert!(w.ambient_color());
-    pairs(&mut s, 25, [&lit; 2]);
+    w.update(ms(2001), &mut s, 38.).unwrap();
+    assert!(w.weak());
+    pairs(&mut s, 25, [&dark; 2]);
     s.channels[2].count = 5;
-    w.update(ms(2700), &mut s, 38., || unreachable!()).unwrap();
-    assert!(w.update(ms(4201), &mut s, 38., || unreachable!()).is_err());
-    pairs(&mut s, 8, [&dark, &lit]);
-    s.channels[2].count = 6;
-    assert!(w.update(ms(4202), &mut s, 38., || unreachable!()).is_err());
+    w.update(ms(2700), &mut s, 38.).unwrap();
+    pairs(&mut s, 40, [&dark; 2]);
+    assert!(w.update(ms(4201), &mut s, 38.).is_err());
 }
 
 #[test]
-fn room_ambient_color_survives_rolling_windows_and_ends_dark() {
+fn room_warns_and_recovers_across_rolling_windows_and_ends_dark() {
     let dark = vec![1; PIXELS];
     let lit = pattern();
     let mut s = start(&dark);
@@ -463,27 +455,46 @@ fn room_ambient_color_survives_rolling_windows_and_ends_dark() {
     let mut w = Watch::default();
     w.start(2);
     pairs(&mut s, 15, [&lit; 2]);
-    w.update(Duration::from_millis(375), &mut s, 38., || unreachable!())
-        .unwrap();
-    let mut off = 0;
+    w.update(Duration::from_millis(375), &mut s, 38.).unwrap();
     let levels = means([&lit; 2]);
     for i in 1..=2430 {
-        repeated_pairs(&mut s, 1, [&lit; 2], levels);
+        if i < 1000 {
+            repeated_pairs(&mut s, 1, [&dark; 2], [1.; 2]);
+        } else {
+            repeated_pairs(&mut s, 1, [&lit; 2], levels);
+        }
         if i % 27 == 0 {
             s.channels[2].count += 1;
-            // Brighter frames after fallback cannot re-arm white fill.
             s.channels[2].mean = if i < 270 { 24. } else { 69. };
         }
-        w.update(Duration::from_millis(375 + i * 25), &mut s, 38., || {
-            off += 1;
-            Ok(())
-        })
-        .unwrap();
+        w.update(Duration::from_millis(375 + i * 25), &mut s, 38.)
+            .unwrap();
+        if i == 900 {
+            assert!(w.weak());
+        }
     }
-    assert_eq!(off, 1);
-    assert!(w.ambient_color());
+    assert!(!w.weak());
     let stop = s.pairs() as usize;
     pairs(&mut s, 44, [&dark; 2]);
+    s.finish_paused(stop).unwrap();
+}
+
+#[test]
+fn verified_room_ends_in_a_dim_view_and_still_checks_both_eyes() {
+    let dark = vec![1; PIXELS];
+    let lit = pattern();
+    let mut s = start(&dark);
+    s.mark_onset();
+    let mut w = Watch::default();
+    w.start(2);
+    pairs(&mut s, 15, [&lit; 2]);
+    w.update(Duration::from_millis(375), &mut s, 38.).unwrap();
+    assert!(w.verified());
+    pairs(&mut s, 150, [&dark; 2]);
+    let stop = s.pairs() as usize;
+    pairs(&mut s, 44, [&lit, &dark]);
+    assert!(s.finish_paused(stop).is_err());
+    pairs(&mut s, 15, [&dark; 2]);
     s.finish_paused(stop).unwrap();
 }
 
@@ -497,19 +508,19 @@ fn no_room_fallback_during_startup_or_after_a_stale_frame() {
     pairs(&mut s, 15, [&lit; 2]);
     let mut w = Watch::default();
     w.start(2);
-    assert!(w.update(ms(1051), &mut s, 58., || unreachable!()).is_err());
+    assert!(w.update(ms(1051), &mut s, 58.).is_err());
     assert!(!w.verified());
     w.start(2);
-    w.update(ms(500), &mut s, 38., || unreachable!()).unwrap();
+    w.update(ms(500), &mut s, 38.).unwrap();
     s.channels[2].count = 4;
     s.channels[2].mean = 24.;
-    w.update(ms(810), &mut s, 38., || unreachable!()).unwrap();
+    w.update(ms(810), &mut s, 38.).unwrap();
     pairs(&mut s, 24, [&lit; 2]);
-    assert!(w.update(ms(2001), &mut s, 38., || unreachable!()).is_err());
+    assert!(w.update(ms(2311), &mut s, 38.).is_err());
 }
 
 #[test]
-#[ignore = "private E184 Room sweeps, simulated white shutdown only"]
+#[ignore = "private E184 Room sweeps, offline only"]
 fn room_sweep_response() -> Result<()> {
     for (k, expected) in [(1, 610), (2, 443)] {
         let path = std::env::var_os(format!("DEPTHLAB_ROOM_SWEEP_{k}")).unwrap();
@@ -518,7 +529,6 @@ fn room_sweep_response() -> Result<()> {
         s.enable_room_response();
         let mut start = None;
         let mut w = Watch::default();
-        let mut off = 0;
         let mut end = 0;
         let report = session::parallel_take(
             File::open(path)?,
@@ -536,10 +546,7 @@ fn room_sweep_response() -> Result<()> {
                     s.mark_onset();
                 }
                 if let Some((t, ambient)) = start {
-                    w.update(Duration::from_micros(us - t), &mut s, ambient, || {
-                        off += 1;
-                        Ok(())
-                    })?;
+                    w.update(Duration::from_micros(us - t), &mut s, ambient)?;
                 }
                 Ok(())
             },
@@ -547,24 +554,77 @@ fn room_sweep_response() -> Result<()> {
         )?;
         assert!(report.interrupted && report.verify().is_err());
         assert_eq!(report.frames[1], expected);
-        assert!(w.verified() && !w.ambient_color() && off == 0);
-        // The final saved packet precedes the host timer by a few ms.
+        assert!(w.verified());
         let (t, ambient) = start.unwrap();
-        w.update(
-            Duration::from_micros(end - t + 30000),
-            &mut s,
-            ambient,
-            || {
-                off += 1;
-                Ok(())
-            },
-        )?;
-        println!(
-            "session {k} white shutdowns {off} {}",
-            s.response_details(ambient)
-        );
-        assert!(w.ambient_color() && off == 1);
+        w.update(Duration::from_micros(end - t + 30000), &mut s, ambient)?;
+        assert!(w.weak());
         assert!(s.finish_paused(expected as usize).is_err());
     }
+    Ok(())
+}
+
+#[test]
+#[ignore = "Private E185 Room take. Replay image evidence and timer without USB."]
+fn room_weak_return_sweep() -> Result<()> {
+    let path = std::env::var_os("DEPTHLAB_ROOM_WEAK").unwrap();
+    let limit = session::inspect(File::open(&path)?)?.0;
+    let mut s = Stream::continuous_fill();
+    s.enable_room_response();
+    let mut w = Watch::default();
+    let mut start = None;
+    let mut seen = 0;
+    let mut end = 0;
+    let mut last = 0;
+    let mut gap = 0;
+    let mut peak = 0;
+    let mut hits = 0;
+    let mut count = 0;
+    let report = session::parallel_take(
+        File::open(path)?,
+        Some(limit),
+        |us, e| {
+            let Event::Usb(f) = e else { return Ok(()) };
+            for c in f.packet.chunks(123457) {
+                s.push(c)?;
+            }
+            let (n, y) = s.texture_stats();
+            end = us;
+            if count != s.pairs() {
+                count = s.pairs();
+                hits += usize::from(s.room.as_ref().unwrap().evidence.last() == Some(&true));
+            }
+            if seen != n {
+                if last != 0 {
+                    peak = peak.max(us - last);
+                }
+                seen = n;
+                last = us;
+            }
+            if start.is_none() && count >= 33 && n >= 2 {
+                s.mark_onset();
+                w.start(n);
+                start = Some((us, y));
+            }
+            if let Some((t, ambient)) = start {
+                w.update(Duration::from_micros(us - t), &mut s, ambient)?;
+                if s.room.as_ref().unwrap().recent() {
+                    gap = us;
+                }
+            }
+            Ok(())
+        },
+        |_| Ok(()),
+    )?;
+    println!(
+        "color age {} / stereo age {} / peak color gap {peak} / positive pairs {hits} / {report:?}",
+        end - last,
+        end - gap
+    );
+    assert_eq!(report.frames[1], 4479);
+    assert!(count.abs_diff(4479) <= 1);
+    let (t, ambient) = start.unwrap();
+    w.update(Duration::from_micros(end - t + 30000), &mut s, ambient)?;
+    assert!(w.verified() && w.weak());
+    assert!(report.interrupted);
     Ok(())
 }

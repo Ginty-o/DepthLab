@@ -33,6 +33,7 @@ impl Geometry {
 }
 #[derive(Clone)]
 pub struct View {
+    basis: Rotation3<f32>,
     center: V,
     span: f32,
     pan: Vec2,
@@ -53,6 +54,9 @@ impl View {
         (m, rot)
     }
     fn rotation(&self) -> Rotation3<f32> {
+        self.orbit_rotation() * self.basis
+    }
+    fn orbit_rotation(&self) -> Rotation3<f32> {
         Rotation3::from_axis_angle(&V::x_axis(), self.pitch)
             * Rotation3::from_axis_angle(&V::y_axis(), self.yaw)
     }
@@ -64,7 +68,7 @@ impl View {
         self.zoom = 1.;
     }
     fn orientation(&self) -> &'static str {
-        let direction = self.rotation().inverse() * (-V::z());
+        let direction = self.orbit_rotation().inverse() * (-V::z());
         if direction.y.abs() > 0.9999 {
             return if direction.y > 0. {
                 "Top view"
@@ -109,6 +113,7 @@ enum Tool {
     Section,
 }
 pub struct Bench {
+    leveled: Option<bool>,
     room: crate::room::plan::Review,
     rgb: crate::tint::Review,
     pub view: View,
@@ -157,6 +162,7 @@ impl Bench {
             faces: scene.faces.iter().map(|f| f.map(|k| k as u32)).collect(),
         });
         let home = View {
+            basis: Rotation3::identity(),
             center: (min + max) * 0.5,
             span: (max.x - min.x).max((max.y - min.y) * 1.45).max(0.01),
             pan: Vec2::ZERO,
@@ -171,6 +177,7 @@ impl Bench {
         Self {
             // The live cloud uses percentiles to suppress outliers. Finished
             // geometry must open with all of its extremities visible.
+            leveled: None,
             level: home.center.z,
             view: home,
             history: t::History::new(g.faces.len()),
@@ -344,6 +351,15 @@ impl Bench {
                 self.view.yaw = 0.;
                 self.view.pitch = 0.;
                 self.view.fit(self.min, self.max);
+            }
+            if let Some(up)=self.room.up(path,&self.g){
+                let mut enabled=self.leveled.unwrap_or(true);
+                let changed=ui.checkbox(&mut enabled,"Gravity").on_hover_text("Keep the room upright using the recorded IMU. Measurements and XYZ sections stay in scanner coordinates.").changed();
+                if self.leveled.is_none() || changed{
+                    self.leveled=Some(enabled);
+                    self.view.basis=if enabled{crate::room::level::basis(up)}else{Rotation3::identity()};
+                    self.view.fit(self.min,self.max);
+                }
             }
             self.room.buttons(ui,path,&self.g,self.history.states.contains(&REMOVED));
             if self.room.open {
@@ -605,7 +621,7 @@ impl Bench {
                 cut,
             },
         );
-        if let Some((pitch, yaw)) = super::view_cube::draw(ui, r, rotation) {
+        if let Some((pitch, yaw)) = super::view_cube::draw(ui, r, self.view.orbit_rotation()) {
             self.drag = Default::default();
             self.view.pitch = pitch;
             self.view.yaw = yaw;
@@ -703,6 +719,7 @@ impl Bench {
 fn orbit_and_zoom_keep_picks_under_the_cursor() {
     let rect = Rect::from_min_size(pos2(19., 5.), vec2(900., 500.));
     let mut view = View {
+        basis: Rotation3::identity(),
         center: V::zeros(),
         span: 4.,
         pan: vec2(9., -4.),
@@ -723,6 +740,7 @@ fn orbit_and_zoom_keep_picks_under_the_cursor() {
 fn native_orientation_and_orbit_follow_the_pointer() {
     let r = Rect::from_min_size(Pos2::ZERO, vec2(800., 600.));
     let mut view = View {
+        basis: Rotation3::identity(),
         center: V::zeros(),
         span: 4.,
         pan: Vec2::ZERO,
@@ -745,6 +763,7 @@ fn native_orientation_and_orbit_follow_the_pointer() {
 #[test]
 fn fit_keeps_top_and_side_extents_visible() {
     let mut view = View {
+        basis: Rotation3::identity(),
         center: V::zeros(),
         span: 1.,
         pan: Vec2::ZERO,

@@ -83,6 +83,7 @@ impl Reference {
 
 #[derive(Default)]
 pub(super) struct Room {
+    pub(super) verified: bool,
     pub(super) color: color::Color,
     ambient: Vec<[Reference; 2]>,
     required: [f64; 2],

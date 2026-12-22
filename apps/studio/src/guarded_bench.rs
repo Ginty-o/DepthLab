@@ -64,7 +64,7 @@ fn paced_guarded_scan() -> Result<()> {
         limit,
         |_, event| {
             match event {
-                Event::Motion(m) => c.push_motion(m.ticks, [m.axes[3], m.axes[4], m.axes[5]]),
+                Event::Motion(m) => c.push_imu(m.ticks, m.axes),
                 Event::Usb(f) => {
                     if f.channel == 2 {
                         monitor.color(f.ticks, f.packet);

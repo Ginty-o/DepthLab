@@ -28,6 +28,13 @@ pub struct Review {
     bad: bool,
 }
 impl Review {
+    pub fn up(&mut self, path: &Path, g: &Geometry) -> Option<V> {
+        if self.data.is_none() && !self.bad && path.with_extension("room").is_file() {
+            self.data = Data::read(path, g.vertices.len());
+            self.bad = self.data.is_none();
+        }
+        self.data.as_ref()?.up
+    }
     pub fn buttons(&mut self, ui: &mut Ui, path: &Path, g: &Geometry, trimmed: bool) {
         if !path.with_extension("room").is_file() {
             return;

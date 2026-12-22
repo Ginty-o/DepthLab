@@ -99,12 +99,14 @@ impl Camera {
         pan: [f32; 2],
         scale: f32,
         angles: [f32; 2],
+        basis: nalgebra::Rotation3<f32>,
     ) -> Self {
         let [w, h] = size;
         let [yaw, pitch] = angles;
         let rotation = (nalgebra::Rotation3::from_axis_angle(&V::x_axis(), pitch)
-            * nalgebra::Rotation3::from_axis_angle(&V::y_axis(), yaw))
-        .into_inner();
+            * nalgebra::Rotation3::from_axis_angle(&V::y_axis(), yaw)
+            * basis)
+            .into_inner();
         let mut projection = Matrix4::identity();
         projection[(0, 0)] = -2. * scale / w;
         projection[(1, 1)] = 2. * scale / h;
@@ -153,6 +155,23 @@ fn camera_matches_cpu_pixel_center_and_depth() {
     let near = pixel(Vector4::new(10., 10., 220., 1.));
     assert!((center[0] - 784.).abs() < 0.001 && (center[1] - 600.).abs() < 0.001);
     assert!(near[0] < center[0] && near[1] < center[1] && near[2] < center[2]);
-    let orbit = Camera::orbit([10., 0., 220.], [800., 600.], [0., 0.], 2., [0., 0.]);
+    let orbit = Camera::orbit(
+        [10., 0., 220.],
+        [800., 600.],
+        [0., 0.],
+        2.,
+        [0., 0.],
+        nalgebra::Rotation3::identity(),
+    );
     assert!((orbit.matrix * Vector4::new(10., 0., 220., 1.) - Vector4::w()).norm() < 1e-5);
+    let leveled = Camera::orbit(
+        [10., 0., 220.],
+        [800., 600.],
+        [0., 0.],
+        2.,
+        [0., 0.],
+        crate::room::level::basis(V::x()),
+    );
+    let up = leveled.matrix * Vector4::new(22., 0., 220., 1.);
+    assert!(up.x.abs() < 1e-6 && up.y > 0. && up.z.abs() < 1e-6);
 }

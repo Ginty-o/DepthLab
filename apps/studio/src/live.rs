@@ -176,6 +176,7 @@ struct Stats {
     preview: Option<Arc<super::project::PreviewState>>,
     dense_preview: bool,
     room: bool,
+    room_up: Option<[f32; 3]>,
     range_hint: Option<(Instant, usize, Option<f32>)>,
     keep_preview: bool,
     timed_seconds: Option<u32>,
@@ -360,6 +361,7 @@ fn process(
     ready.send(())?;
     let blackout = stats.lock().unwrap().blackout.clone();
     let mut zero = super::zero::Zero::default();
+    let mut gravity = super::room::level::Level::default();
     let mut previous = None;
     let mut first = None;
     let mut stable = 0;
@@ -799,9 +801,14 @@ fn process(
                 backlogged || at.elapsed() > Duration::from_millis(50),
             );
         }
+        if room && !gravity.locked() {
+            gravity.observe(tick, pose, &control.recent_imu());
+        }
         let hint = wide.as_ref().map(|points| super::room::aiming(&m, points));
         let ms = at.elapsed().as_secs_f32() * 1000.;
         let mut s = stats.lock().unwrap();
+        s.room_up = gravity.world(&m);
+        let eye_up = gravity.eye(&m, pose);
         // Hold the last accepted camera on loss instead of jumping back to the origin.
         if pose.is_some() || preview || !track || (lit && s.view.is_none()) {
             s.view = Some(m.view(pose.unwrap_or_else(depthlab_stereo::tracking::Pose::identity)));
@@ -810,13 +817,13 @@ fn process(
             if let Some((points, (count, center))) = wide.zip(hint) {
                 s.range_hint = Some((at, count, center));
                 if !backlogged {
-                    s.rgb.depth(tick, &points, &m);
+                    s.rgb.depth(tick, &points, &m, eye_up);
                 }
                 if !points.is_empty() && (preview || tracker.accepted == 0) {
                     s.latest = Some(points);
                 }
             } else if !extended && !backlogged && median > 0. {
-                s.rgb.depth(tick, &pts, &m);
+                s.rgb.depth(tick, &pts, &m, eye_up);
             }
         }
         if lit && track {
@@ -1154,7 +1161,7 @@ fn run(
                         match e {
                             Event::Usb(f) => accept(f),
                             Event::Motion(m) => {
-                                c.push_motion(m.ticks, [m.axes[3], m.axes[4], m.axes[5]]);
+                                c.push_imu(m.ticks, m.axes);
                                 Ok(())
                             }
                             Event::Jpeg { .. } => Err("native USB only".into()),
@@ -1333,7 +1340,7 @@ fn room_preview_replay() {
         let (_, n, z) = s.range_hint.expect("live range sample");
         println!("Most recent preview {n} distant points, center {z:?}");
     }
-    let (points, colors, _) = s.rgb.take().expect("paired view")();
+    let (points, colors, _, _) = s.rgb.take().expect("paired view")();
     let seen = colors.iter().filter(|c| c[3] != 0).count();
     println!("Room live RGB {seen}/{}", points.len());
     assert!(seen > 0);
@@ -1743,6 +1750,8 @@ pub struct Options {
 pub struct Live {
     rgb: bool,
     lift: bool,
+    leveled: bool,
+    rgb_up: Option<[f32; 3]>,
     rgb_cloud: Option<super::viewport::Scene>,
     rgb_last: Option<Instant>,
 
@@ -2217,7 +2226,9 @@ impl Live {
         Self {
             use_fused: true,
             rgb: false,
-            lift: false,
+            lift: true,
+            leveled: true,
+            rgb_up: None,
             rgb_cloud: None,
             rgb_last: None,
 
@@ -2366,11 +2377,11 @@ impl Live {
                     ui.colored_label(super::MUTED, "Scan or Space to stop");
                     if self.control.room_response.load(Acquire)
                         && self.control.optical_response.load(Acquire)
-                        && !self.control.fill_ack.load(Acquire)
+                        && self.control.room_weak.load(Acquire)
                     {
                         ui.colored_label(
                             Color32::YELLOW,
-                            "IR depth active. White fill off, using room light for color.",
+                            "Weak light return. Move closer or aim at a corner.",
                         );
                     }
                     if let Some((ack, request, _)) = self.control.exposure.status() {
@@ -2552,7 +2563,7 @@ impl Live {
             self.detail_info = super::detail::Info::load(&self.dest.with_extension("detail"));
             self.showing_detail = true;
         }
-        let (feed, track, camera, building, view) = {
+        let (feed, track, camera, building, view, up) = {
             let mut s = self.stats.lock().unwrap();
             (
                 s.fusion.clone(),
@@ -2560,6 +2571,7 @@ impl Live {
                 s.camera.take(),
                 s.building,
                 s.view,
+                s.room_up,
             )
         };
         if let Some(img) = camera {
@@ -2659,13 +2671,16 @@ impl Live {
                         self.rgb_cloud=None;
                     }
                 });
+                ui.checkbox(&mut self.lift,"Auto brightness").on_hover_text("Brighten the color camera and RGB depth for display. Histograms show original values.");
                 if self.rgb{
-                    ui.checkbox(&mut self.lift,"Lift shadows").on_hover_text("Brighten new RGB frames for display only");
                     if self.rgb_last.is_none(){ui.small("Waiting for matching RGB and depth. Showing map.");}
                     else if self.rgb_last.is_some_and(|t|t.elapsed()>Duration::from_millis(1000)){ui.colored_label(Color32::YELLOW,"Last RGB frame held");}
                     else {ui.small("Current frame only. Gray outside camera coverage.");}
                 }
                 let (room,far,hint) = {let s=self.stats.lock().unwrap(); (s.room,s.far,s.range_hint)};
+                if room {
+                    ui.add_enabled(up.is_some(),Checkbox::new(&mut self.leveled,"Gravity")).on_hover_text("Level the map and RGB depth using the scanner IMU.").on_disabled_hover_text("Hold steady briefly while tracking to establish vertical.");
+                }
                 if room && far==super::room::EXTENDED {
                     ui.colored_label(super::MINT,"Room  /  20 m trial");
                     if let Some((_,n,center))=hint.filter(|(at,_,_)|at.elapsed()<Duration::from_secs(1)) {
@@ -2683,7 +2698,7 @@ impl Live {
                 let mut s = self.stats.lock().unwrap();
                 (std::mem::take(&mut s.sensor_frames), s.far)
             };
-            self.sensors.update(ui.ctx(), samples);
+            self.sensors.update(ui.ctx(), samples, self.lift);
             self.sensors.ui(ui, z, far);
             ui.separator();}
             if track.locked>0||self.inset.is_some(){
@@ -2800,8 +2815,8 @@ impl Live {
         if self.rgb{
             let pair=self.stats.lock().unwrap().rgb.take();
             if let Some(sample)=pair{
-                let (points,colors,eye)=sample();
-                let colors=if self.lift{crate::tint::brighten(&colors)}else{colors};
+                let (points,colors,eye,local_up)=sample();
+                self.rgb_up=local_up;
                 if let Some(cloud)=&mut self.rgb_cloud{cloud.replace(points)}
                 else{self.rgb_cloud=Some(super::viewport::Scene::new(points));}
                 self.rgb_cloud.as_mut().unwrap().instant_rgb(colors,eye);
@@ -2816,6 +2831,10 @@ impl Live {
         } else {
             &mut self.scene
         } {
+            if instant {scene.show_bright_rgb(self.lift);}
+            if !final_mesh{
+                scene.set_up(if !self.leveled{None}else if instant{self.rgb_up}else{up});
+            }
             if !final_mesh && !instant && let Some(v) = view {
                 scene.scanner_view(v);
             }

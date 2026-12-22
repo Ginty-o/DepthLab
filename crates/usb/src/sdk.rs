@@ -221,15 +221,37 @@ impl DepthMode {
         }
     }
 }
-type GyroSample = (u32, [i16; 3]);
+#[cfg(all(test, windows))]
+#[test]
+fn live_motion_keeps_acceleration_and_gyro_in_session_order() {
+    let c = DepthControl::default();
+    let mut packet = [0_u8; 228];
+    packet[..3].copy_from_slice(&[61, 64, 6]);
+    packet[11] = 164;
+    packet[56..68].copy_from_slice(&[254, 1, 254, 1, 254, 1, 254, 1, 4, 61, 160, 0]);
+    packet[68..72].copy_from_slice(&[2, 1, 4, 3]);
+    for (v, p) in [-110i16, 20, -16384, 106, 7, -34]
+        .into_iter()
+        .zip(packet[72..84].chunks_exact_mut(2))
+    {
+        p.copy_from_slice(&v.to_le_bytes());
+    }
+    c.motion_block(&packet);
+    assert_eq!(
+        c.recent_imu()[0],
+        (0x01020304, [-110, 20, -16384, 106, 7, -34])
+    );
+    assert_eq!(c.recent_motion()[0], (0x01020304, [106, 7, -34]));
+}
+type ImuSample = (u32, [i16; 6]);
 // 1.6 s at 800 Hz covers the 32-pair queue plus preroll. A reader copying
 // history must never prevent a concurrent USB callback from enqueueing.
 const MOTION_HISTORY: usize = 1280;
 struct MotionBuffer {
-    send: std::sync::mpsc::SyncSender<GyroSample>,
+    send: std::sync::mpsc::SyncSender<ImuSample>,
     state: std::sync::Mutex<(
-        std::sync::mpsc::Receiver<GyroSample>,
-        std::collections::VecDeque<GyroSample>,
+        std::sync::mpsc::Receiver<ImuSample>,
+        std::collections::VecDeque<ImuSample>,
     )>,
     dropped: std::sync::atomic::AtomicBool,
 }
@@ -265,8 +287,9 @@ fn gyro_history_survives_lag_and_rejects_overflow() {
         c.push_motion(i as u32, [0; 3]);
     }
     assert!(c.recent_motion().is_empty());
-    c.push_motion(4100, [0; 3]);
-    assert_eq!(c.recent_motion().len(), 1);
+    c.push_imu(4100, [1, 2, 3, 4, 5, 6]);
+    assert_eq!(c.recent_motion(), vec![(4100, [4, 5, 6])]);
+    assert_eq!(c.recent_imu(), vec![(4100, [1, 2, 3, 4, 5, 6])]);
 }
 #[derive(Default)]
 pub struct DepthControl {
@@ -290,6 +313,7 @@ pub struct DepthControl {
     pub armed: std::sync::atomic::AtomicBool,
     pub stage: std::sync::atomic::AtomicU8,
     /// Opt in before starting a continuous Room session. Other modes keep the standard check.
+    pub room_weak: std::sync::atomic::AtomicBool,
     pub room_response: std::sync::atomic::AtomicBool,
     pub optical_response: std::sync::atomic::AtomicBool,
     pub fill_ack: std::sync::atomic::AtomicBool,
@@ -335,6 +359,9 @@ impl DepthControl {
         }
     }
     pub fn push_motion(&self, tick: u32, axes: [i16; 3]) {
+        self.push_imu(tick, [0, 0, 0, axes[0], axes[1], axes[2]]);
+    }
+    pub fn push_imu(&self, tick: u32, axes: [i16; 6]) {
         if self.gyro.send.try_send((tick, axes)).is_err() {
             self.gyro
                 .dropped
@@ -342,6 +369,12 @@ impl DepthControl {
         }
     }
     pub fn recent_motion(&self) -> Vec<(u32, [i16; 3])> {
+        self.motion_history(|(t, a)| (t, [a[3], a[4], a[5]]))
+    }
+    pub fn recent_imu(&self) -> Vec<(u32, [i16; 6])> {
+        self.motion_history(std::convert::identity)
+    }
+    fn motion_history<T>(&self, select: impl Fn(ImuSample) -> T) -> Vec<T> {
         let mut g = self.gyro.state.lock().unwrap();
         let (recv, history) = &mut *g;
         for sample in recv.try_iter().take(MOTION_HISTORY) {
@@ -357,7 +390,7 @@ impl DepthControl {
         {
             history.clear();
         }
-        history.iter().copied().collect()
+        history.iter().copied().map(select).collect()
     }
     #[cfg(windows)]
     pub(crate) fn motion_block(&self, b: &[u8]) {
@@ -370,9 +403,9 @@ impl DepthControl {
         }
         for s in b[68..].chunks_exact(16) {
             let tick = u32::from_be_bytes([s[1], s[0], s[3], s[2]]);
-            self.push_motion(
+            self.push_imu(
                 tick,
-                std::array::from_fn(|i| i16::from_le_bytes([s[10 + 2 * i], s[11 + 2 * i]])),
+                std::array::from_fn(|i| i16::from_le_bytes([s[4 + 2 * i], s[5 + 2 * i]])),
             );
         }
     }

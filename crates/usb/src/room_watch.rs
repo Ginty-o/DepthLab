@@ -1,5 +1,6 @@
 //! Continuous optical supervision. Both lights are required at startup.
-//! Room may relinquish white fill only after a confirmed shutdown command.
+//! After verified Room startup, supervise stream freshness independently
+//! of reflectivity. Darkness is guidance, never a light control command.
 use super::Stream;
 use crate::Result;
 use std::time::Duration;
@@ -15,8 +16,7 @@ pub(crate) struct Watch {
     arrived: Duration,
     last_pair: u64,
     pair_at: Duration,
-    accepted_pair: u64,
-    ambient_color: bool,
+    weak: bool,
 }
 
 impl Watch {
@@ -31,20 +31,14 @@ impl Watch {
     pub(crate) fn verified(&self) -> bool {
         self.response.is_some()
     }
-    pub(crate) fn ambient_color(&self) -> bool {
-        self.ambient_color
+    pub(crate) fn weak(&self) -> bool {
+        self.weak
     }
 
     // Times are relative to the illumination request. A new RGB sample
     // can arrive before the corresponding stereo pair has been decoded.
-    pub(crate) fn update(
-        &mut self,
-        elapsed: Duration,
-        s: &mut Stream,
-        ambient: f64,
-        end_fill: impl FnOnce() -> Result<()>,
-    ) -> Result<()> {
-        let (n, y) = s.texture_stats();
+    pub(crate) fn update(&mut self, elapsed: Duration, s: &mut Stream, ambient: f64) -> Result<()> {
+        let (n, _) = s.texture_stats();
         if s.pairs() > self.last_pair {
             self.last_pair = s.pairs();
             self.pair_at = elapsed;
@@ -53,9 +47,19 @@ impl Watch {
             self.arrived = elapsed;
             self.seen = n;
         }
-        if !self.ambient_color && n > self.accepted && s.light_response(ambient) {
+        if self.verified()
+            && s.room.is_some()
+            && (elapsed.saturating_sub(self.pair_at) > TIMEOUT
+                || elapsed.saturating_sub(self.arrived) > TIMEOUT)
+        {
+            return Err("Room stereo or color frames stopped arriving.".into());
+        }
+        if n > self.accepted && s.light_response(ambient) {
             self.accepted = n;
-            self.accepted_pair = self.last_pair;
+            self.weak = false;
+            if let Some(room) = s.room.as_mut() {
+                room.verified = true;
+            }
             self.response = Some(elapsed);
             return Ok(());
         }
@@ -65,40 +69,10 @@ impl Watch {
             }
             return Ok(());
         };
-        let spatial = self.last_pair.saturating_sub(self.accepted_pair) >= 8
-            && elapsed.saturating_sub(self.pair_at) <= Duration::from_millis(150)
-            && s.room.as_ref().is_some_and(|r| r.recent());
-        if self.ambient_color {
-            // Require a new color sample and recent spatial support in both
-            // eyes. A stale RGB frame or an IR outage still trips the timer.
-            if n > self.accepted && spatial && y > 0. {
-                self.accepted = n;
-                self.accepted_pair = self.last_pair;
-                self.response = Some(elapsed);
-            } else if elapsed.saturating_sub(last) > TIMEOUT {
-                return Err(
-                    "Room lost stereo illumination or fresh color frames after fill shutdown."
-                        .into(),
-                );
-            }
-            return Ok(());
-        }
-        if elapsed.saturating_sub(last) <= TIMEOUT {
-            return Ok(());
-        }
-        if !spatial
-            || n <= self.accepted
-            || y <= 0.
-            || elapsed.saturating_sub(self.arrived) > Duration::from_millis(950)
-        {
+        self.weak = elapsed.saturating_sub(last) > TIMEOUT;
+        if self.weak && s.room.is_none() {
             return Err("Sustained camera brightness response lost.".into());
         }
-        // One-way transition. Never re-arm the fill light during a take.
-        end_fill().map_err(|e| format!("White fill shutdown unconfirmed: {e}"))?;
-        self.ambient_color = true;
-        self.accepted_pair = self.last_pair;
-        self.accepted = n;
-        self.response = Some(elapsed);
         Ok(())
     }
 }

@@ -45,13 +45,25 @@ pub struct Panel {
     textures: [Option<TextureHandle>; 3],
     samples: [Option<Sample>; 3],
     hide: bool,
+    lifted: bool,
 }
 impl Panel {
-    pub fn update(&mut self, ctx: &Context, next: [Option<Sample>; 3]) {
+    pub fn update(&mut self, ctx: &Context, mut next: [Option<Sample>; 3], lift: bool) {
+        if self.lifted != lift && next[2].is_none() {
+            next[2] = self.samples[2].take();
+        }
+        self.lifted = lift;
         for (i, s) in next.into_iter().enumerate() {
             if let Some(mut s) = s {
-                let im =
-                    std::mem::replace(&mut s.image, ColorImage::filled([1, 1], Color32::BLACK));
+                let im = if i == 2 {
+                    let mut im = s.image.clone();
+                    if lift {
+                        crate::tint::brighten_camera(&mut im);
+                    }
+                    im
+                } else {
+                    std::mem::replace(&mut s.image, ColorImage::filled([1, 1], Color32::BLACK))
+                };
                 if let Some(t) = &mut self.textures[i] {
                     t.set(im, TextureOptions::LINEAR);
                 } else {

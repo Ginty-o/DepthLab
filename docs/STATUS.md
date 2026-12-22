@@ -1,6 +1,10 @@
 # Handoff · 2026-12-22
 
-## Current handoff - E184
+## Current handoff - E185
+
+[Room light, gravity and drift](e185.md) installed. The 112 s recording recovered 96.4% of mapping poses. Weak returns now warn after verified startup. Leveling and display brightness default on. The chair under the print differed laterally by 27-31 mm on revisit despite continuous tracking. No loop links. Replay and synthetic checks only. Next physical check is a supervised repeat ending with Scan. Preserve the project as a drift fixture.
+
+## Previous handoff - E184
 
 [Room tracking and white fill](e184.md) installed. Both new interrupted passes track continuously after acquisition in separate replays. The two-pass rebuild succeeds but excludes 130 mapping frames while joining the second pass. Evidence on common rays is slightly worse. White shutdown during capture has only been simulated. Next step is a supervised turn through the same room and a normal stop. Projects and scanner untouched.
 

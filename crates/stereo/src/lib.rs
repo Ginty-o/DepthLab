@@ -41,6 +41,17 @@ pub struct View {
     offset: Vector3<f32>,
 }
 impl View {
+    /// Roll around the current optical axis, preserving the eye center and depth.
+    pub fn leveled(mut self, up: [f32; 3]) -> Self {
+        let u = self.axes * Vector3::from(up);
+        // When looking straight up/down the visible horizon is undefined.
+        if u.x.hypot(u.y) > 0.10 {
+            let r = nalgebra::Rotation3::from_axis_angle(&Vector3::z_axis(), u.x.atan2(u.y));
+            self.axes = r.into_inner() * self.axes;
+            self.offset = r * self.offset;
+        }
+        self
+    }
     /// Transform native coordinates into the rectified left camera.
     pub fn camera_matrix(&self) -> nalgebra::Matrix4<f32> {
         let mut m = self.axes.to_homogeneous();
@@ -61,6 +72,19 @@ impl View {
             ]
         })
     }
+}
+#[test]
+fn leveling_preserves_camera_center_and_screen_depth() {
+    let v = View {
+        axes: Matrix3::identity(),
+        offset: Vector3::new(40., 20., 10.),
+    };
+    let u = v.leveled([1., 0., 0.]);
+    assert!((u.direction([1., 0., 0.])[1] - 1.).abs() < 0.00001);
+    let p = u.project([-40., -20., 200.]).unwrap();
+    assert!((p[0] - 383.).abs() < 0.001 && (p[1] - 315.).abs() < 0.001 && p[2] == 210.);
+    assert!(u.project([-30., -20., 200.]).unwrap()[1] < p[1]);
+    assert!(v.leveled([0., 0., 1.]) == v);
 }
 pub struct Model {
     maps: [WarpMap; 2],

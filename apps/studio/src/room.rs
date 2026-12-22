@@ -4,6 +4,7 @@ mod audit;
 pub mod finish;
 #[cfg(test)]
 mod illumination;
+pub mod level;
 #[cfg(test)]
 mod long_test;
 pub mod plan;

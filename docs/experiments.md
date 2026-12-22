@@ -1046,3 +1046,7 @@ At 40 Hz the interrupted recording had 911 complete stereo pairs, 34 RGB frames 
 ## E184 / Room tracking through a turn
 
 Two interrupted chair and wall passes reproduced brightness timeouts. Simulated fallback succeeded on each. Paced preview changed from 116 and 127 to 573 and 406 tracked frames. Independent depth consistency on common rays declined slightly. The combined build registered 851 frames, including 278 from the continuation. No hardware commands. See [E184](e184.md).
+
+## E185 / Room illumination and gravity
+
+Replayed the 4,479-pair Room prefix, reproduced the earlier light cutoff, verified the warning policy and compared two chair revisits with within-visit controls. Gravity locked within 0.60 degrees of the saved result. Auto brightness changed median displayed vertex luma from 49 to 118. No physical capture or source project changes. See [E185](e185.md).

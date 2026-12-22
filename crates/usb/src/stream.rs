@@ -337,7 +337,7 @@ fn verify_folded(
     let tail = [0, 1].map(|k| avg(&levels[levels.len() - 12..], k));
     let lit = prior + bright_count(levels, end - count, room);
     println!("rapid baseline={base:?} bright={lit} through {end} tail={tail:?}");
-    if lit * 136 < 125 * (end - 48) {
+    if lit * 136 < 125 * (end - 48) && !room.is_some_and(|r| r.verified) {
         return Err(format!(
             "Sustained IR response unverified ({lit}/{} pairs)",
             end - 48
