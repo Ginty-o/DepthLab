@@ -134,6 +134,7 @@ pub(super) fn run(
     dir: &Path,
     cancel: &AtomicBool,
     mut log: &File,
+    warm: crate::precompute::Cache,
 ) -> Result<()> {
     let start = Instant::now();
     let check = || -> Result<()> {
@@ -172,7 +173,7 @@ pub(super) fn run(
         &path,
         &dir.join("color"),
         &dir.join("capture.rays"),
-        Some(&dir.join("matched.bin")),
+        Some((&dir.join("matched.bin"), warm)),
         cancel,
     )?;
     stage("4 Matching color features across views")?;

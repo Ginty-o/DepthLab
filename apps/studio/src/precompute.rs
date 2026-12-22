@@ -6,16 +6,10 @@ use depthlab_stereo::{
     dense::{DEPTHS, FULL, HALF, Matcher, calibration_key},
 };
 use std::{
-    fs::File,
     hash::{DefaultHasher, Hasher},
-    io::{Read, Seek, SeekFrom, Write},
-    path::{Path, PathBuf},
     sync::{Arc, mpsc},
     thread,
 };
-const LIMIT: usize = 64;
-const DATA: usize = HALF + 4 * DEPTHS;
-const NAME: &str = "capture.tmp";
 fn digest(left: &[u8], right: &[u8]) -> u64 {
     let mut h = DefaultHasher::new();
     h.write(left);
@@ -64,7 +58,9 @@ impl Worker {
                 let mut luma = vec![0; FULL];
                 let calibration = calibration_key(&model);
                 for (pair, rows, save) in rx {
-                    if super::fair::free_ram() < 4 << 30 {
+                    let free = super::fair::detail_memory();
+                    cache.trim(free);
+                    if free < 5 << 30 {
                         break;
                     }
                     let mut depth = vec![0.; DEPTHS];
@@ -77,7 +73,7 @@ impl Worker {
                         break;
                     }
                     super::dense::reduce(&luma, &mut half);
-                    let keep = reuse && save && cache.0.len() < LIMIT;
+                    let keep = reuse && save && free >= 8 << 30 && cache.0.try_reserve(1).is_ok();
                     let entry = Arc::new(Entry {
                         id: pair.left.id,
                         tick: pair.left.tick,
@@ -144,116 +140,69 @@ fn refine(rx: mpsc::Receiver<([f32; 12], Arc<Entry>)>, feed: super::fusion::Feed
         }
     }
 }
-pub struct Scratch(PathBuf);
-impl Drop for Scratch {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_file(&self.0);
-    }
-}
 impl Cache {
-    // Serialize into the new build directory only after capture has stopped.
-    pub fn publish(self, dir: &Path) -> Option<Scratch> {
-        if self.0.is_empty()
-            || depthlab_usb::session::free_space(dir).unwrap_or(0)
-                < (4 << 30) + (self.0.len() * DATA) as u64
-        {
-            return None;
+    // These are discardable matches. Cull alternate views first to preserve
+    // temporal coverage, then release the remainder before raw capture suffers.
+    fn trim(&mut self, free: u64) {
+        if free < 5 << 30 {
+            self.0.clear();
+        } else if free < 8 << 30 && !self.0.is_empty() {
+            let mut keep = true;
+            self.0.retain(|_| {
+                keep = !keep;
+                keep
+            });
         }
-        let path = dir.join(NAME);
-        let mut file = File::create_new(&path).ok()?;
-        let guard = Scratch(path);
-        let write = || -> std::io::Result<()> {
-            file.write_all(b"DLWARM01")?;
-            for e in self.0 {
-                let bytes = bytemuck::cast_slice(&e.depth);
-                file.write_all(&e.id.to_le_bytes())?;
-                file.write_all(&e.tick.to_le_bytes())?;
-                file.write_all(&e.key.to_le_bytes())?;
-                file.write_all(&digest(&e.half, bytes).to_le_bytes())?;
-                file.write_all(&e.half)?;
-                file.write_all(bytes)?;
-            }
-            file.flush()
-        };
-        let result = write();
-        drop(file);
-        result.ok().map(|_| guard)
     }
-}
-pub struct Reader {
-    file: File,
-    calibration: u64,
-    index: std::collections::HashMap<(u32, u32), (u64, u64, u64)>,
-}
-impl Reader {
-    pub fn open(dir: &Path, model: &Model) -> Option<Self> {
-        Self::read(dir, calibration_key(model))
-    }
-    fn read(dir: &Path, calibration: u64) -> Option<Self> {
-        let mut file = File::open(dir.join(NAME)).ok()?;
-        let mut magic = [0; 8];
-        file.read_exact(&mut magic).ok()?;
-        let size = DATA as u64 + 24;
-        let len = file.metadata().ok()?.len().checked_sub(8)?;
-        if &magic != b"DLWARM01" || !len.is_multiple_of(size) || len > LIMIT as u64 * size {
-            return None;
-        }
-        let mut index = std::collections::HashMap::new();
-        for i in 0..len / size {
-            let mut h = [0; 24];
-            file.seek(SeekFrom::Start(8 + i * size)).ok()?;
-            file.read_exact(&mut h).ok()?;
-            let id = u32::from_le_bytes(h[..4].try_into().ok()?);
-            let tick = u32::from_le_bytes(h[4..8].try_into().ok()?);
-            let key = u64::from_le_bytes(h[8..16].try_into().ok()?);
-            let crc = u64::from_le_bytes(h[16..].try_into().ok()?);
-            index.insert((id, tick), (32 + i * size, key, crc));
-        }
-        Some(Self {
-            file,
-            calibration,
-            index,
-        })
-    }
-    pub fn copy(&mut self, pair: &Pair, half: &mut [u8], depth: &mut [f32]) -> bool {
-        let Some(&(offset, key, crc)) = self.index.get(&(pair.left.id, pair.left.tick)) else {
+    pub fn copy(
+        &mut self,
+        pair: &Pair,
+        calibration: u64,
+        half: &mut [u8],
+        depth: &mut [f32],
+    ) -> bool {
+        let Some(i) = self
+            .0
+            .iter()
+            .position(|e| (e.id, e.tick) == (pair.left.id, pair.left.tick))
+        else {
             return false;
         };
-        let raw = bytemuck::cast_slice_mut(depth);
-        key == (source(pair) ^ self.calibration)
-            && self.file.seek(SeekFrom::Start(offset)).is_ok()
-            && self.file.read_exact(half).is_ok()
-            && self.file.read_exact(raw).is_ok()
-            && digest(half, raw) == crc
+        let e = self.0.swap_remove(i);
+        if e.key != source(pair) ^ calibration
+            || e.half.len() != half.len()
+            || e.depth.len() != depth.len()
+        {
+            return false;
+        }
+        half.copy_from_slice(&e.half);
+        depth.copy_from_slice(&e.depth);
+        true
     }
 }
-
 #[cfg(test)]
 mod tests {
     use super::*;
-    fn folder(label: &str) -> PathBuf {
-        let path = std::env::temp_dir().join(format!("warm-{label}-{}", std::process::id()));
-        std::fs::create_dir(&path).unwrap();
-        path
-    }
+    use std::{fs::File, path::Path};
+
     #[test]
-    fn exact_inputs_only_and_owned_cleanup() {
-        let dir = folder("corruption");
+    fn exact_inputs_only_and_consumed_once() {
         let mut pair = Pair::fixture();
-        let entry = Entry {
+        let entry = Arc::new(Entry {
             id: 1,
             tick: 2,
             key: source(&pair) ^ 99,
             half: vec![127; HALF],
             depth: vec![314.; DEPTHS],
-        };
-        let scratch = Cache(vec![Arc::new(entry)]).publish(&dir).unwrap();
-        let read = |pair: &Pair, k| {
+        });
+        let read = |p: &Pair, k| {
             let mut h = vec![0; HALF];
             let mut z = vec![0.; DEPTHS];
-            Reader::read(&dir, k).is_some_and(|mut r| r.copy(pair, &mut h, &mut z))
+            let mut cache = Cache(vec![entry.clone()]);
+            cache.copy(p, k, &mut h, &mut z)
                 && h[0] == 127
                 && z[DEPTHS - 1] == 314.
+                && !cache.copy(p, k, &mut h, &mut z)
         };
         assert!(read(&pair, 99));
         assert!(!read(&pair, 98));
@@ -262,16 +211,13 @@ mod tests {
         pair.left.tick -= 1;
         pair.right.data[0] ^= 1;
         assert!(!read(&pair, 99));
-        pair.right.data[0] ^= 1;
-        let mut f = File::options().write(true).open(dir.join(NAME)).unwrap();
-        f.seek(SeekFrom::Start(600)).unwrap();
-        f.write_all(&[0]).unwrap();
-        assert!(!read(&pair, 99));
-        f.set_len(200).unwrap();
-        assert!(!read(&pair, 99));
-        drop(f);
-        drop(scratch);
-        std::fs::remove_dir(dir).unwrap();
+        let mut cache = Cache(vec![entry; 10]);
+        cache.trim(20 << 30);
+        assert_eq!(cache.0.len(), 10);
+        cache.trim(7 << 30);
+        assert_eq!(cache.0.len(), 5);
+        cache.trim(4 << 30);
+        assert!(cache.0.is_empty());
     }
     #[test]
     #[ignore = "private saved recording and GPU. No scanner commands."]
@@ -282,7 +228,6 @@ mod tests {
             .nth(2)
             .unwrap();
         let model = Arc::new(crate::depth::model(root).unwrap());
-        let dir = folder("replay");
         let mut worker = Worker::start(model.clone(), Default::default(), 550., true).unwrap();
         let mut pairs = crate::live::Pairer::default();
         let mut sample = vec![];
@@ -328,8 +273,7 @@ mod tests {
         let cache = worker.finish();
         println!("{} of {} cached during replay", cache.0.len(), sample.len());
         assert!(cache.0.len() >= 2);
-        let scratch = cache.publish(&dir).unwrap();
-        let mut reader = Reader::open(&dir, &model).unwrap();
+        let mut reader = cache;
         let mut gpu = Matcher::calibrated(&model).unwrap();
         let cpu = depthlab_stereo::native::Rectifier::new(&model);
         let mut hits = 0;
@@ -341,7 +285,7 @@ mod tests {
             pair.right.data = r;
             let mut h = vec![0; HALF];
             let mut z = vec![0.; DEPTHS];
-            if reader.copy(&pair, &mut h, &mut z) {
+            if reader.copy(&pair, calibration_key(&model), &mut h, &mut z) {
                 assert!(!skip);
                 hits += 1;
                 let mut y = vec![0; FULL];
@@ -372,8 +316,5 @@ mod tests {
             }
         }
         assert!(hits >= 2);
-        drop(reader);
-        drop(scratch);
-        std::fs::remove_dir(dir).unwrap();
     }
 }

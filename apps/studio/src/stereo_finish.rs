@@ -180,8 +180,14 @@ fn regenerate(
     let (tx, rx) = sync_channel(3);
     std::thread::scope(|scope| -> Result<()> {
         let worker = scope.spawn(move || {
-            dense::stream(model, rx, &dir.join("stereo.rays"), &dir.join("stereo.bin"))
-                .map_err(|e| e.to_string())
+            dense::stream(
+                model,
+                rx,
+                &dir.join("stereo.rays"),
+                &dir.join("stereo.bin"),
+                Default::default(),
+            )
+            .map_err(|e| e.to_string())
         });
         let report = session::parallel_take(
             crate::interrupted::open_take(take, limit)?,

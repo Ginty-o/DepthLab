@@ -190,6 +190,7 @@ fn review_guarded_detail() -> Result<()> {
         crate::detail::Job {
             limit: p.prefixes.get(take).copied(),
             source: None,
+            quality: Default::default(),
             standard_pitch: p.voxel,
         },
         &std::sync::atomic::AtomicBool::new(false),

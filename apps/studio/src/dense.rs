@@ -78,6 +78,7 @@ pub fn stream(
     rx: std::sync::mpsc::Receiver<(super::live::Pair, depthlab_stereo::tracking::Pose)>,
     rays: &Path,
     matched: &Path,
+    mut cache: super::precompute::Cache,
 ) -> Result<()> {
     use depthlab_stereo::dense::{FULL, HALF};
     use std::io::{Seek, SeekFrom};
@@ -93,9 +94,7 @@ pub fn stream(
     let mut luma = vec![0; FULL];
     let mut half = vec![0; HALF];
     let mut depth = vec![0.; DEPTHS];
-    let mut cache = matched
-        .parent()
-        .and_then(|dir| super::precompute::Reader::open(dir, model));
+    let calibration = depthlab_stereo::dense::calibration_key(model);
     let mut hits = 0;
     let mut count = 0u32;
     for (pair, pose) in rx {
@@ -104,10 +103,7 @@ pub fn stream(
         }
         let id = pair.left.id.to_le_bytes();
         let tick = pair.left.tick.to_le_bytes();
-        if cache
-            .as_mut()
-            .is_some_and(|file| file.copy(&pair, &mut half, &mut depth))
-        {
+        if cache.copy(&pair, calibration, &mut half, &mut depth) {
             hits += 1;
         } else {
             let gpu = match gpu.as_mut() {

@@ -2,6 +2,7 @@
 mod attempts;
 mod inputs;
 mod native;
+use crate::quality::Quality;
 use depthlab_stereo::tracking::Mesh;
 use depthlab_usb::{Result, session::Prefix};
 #[cfg(test)]
@@ -35,6 +36,7 @@ pub fn finish(
 pub struct Job<'a> {
     pub limit: Option<Prefix>,
     pub source: Option<&'a Path>,
+    pub quality: Quality,
     pub standard_pitch: f32,
 }
 pub fn controlled(
@@ -61,6 +63,10 @@ fn process(
     cancel: &AtomicBool,
     warm: super::precompute::Cache,
 ) -> Result<Mesh> {
+    let quality = match &mode {
+        Mode::Auto(job) if job.limit.is_none() => job.quality,
+        _ => Quality::Standard,
+    };
     let (pitch, fixed_scale, limit) = match &mode {
         Mode::Fixed(p, s) => (*p, Some(*s), None),
         // A conservative first spacing for recovered stereo detail. The finer
@@ -105,7 +111,7 @@ fn process(
                 "9 Resuming verified depth measurements",
             );
             if let Ok((mesh, support, spacing)) =
-                extract(&dest, &saved.path, pitch, fixed_scale, check)
+                extract(&dest, &saved.path, pitch, fixed_scale, quality, check)
             {
                 fs::write(
                     dest.join("build.log"),
@@ -120,7 +126,11 @@ fn process(
         check()?;
     }
     // Never mix unfinalized precomputation or whole-file readers with a pinned prefix.
-    let scratch = limit.is_none().then(|| warm.publish(&dest));
+    let warm = if limit.is_none() {
+        warm
+    } else {
+        Default::default()
+    };
     let log_path = dest.join("build.log");
     let log = File::create_new(&log_path)?;
     if adapt && key.is_none() && dest.with_extension("dlproj").is_file() {
@@ -139,7 +149,7 @@ fn process(
         Ok(false)
     } else {
         std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            native::run(&root, take, trace, &dest, cancel, &log).map(|()| true)
+            native::run(&root, take, trace, &dest, cancel, &log, warm).map(|()| true)
         }))
         .unwrap_or_else(|p| {
             Err(format!(
@@ -150,7 +160,6 @@ fn process(
         })
     };
     drop(log);
-    drop(scratch);
     use attempts::Source;
     use std::io::Write;
     let mut log = fs::OpenOptions::new().append(true).open(&log_path)?;
@@ -180,7 +189,8 @@ fn process(
             {
                 let _ = writeln!(&mut file, "Depth checkpoint unavailable. {e}");
             }
-            let (mesh, support, spacing) = extract(&dest, &volume, pitch, fixed_scale, check)?;
+            let (mesh, support, spacing) =
+                extract(&dest, &volume, pitch, fixed_scale, quality, check)?;
             Ok((mesh, support, spacing, note))
         },
         |s| {
@@ -198,12 +208,71 @@ fn process(
         let _ = writeln!(log, "{n}");
     }
     let mesh = publish(&dest, mesh, support, spacing, note, check)?;
+    if adapt {
+        cleanup_inputs(&dest);
+    }
     for name in ["stereo.vol", "checked.vol", "depth.vol"] {
         let path = dest.join(name);
         let _ = fs::remove_file(path.with_added_extension("ready"));
         let _ = fs::remove_file(path);
     }
     Ok(mesh)
+}
+// Only called for the new private build directory, after publishing a
+// verified mesh. Keep the original take, trajectory and diagnostic tables.
+fn cleanup_inputs(dest: &Path) {
+    let _ = fs::remove_file(dest.join("capture.rays"));
+    let dir = dest.join("color");
+    if !dir.symlink_metadata().is_ok_and(|m| m.is_dir()) {
+        return;
+    }
+    if let Ok(files) = fs::read_dir(dir) {
+        for file in files.flatten() {
+            let path = file.path();
+            if matches!(
+                path.extension().and_then(|s| s.to_str()),
+                Some("xyz" | "nv12")
+            ) && path
+                .file_stem()
+                .and_then(|s| s.to_str())
+                .is_some_and(|s| s.parse::<u32>().is_ok())
+                && file.file_type().is_ok_and(|t| t.is_file())
+            {
+                let _ = fs::remove_file(path);
+            }
+        }
+    }
+}
+#[test]
+fn cleanup_only_discards_generated_intermediates() -> Result<()> {
+    let dir = std::env::temp_dir().join(format!(
+        "depthlab-clean-{}-{}",
+        std::process::id(),
+        crate::layers::stamp()
+    ));
+    fs::create_dir(&dir)?;
+    fs::create_dir(dir.join("color"))?;
+    let discard = ["capture.rays", "color/7.nv12", "color/7.xyz"];
+    let keep = [
+        "scene.ply",
+        "color/frames.csv",
+        "color/motion.csv",
+        "color/custom.xyz",
+        "color/7.png",
+    ];
+    for name in discard.into_iter().chain(keep) {
+        fs::write(dir.join(name), b"example")?;
+    }
+    cleanup_inputs(&dir);
+    for name in discard {
+        assert!(!dir.join(name).exists());
+    }
+    for name in keep {
+        fs::remove_file(dir.join(name))?;
+    }
+    fs::remove_dir(dir.join("color"))?;
+    fs::remove_dir(dir)?;
+    Ok(())
 }
 fn publish(
     dest: &Path,
@@ -242,9 +311,44 @@ fn extract(
     volume: &Path,
     pitch: f32,
     fixed_scale: Option<f32>,
+    quality: Quality,
     check: impl Fn() -> Result<()> + Copy,
 ) -> Result<(Mesh, Vec<u8>, f32)> {
     let adapt = fixed_scale.is_none();
+    if quality.refined() {
+        use depthlab_stereo::volume::detail::{Refinement, reconstruct_refined};
+        check()?;
+        fs::write(
+            dest.join("stage.txt"),
+            "10 Checking nearby views and fusing at 0.20 mm",
+        )?;
+        let mut file = File::open(volume)?;
+        let plan = Refinement {
+            available: super::fair::detail_memory(),
+            gpu: true,
+            adaptive: quality == Quality::Adaptive,
+        };
+        let fine = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            reconstruct_refined(&mut file, 0.20, plan, check)
+        }))
+        .unwrap_or_else(|p| Err(crate::rebuild::panic_reason(&*p).into()));
+        check()?;
+        let reason = match fine {
+            Ok((mesh, support))
+                if super::fair::fits_generated(mesh.vertices.len(), mesh.faces.len()) =>
+            {
+                fs::write(dest.join("depth-scale.txt"), "0.480")?;
+                fs::write(dest.join("quality.txt"), format!("{quality:?}"))?;
+                return Ok((mesh, support, 0.20));
+            }
+            Ok(_) => "insufficient viewer memory".to_string(),
+            Err(e) => e.to_string(),
+        };
+        fs::write(
+            dest.join("quality.txt"),
+            format!("{quality:?} fallback / {reason}"),
+        )?;
+    }
     let mut spacing = pitch;
     let mesh = loop {
         check()?;
@@ -303,6 +407,7 @@ fn next_pitch(pitch: f32, reason: &str) -> Option<f32> {
 
 #[derive(Default, Clone)]
 pub struct Info {
+    pub fallback: bool,
     pub partial: Option<String>,
     pub stereo: Option<String>,
     pub pitch: Option<f32>,
@@ -310,6 +415,8 @@ pub struct Info {
 impl Info {
     pub fn load(dir: &Path) -> Self {
         Self {
+            fallback: fs::read_to_string(dir.join("quality.txt"))
+                .is_ok_and(|q| q.contains("fallback /")),
             stereo: fs::read_to_string(dir.join("stereo.txt")).ok(),
             partial: fs::read_to_string(dir.join("partial.txt"))
                 .ok()
@@ -341,7 +448,13 @@ impl Info {
     pub fn caption(&self) -> String {
         self.pitch.map_or_else(
             || self.label().to_string(),
-            |p| format!("{}  /  {p:.2} mm voxels", self.label()),
+            |p| {
+                format!(
+                    "{}  /  {p:.2} mm voxels{}",
+                    self.label(),
+                    if self.fallback { " (fallback)" } else { "" }
+                )
+            },
         )
     }
 }
@@ -380,6 +493,7 @@ fn recovered_stereo_finish() -> Result<()> {
         Job {
             limit: Some(p.prefixes[take]),
             source: None,
+            quality: Default::default(),
             standard_pitch: p.voxel,
         },
         &AtomicBool::new(false),
@@ -431,6 +545,7 @@ fn resume_volume_replay() -> Result<()> {
         Job {
             limit,
             source: Some(&recipe),
+            quality: Default::default(),
             standard_pitch: spacing,
         },
         &AtomicBool::new(false),
@@ -455,7 +570,9 @@ fn inspect_reconstruction() -> Result<()> {
         std::path::PathBuf::from(env::var_os("DEPTHLAB_RECOVERED_DETAIL").ok_or("missing dest")?);
     fs::create_dir(&dest)?;
     let pitch = env::var("DEPTHLAB_PITCH")?.parse()?;
-    let (mesh, s, p) = extract(&dest, &path, pitch, Some(pitch), || Ok(()))?;
+    let (mesh, s, p) = extract(&dest, &path, pitch, Some(pitch), Quality::Standard, || {
+        Ok(())
+    })?;
     eprintln!("{} faces", mesh.faces.len());
     publish(&dest, mesh, s, p, None, || Ok(()))?;
     Ok(())

@@ -193,7 +193,7 @@ fn paced_surface() -> Result<()> {
         }
         if f.cached > 0 && skip == 0 {
             let model = crate::depth::model(&root)?;
-            compare(&dir, &model, std::mem::take(&mut s.warm), check)?;
+            compare(&model, std::mem::take(&mut s.warm), check)?;
             if !standard.is_empty() {
                 let prefix = s.integrated.take().expect("No usable standard prefix");
                 verify_standard(&root, &model, &s, prefix, standard)?;
@@ -205,9 +205,8 @@ fn paced_surface() -> Result<()> {
 
 /// Compare after replay only. This diagnostic never passes a recovered prefix to Finish.
 fn compare(
-    dir: &Path,
     model: &depthlab_stereo::Model,
-    cache: crate::precompute::Cache,
+    mut cache: crate::precompute::Cache,
     pairs: Vec<Pair>,
 ) -> Result<()> {
     use depthlab_stereo::dense::{DEPTHS, FULL, HALF, Matcher};
@@ -217,16 +216,13 @@ fn compare(
     let mut half = vec![0; HALF];
     let mut fresh = vec![0.; DEPTHS];
     let mut reduced = vec![0; HALF];
-    let start = Instant::now();
-    let scratch = cache.publish(dir).ok_or("no scratch")?;
-    let mut reader = crate::precompute::Reader::open(dir, model).ok_or("no reader")?;
-    let write = start.elapsed();
+    let calibration = depthlab_stereo::dense::calibration_key(model);
     let mut read = Duration::ZERO;
     let mut calc = Duration::ZERO;
     let mut hits = 0;
     for p in &pairs {
         let at = Instant::now();
-        let hit = reader.copy(p, &mut half, &mut z);
+        let hit = cache.copy(p, calibration, &mut half, &mut z);
         read += at.elapsed();
         if !hit {
             continue;
@@ -239,11 +235,9 @@ fn compare(
         assert!(z == fresh && half == reduced);
     }
     println!(
-        "exact matches {hits}/{} publish={write:?} read={read:?} fresh={calc:?}",
+        "exact matches {hits}/{} RAM read={read:?} fresh={calc:?}",
         pairs.len()
     );
-    drop(reader);
-    drop(scratch);
     Ok(())
 }
 

@@ -39,6 +39,7 @@ mod photo_stack;
 mod precompute;
 mod processing;
 mod project;
+mod quality;
 mod rays;
 mod rebuild;
 mod recover;
@@ -205,6 +206,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 root,
                 home: home::Home::new(&local, offline.is_none() && mesh.is_none()),
                 sounds: true,
+                quality: Default::default(),
+                disk_first: false,
                 ..Default::default()
             };
             if let Some(action) = offline {
@@ -240,6 +243,8 @@ struct Studio {
     root: PathBuf,
     ready: bool,
     sounds: bool,
+    quality: quality::Quality,
+    disk_first: bool,
     setup: workspace::Setup,
     leaving: Option<workspace::Leave>,
 }

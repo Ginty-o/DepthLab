@@ -73,9 +73,14 @@ pub fn cli(root: &Path, args: &[String]) -> Result<()> {
  [arg] if arg=="--pose-graph"=>depthlab_stereo::trajectory::run(std::io::stdin().lock(),std::io::BufWriter::new(std::io::stdout().lock()))?,
  [arg] if arg=="--feature-pairs"=>depthlab_stereo::pairs::run(std::io::stdin().lock(),std::io::BufWriter::new(std::io::stdout().lock()))?,
  [arg,take,trace,out,pitch,rest @ ..] if arg=="--finish-detail" && rest.len()<=1=>{
-    let mesh=if pitch=="auto"{
+    let mesh=if matches!(pitch.as_str(),"auto"|"adaptive"|"high"){
+        let quality=match pitch.as_str() {
+            "adaptive"=>crate::quality::Quality::Adaptive,
+            "high"=>crate::quality::Quality::High,
+            _=>crate::quality::Quality::Standard,
+        };
         if !rest.is_empty(){return Err("Depth scale needs a fixed pitch".into());}
-        crate::detail::controlled(root,Path::new(take),Path::new(trace),Path::new(out),crate::detail::Job{limit:None,source:None,standard_pitch:1.},&std::sync::atomic::AtomicBool::new(false),Default::default())?
+        crate::detail::controlled(root,Path::new(take),Path::new(trace),Path::new(out),crate::detail::Job{quality,limit:None,source:None,standard_pitch:1.},&std::sync::atomic::AtomicBool::new(false),Default::default())?
     }else{
         let spacing=pitch.parse()?;
         let scale=rest.first().map(|s|s.parse()).transpose()?.unwrap_or(spacing);
@@ -84,8 +89,19 @@ pub fn cli(root: &Path, args: &[String]) -> Result<()> {
     crate::console::report!("{} triangles",mesh.faces.len());
  },
  [arg,take,trace,out,rays] if arg=="--detail-inputs"=>crate::observations::detail_inputs(root,Path::new(take),Path::new(trace),Path::new(out),Path::new(rays),None,&std::sync::atomic::AtomicBool::new(false))?,
- [arg,take,trace,out,rays,maps] if arg=="--detail-stream"=>crate::observations::detail_inputs(root,Path::new(take),Path::new(trace),Path::new(out),Path::new(rays),Some(Path::new(maps)),&std::sync::atomic::AtomicBool::new(false))?,
+ [arg,take,trace,out,rays,maps] if arg=="--detail-stream"=>crate::observations::detail_inputs(root,Path::new(take),Path::new(trace),Path::new(out),Path::new(rays),Some((Path::new(maps),Default::default())),&std::sync::atomic::AtomicBool::new(false))?,
  [arg,source,out] if arg=="--stereo-depth"=>crate::dense::run(Path::new(source),Path::new(out))?,
+ [arg,source,out,pitch,backend] if arg=="--refine-volume"=>{
+    use depthlab_stereo::volume::detail::{reconstruct_refined,Refinement};
+    let out=Path::new(out);
+    if out.exists() || out.extension().is_none_or(|s|s!="ply") || out.with_extension("support").exists(){return Err("Choose a fresh .ply path".into());}
+    let (gpu,adaptive)=match backend.as_str(){"cpu"=>(false,true),"gpu"=>(true,true),"full"=>(true,false),_=>return Err("Use cpu, gpu or full".into())};
+    let start=std::time::Instant::now();
+    let (mesh,support)=reconstruct_refined(&mut File::open(source)?,pitch.parse()?,Refinement{available:super::fair::detail_memory(),gpu,adaptive},||Ok(()))?;
+    mesh.save(out)?;
+    super::support::save(out,&support)?;
+    crate::console::report!("{} triangles in {:?}",mesh.faces.len(),start.elapsed());
+ },
  [arg,source,out,pitch,rest @ ..] if arg=="--detail-volume" && rest.len()<=1=>{
     let mut f=File::open(source)?;
     let out=Path::new(out);
@@ -213,7 +229,7 @@ pub fn cli(root: &Path, args: &[String]) -> Result<()> {
             );
             depthlab_stereo::export(Path::new(dest), &p)?;
         }
-        _ => return Err("Use --stereo-depth INPUT.rays NEW.bin, --detail-inputs TAKE POSES NEW_DIR NEW.rays, --finish-detail TAKE POSES NEW_DIR PITCH [DEPTH_SCALE]|auto, --detail-volume MAPS NEW.ply PITCH [DEPTH_SCALE], --motion-csv TAKE NEW.csv, --point-replay TAKE POSES NEW.ply FAR, --coverage-audit TAKE POSES NEW.bin FAR, --close-inertial TAKE TRACE LANDMARKS NEW.csv, --close-loops TRACE LANDMARKS NEW.csv, --score-detail-paced or --score-detail-recovery TAKE NEW.csv, --landmarks RGBD NEW.csv, --score-recovery[-paced] TAKE NEW.csv, --score-complete TAKE NEW.csv, --rgbd[-motion] TAKE POSES NEW_DIR, --adaptive-mesh TAKE POSES NEW.ply, --repeatability TAKE FIRST, --samples TAKE POSES NEW.bin STRIDE base|local CX CY CZ NX NY NZ, --local-bench, --evidence TAKE POSES MESH NEW.ply, --plane-mesh TAKE POSES NEW.ply CX CY CZ NX NY NZ UX UY UZ HX HY HZ, --smooth-mesh INPUT.ply NEW.ply PITCH, --score-auto TAKE NEW.csv, --score-gap TAKE NEW.csv FIRST END, --optimize-model TAKE POSES NEW.csv, --photo-stack TAKE POSES NEW_DIR CX CY CZ NX NY NZ, --score-markerless TAKE NEW.csv, --score TAKE NEW.csv, --recover TAKE BASE.poses.csv NEW.csv, --optimize-anchored TAKE POSES NEW.csv, --quality-mesh TAKE POSES NEW.ply, --consistent-mesh TAKE POSES NEW.ply, --shadow-mesh TAKE POSES NEW.ply, --mesh-poses TAKE POSES NEW.ply, --marker-mesh TAKE GEOMETRY NEW.ply, --hybrid TAKE POSES_OR_DASH NEW.csv, --replay-hybrid TAKE, --optimize TAKE POSES NEW.csv, --marker-track TAKE STRIDE NEW.csv, --marker-windows TAKE STRIDE NEW.csv, --board-motion DIR, --hq, --relief or --refine TAKE POSES NEW.ply PITCH MIB STRIDE X0 X1 Y0 Y1 Z0 Z1, --stress-detail FILE, --stress-scan FILE, --mesh-stages PROJECT NEW.ply 15 30 60, --mesh FILE NEW.ply, --rate-test FILE FIRST, --cloud FILE INDEX NEW.ply, --stationary FILE FIRST NEW.ply, --preview FILE INDEX NEW.png, --benchmark FILE INDEX, --replay-depth FILE or --board-check CSV...".into()),
+        _ => return Err("Use --refine-volume MAPS NEW.ply PITCH cpu|gpu|full, --stereo-depth INPUT.rays NEW.bin, --detail-inputs TAKE POSES NEW_DIR NEW.rays, --finish-detail TAKE POSES NEW_DIR PITCH [DEPTH_SCALE]|auto|adaptive|high, --detail-volume MAPS NEW.ply PITCH [DEPTH_SCALE], --motion-csv TAKE NEW.csv, --point-replay TAKE POSES NEW.ply FAR, --coverage-audit TAKE POSES NEW.bin FAR, --close-inertial TAKE TRACE LANDMARKS NEW.csv, --close-loops TRACE LANDMARKS NEW.csv, --score-detail-paced or --score-detail-recovery TAKE NEW.csv, --landmarks RGBD NEW.csv, --score-recovery[-paced] TAKE NEW.csv, --score-complete TAKE NEW.csv, --rgbd[-motion] TAKE POSES NEW_DIR, --adaptive-mesh TAKE POSES NEW.ply, --repeatability TAKE FIRST, --samples TAKE POSES NEW.bin STRIDE base|local CX CY CZ NX NY NZ, --local-bench, --evidence TAKE POSES MESH NEW.ply, --plane-mesh TAKE POSES NEW.ply CX CY CZ NX NY NZ UX UY UZ HX HY HZ, --smooth-mesh INPUT.ply NEW.ply PITCH, --score-auto TAKE NEW.csv, --score-gap TAKE NEW.csv FIRST END, --optimize-model TAKE POSES NEW.csv, --photo-stack TAKE POSES NEW_DIR CX CY CZ NX NY NZ, --score-markerless TAKE NEW.csv, --score TAKE NEW.csv, --recover TAKE BASE.poses.csv NEW.csv, --optimize-anchored TAKE POSES NEW.csv, --quality-mesh TAKE POSES NEW.ply, --consistent-mesh TAKE POSES NEW.ply, --shadow-mesh TAKE POSES NEW.ply, --mesh-poses TAKE POSES NEW.ply, --marker-mesh TAKE GEOMETRY NEW.ply, --hybrid TAKE POSES_OR_DASH NEW.csv, --replay-hybrid TAKE, --optimize TAKE POSES NEW.csv, --marker-track TAKE STRIDE NEW.csv, --marker-windows TAKE STRIDE NEW.csv, --board-motion DIR, --hq, --relief or --refine TAKE POSES NEW.ply PITCH MIB STRIDE X0 X1 Y0 Y1 Z0 Z1, --stress-detail FILE, --stress-scan FILE, --mesh-stages PROJECT NEW.ply 15 30 60, --mesh FILE NEW.ply, --rate-test FILE FIRST, --cloud FILE INDEX NEW.ply, --stationary FILE FIRST NEW.ply, --preview FILE INDEX NEW.png, --benchmark FILE INDEX, --replay-depth FILE or --board-check CSV...".into()),
     }
     Ok(())
 }

@@ -139,6 +139,8 @@ impl Studio {
             live::Source::Replay(file),
             p,
             live::Options {
+                quality: self.quality,
+                disk_first: self.disk_first,
                 name: self.setup.name.clone(),
                 dir,
                 detail,
@@ -229,7 +231,7 @@ impl Studio {
                 ui.colored_label(MUTED, "/");
                 if ui
                     .scope(|ui| {
-                        ui.set_max_width(196.);
+                        ui.set_max_width((ui.available_width() - 555.).clamp(64., 196.));
                         ui.add_enabled(
                             !busy,
                             Button::new(RichText::new(&name).strong().color(MINT))
@@ -247,7 +249,7 @@ impl Studio {
             if !title.is_empty() {
                 ui.colored_label(MUTED, "/");
                 ui.allocate_ui_with_layout(
-                    vec2((ui.available_width() - 375.).clamp(70., 350.), 30.),
+                    vec2((ui.available_width() - 500.).clamp(70., 350.), 30.),
                     Layout::left_to_right(Align::Center),
                     |ui| {
                         ui.add(Label::new(RichText::new(title).strong()).truncate());
@@ -307,18 +309,23 @@ impl Studio {
         // every redraw while the user orbits the mesh. Reload on action.
         let key = Id::unique("studio-scan-recipe");
         let stamp = path.metadata().ok().and_then(|m| m.modified().ok());
-        type SourceCache = (PathBuf, Option<std::time::SystemTime>, Vec<PathBuf>);
+        type SourceCache = (PathBuf, Option<std::time::SystemTime>, Vec<PathBuf>, bool);
         let cached = ui.data(|data| data.get_temp::<SourceCache>(key));
-        let takes = match cached {
-            Some((p, t, takes)) if p == path && t == stamp => takes,
+        let (takes, stereo) = match cached {
+            Some((p, t, takes, stereo)) if p == path && t == stamp => (takes, stereo),
             _ => {
-                let takes = Project::load(&path).map(|p| p.takes).unwrap_or_default();
-                ui.data_mut(|data| data.insert_temp(key, (path.clone(), stamp, takes.clone())));
-                takes
+                let (stereo, takes) = Project::load(&path)
+                    .map(|p| (p.stereo_detail() && p.prefixes.is_empty(), p.takes))
+                    .unwrap_or_default();
+                ui.data_mut(|data| {
+                    data.insert_temp(key, (path.clone(), stamp, takes.clone(), stereo))
+                });
+                (takes, stereo)
             }
         };
         let available = !takes.is_empty() && takes.iter().all(|t| t.is_file());
-        let resume = super::checkpoint::available(&path);
+        let resume = super::checkpoint::available(&path)
+            && (!stereo || self.quality != crate::quality::Quality::Fast);
         let hint = if changed {
             "Save or undo your trims before reprocessing."
         } else if !available {
@@ -328,6 +335,9 @@ impl Studio {
         } else {
             "Rebuild from the original recording. Keep this version."
         };
+        if stereo && available && !busy {
+            self.quality.picker(ui);
+        }
         let response = ui
             .add_enabled(
                 !changed && !busy && available,
@@ -457,6 +467,18 @@ impl Studio {
                         }
                         if !self.setup.error.is_empty() && continuing {ui.colored_label(Color32::YELLOW,&self.setup.error);}
                         ui.add_space(6.);
+                        if !continuing && self.setup.mode == 0 {self.quality.setup(ui);}
+                        ui.add_space(6.);
+                        ui.horizontal(|ui|{
+                            ui.strong("Recording");
+                            ui.selectable_value(&mut self.disk_first,false,"RAM first");
+                            ui.selectable_value(&mut self.disk_first,true,"Disk");
+                        });
+                        if self.disk_first {
+                            ui.small("Write to disk as you scan for better crash recovery.");
+                        } else {
+                            ui.small("Compress in memory. Save on Stop or spill to disk when memory runs low. A crash can lose unsaved data.");
+                        }
                         ui.checkbox(&mut self.sounds,"Scanner sound alerts").on_hover_text("The scanner chirps on lock and plays a lower tone on loss.");
                     });
                     ui.add_space(12.);
@@ -467,7 +489,7 @@ impl Studio {
                             ui.horizontal_top(|ui|{ui.colored_label(MINT,RichText::new(key).strong());ui.add(Label::new(tip).wrap());});
                         }
                         ui.separator();
-                        ui.label(if continuing {"Combined scans use the standard mesh. Existing detail layers stay available."}else if self.setup.mode==0{"A standard mesh is saved first. Studio then checks whether it can recover finer detail."}else{"Marker tracking builds a standard mesh automatically."});
+                        ui.label(if continuing {"Combined scans use the standard mesh. Existing detail layers stay available."}else if self.setup.mode==0 && self.quality==crate::quality::Quality::Fast {"Studio saves the base mesh. Choose Reprocess later for more detail."}else if self.setup.mode==0{"A standard mesh is saved first. Studio then checks whether it can recover finer detail."}else{"Marker tracking builds a standard mesh automatically."});
                         ui.add_space(6.);
                         ui.checkbox(&mut self.ready,"EXStar is closed. I am behind the scanner with a clear light path and open vents.");
                         let name=self.setup.name.trim();
@@ -483,7 +505,7 @@ impl Studio {
                             };
                             let detail=!continuing && self.setup.mode==0;
                             let run=live::Live::start_in(self.root.clone(),live::Source::Usb(depthlab_usb::sdk::DepthMode::RapidFill(depthlab_usb::sdk::ScanLimit::UntilStop)),p,
-                                live::Options{dir,name:name.to_owned(),detail,key:true,feedback:self.sounds,playback_only:false});
+                                live::Options{dir,quality:self.quality,disk_first:self.disk_first,name:name.to_owned(),detail,key:true,feedback:self.sounds,playback_only:false});
                             self.live=Some(run);
                         }
                         ui.colored_label(MUTED,"Lights stay off until you press Scan.");

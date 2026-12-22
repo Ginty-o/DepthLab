@@ -27,16 +27,19 @@ pub fn detail_inputs(
     poses: &Path,
     out: &Path,
     rays: &Path,
-    matched: Option<&Path>,
+    matched: Option<(&Path, super::precompute::Cache)>,
     cancel: &std::sync::atomic::AtomicBool,
 ) -> Result<()> {
+    let ready = matched
+        .as_ref()
+        .map(|(path, _)| path.with_extension("ready"));
     let model = super::depth::model(root)?;
     let (tx, rx) = std::sync::mpsc::sync_channel::<Packet>(4);
     std::thread::scope(|scope| {
         let worker = scope.spawn(move || {
             let job = || -> Result<()> {
-                if let Some(path) = matched {
-                    return super::dense::stream(&model, rx, rays, path);
+                if let Some((path, cache)) = matched {
+                    return super::dense::stream(&model, rx, rays, path, cache);
                 }
                 let mut writer = super::rays::Writer::new(&model, rays)?;
                 for (pair, pose) in rx {
@@ -50,8 +53,8 @@ pub fn detail_inputs(
         let written = worker.join().map_err(|_| "Stereo input worker stopped")?;
         written?;
         result?;
-        if let Some(path) = matched {
-            File::create_new(path.with_extension("ready"))?.sync_all()?;
+        if let Some(path) = ready {
+            File::create_new(path)?.sync_all()?;
         }
         Ok(())
     })

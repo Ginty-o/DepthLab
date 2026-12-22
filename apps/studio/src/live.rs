@@ -1607,6 +1607,8 @@ fn drift_warns_once_without_sounding_a_false_return() {
     assert_eq!(a.transition(8, 0, true), None);
 }
 pub struct Options {
+    pub quality: super::quality::Quality,
+    pub disk_first: bool,
     pub detail: bool,
     pub playback_only: bool,
     pub name: String,
@@ -1776,6 +1778,8 @@ impl Live {
         source: Source,
         mut project: super::project::Project,
         Options {
+            quality,
+            disk_first,
             name,
             playback_only,
             detail,
@@ -1784,6 +1788,10 @@ impl Live {
             dir,
         }: Options,
     ) -> Self {
+        let detail = detail
+            && (quality != super::quality::Quality::Fast
+                || !project.prefixes.is_empty()
+                || matches!(source, Source::Replay(_)) && project.takes.is_empty());
         let stats = Shared::default();
         let control = Arc::<DepthControl>::default();
         let (c, s) = (control.clone(), stats.clone());
@@ -1839,6 +1847,16 @@ impl Live {
                 s.far = project.far;
             }
             if matches!(source, Source::Usb(DepthMode::RapidFill(_))) {
+                control.buffer.enabled.store(
+                    !disk_first
+                        && matches!(
+                            source,
+                            Source::Usb(DepthMode::RapidFill(
+                                depthlab_usb::sdk::ScanLimit::UntilStop
+                            ))
+                        ),
+                    std::sync::atomic::Ordering::Release,
+                );
                 control.exposure.enable();
                 s.preview = project.preview.take();
                 s.keep_preview = true;
@@ -2001,6 +2019,7 @@ impl Live {
                                             limit: project.prefixes.get(&path).copied(),
                                             source: project.source_recipe.as_deref(),
                                             standard_pitch: actual_pitch,
+                                            quality,
                                         },
                                         &r.cancel,
                                         warm,
@@ -2242,6 +2261,19 @@ impl Live {
                     }
                 }
             });
+            let buffer = &self.control.buffer;
+            if buffer.enabled.load(Acquire) && (scanning || settling) {
+                let pending = buffer.pending.load(Acquire) as f64 / 1e9;
+                let resident = buffer.resident.load(Acquire) as f64 / 1e9;
+                let saved = buffer.written.load(Acquire) as f64 / 1e9;
+                ui.small(if settling {
+                    format!("Saving recording   {pending:.2} GB remaining")
+                } else if buffer.spilling.load(Acquire) {
+                    format!("Switched to disk   {saved:.2} GB written   /   {pending:.2} GB queued")
+                } else {
+                    format!("RAM   {resident:.2} GB packed   /   {pending:.2} GB to save on Stop")
+                });
+            }
             if scanning {
                 let s = self.stats.lock().unwrap();
                 ui.horizontal_wrapped(|ui| {

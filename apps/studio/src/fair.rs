@@ -93,9 +93,13 @@ fn memory() -> (u64, u64) {
 }
 // A saved PLY can be inspected without the additional copies needed for
 // merging layers. Leave the ordinary project and edit limits unchanged.
+pub fn fits_generated(nv: usize, nf: usize) -> bool {
+    fits_large_view(nv, nf, detail_memory(), u64::MAX)
+}
 fn fits_large_view(nv: usize, nf: usize, free: u64, file_bytes: u64) -> bool {
-    nv <= 40_000_000
-        && nf <= 80_000_000
+    // The packed vertex stride and draw index offsets use signed GL byte sizes.
+    nv <= i32::MAX as usize / 28
+        && nf <= i32::MAX as usize / 12
         && file_bytes >= nv as u64 * 6 + nf as u64 * 8
         // CPU points, normals, packed geometry and GPU staging. Per face,
         // allow for usize indices, two u32 copies, upload and selection.
@@ -191,6 +195,8 @@ fn large_inspection_needs_plausible_bytes_and_ram() {
     assert!(fits_large_view(25_000_000, 49_000_000, 32 << 30, 2 << 30));
     assert!(!fits_large_view(25_000_000, 49_000_000, 8 << 30, 2 << 30));
     assert!(!fits_large_view(25_000_000, 49_000_000, 32 << 30, 128));
-    assert!(!fits_large_view(41_000_000, 49_000_000, 64 << 30, 2 << 30));
+    assert!(fits_large_view(41_000_000, 82_000_000, 64 << 30, 2 << 30));
+    assert!(!fits_large_view(77_000_000, 49_000_000, 64 << 30, 2 << 30));
+    assert!(!fits_large_view(1_000_000, 180_000_000, 64 << 30, 2 << 30));
     assert!(!fits(25_000_000, 49_000_000));
 }
