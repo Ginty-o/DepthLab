@@ -1,4 +1,6 @@
 //! Offline range check for stationary --ir-pulse-plane recordings.
+#[cfg(test)]
+mod illumination;
 use depthlab_stereo::{
     Model, Point,
     gpu::{Preview, Rectified},

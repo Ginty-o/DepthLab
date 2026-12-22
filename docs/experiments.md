@@ -1014,3 +1014,7 @@ Stationary center medians were 2.782 and 3.082 m after the reported 12 inch move
 ## E177 / Color hallway replay
 
 The all-ray field held 426,641 points. A second checked row set increased the count from 51,867 to 104,459. 376,683 candidates projected to the color camera. Repeated exports matched, and the original checked fields survived unchanged. No new device activity. See [E177](e177.md).
+
+## E177 follow-up / IR on and off, same stationary view
+
+Replayed three recorded E176 flashes. In the hallway 84,035 lit and 44,194 ambient rays survived the shared disparity and 50 mm spread tests. Direct pattern agreement supported 40,019 lit points. No new device use. See [IR comparison](e177-ir.md).

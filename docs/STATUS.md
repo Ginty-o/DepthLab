@@ -4,6 +4,8 @@
 
 [Color clouds and Gaussian splats](e177.md) are installed for offline stationary flash inspection. The hallway recording yielded 426,641 estimates with 104,459 passing stereo checks on both row sets combined. Use Match status and orbit before interpreting the color image. No camera, registration, room fusion or exposure changes.
 
+[IR on/off replay](e177-ir.md) retained 84,035 hallway estimates with IR versus 44,194 before the pulse after both repeatability checks. The isolated pattern did not corroborate the 471 retained beyond 6 m. No live changes.
+
 ## Previous handoff - E176
 
 [Experimental Room mode and hallway review](e176.md) are installed. Room uses 15 mm voxels and a 3.4 m cutoff. Inspect the separate hallway point clouds with --view. Stationary camera returns around 3 m are possible, incomplete and sensitive to contrast. A moving room sweep remains open. Keep the normal supervision and brightness checks in place.

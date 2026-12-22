@@ -500,3 +500,7 @@ Keep a 3.4 m fusion cutoff. Stable passive stereo matches beyond 6 m coexist wit
 ## E177 / Keep visual density separate from registration
 
 Expose every solvable ray for inspection, preserve the previous checked set and run its checks on the missing rows. Keep appearance controls and unverified geometry outside the tracker. A single viewpoint can look complete even with major disparity errors. See [E177](e177.md).
+
+## E177 follow-up / Keep stationary IR subtraction offline
+
+The projected pattern improves close coverage. Combining off and lit views added little in the hallway, dropped far returns and needs a static viewpoint. Keep the normal illuminated stereo workflow and validate far surfaces from another pose. See [IR comparison](e177-ir.md).
