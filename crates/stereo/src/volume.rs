@@ -75,6 +75,15 @@ impl Volume {
     pub fn continuous_replay(&mut self) {
         self.block_limit = (3usize << 30) / std::mem::size_of::<[Sample; 512]>();
     }
+    /// Limit replay allocations on constrained hosts. Zero means unknown.
+    pub fn reserve_for_extraction(&mut self, free: u64) {
+        if free != 0 {
+            let bytes = free.saturating_sub(384 << 20) / 2;
+            self.block_limit = self
+                .block_limit
+                .min((bytes / size_of::<[Sample; 512]>() as u64) as usize);
+        }
+    }
     pub fn block_count(&self) -> usize {
         self.blocks.len()
     }
@@ -294,6 +303,9 @@ impl Volume {
         Ok(())
     }
     fn edges(&self) -> Vec<(Key, usize, bool)> {
+        self.bounded_edges(usize::MAX).expect("unbounded")
+    }
+    fn bounded_edges(&self, limit: usize) -> Result<Vec<(Key, usize, bool)>> {
         let mut edges = Vec::new();
         for (&key, b) in &self.blocks {
             for (i, s) in b.iter().enumerate() {
@@ -310,13 +322,36 @@ impl Volume {
                         continue;
                     };
                     if (d < 0.) != (s.d < 0.) {
+                        if edges.len() >= limit {
+                            return Err("standard edge budget exceeded".into());
+                        }
                         edges.push((k, axis, s.d < 0.))
                     }
                 }
             }
         }
         edges.sort_unstable();
-        edges
+        Ok(edges)
+    }
+    /// Bound topology scratch independently of the volume. The public
+    /// preview and research extractors keep their previous limits.
+    pub fn replay_mesh(&self, model: Option<&Model>, free: u64) -> Result<Mesh> {
+        let limit = if free == 0 {
+            8_000_000
+        } else {
+            (free.saturating_sub(384 << 20) / 512).min(8_000_000) as usize
+        };
+        let mut mesh = self.triangulate(self.bounded_edges(limit)?, |k| self.get(k));
+        if self.eyes.is_some() {
+            mesh = self.views.filter(mesh)
+        }
+        if let Some(m) = model {
+            let r = m.axes.cast::<f32>();
+            for v in &mut mesh.vertices {
+                *v = r * *v;
+            }
+        }
+        Ok(mesh)
     }
     pub(crate) fn extract(&self) -> Mesh {
         self.triangulate(self.edges(), |k| self.get(k))
@@ -440,6 +475,23 @@ impl Volume {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn offline_budget_precedes_allocation_and_limits_crossings() {
+        let mut v = Volume::new(1.).unwrap();
+        v.reserve_for_extraction(0);
+        assert_eq!(v.block_limit, 60000);
+        v.reserve_for_extraction(512 << 20);
+        assert!(v.block_limit < 60000);
+        v.frames = 4;
+        let mut b = Box::new([Sample::default(); 512]);
+        for (i, x) in b.iter_mut().enumerate() {
+            x.n = 3;
+            x.d = if i % 2 == 0 { 1. } else { -1. };
+        }
+        v.blocks.insert([0; 3], b);
+        assert!(v.bounded_edges(5).is_err());
+        assert!(v.bounded_edges(5000).unwrap().len() > 5);
+    }
     #[test]
     fn continuous_budget_is_lazy_and_only_limits_new_blocks() {
         let mut v = Volume::new(1.).unwrap();

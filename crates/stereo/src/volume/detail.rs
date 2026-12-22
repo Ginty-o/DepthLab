@@ -18,7 +18,7 @@ struct Vote {
     near: u16,
 }
 impl Vote {
-    fn observe(&mut self, d: f32, w: f32, pitch: f32) {
+    fn observe(&mut self, d: f32, w: f32, pitch: f32, coarse: bool) {
         let err = d - self.mean;
         let weight = if self.hits < 3 {
             w
@@ -30,7 +30,9 @@ impl Vote {
         self.scatter = (1. - a) * (self.scatter + a * err * err);
         self.sum += weight;
         self.hits += 1;
-        if d.abs() < pitch * 1.85 {
+        // Coarse nodes are two pitches apart. A plane exactly on a node
+        // still needs a measured sign on the neighboring node.
+        if d.abs() < pitch * if coarse { 2.25 } else { 1.85 } {
             self.near += 1;
         }
     }
@@ -57,6 +59,32 @@ fn slot(i: usize, fine: bool) -> usize {
     }
 }
 impl Grid {
+    // Combine surrounding usable votes after topology cleanup. Odd nodes of
+    // coarse tiles carry interpolated geometry, never extra observations.
+    fn support(&self, p: &V) -> u8 {
+        let k = (p / self.pitch).map(|x| x.floor() as i32);
+        let mut confidence = 0.;
+        let mut count = 0;
+        for corner in 0..8 {
+            let key = std::array::from_fn(|j| k[j] + ((corner >> j) & 1));
+            let (block, i) = address(key);
+            let Some(&id) = self.idx.get(&block) else {
+                continue;
+            };
+            let fine = self.fine[id];
+            let v = self.data[id][slot(i, fine)];
+            if v.valid(self.pitch).is_none() {
+                continue;
+            }
+            let strength = (v.sum / 14.).min(1.).sqrt();
+            let near = (v.near as f32 / v.hits as f32).sqrt();
+            let stable = 1. / (1. + v.scatter / (self.pitch * self.pitch));
+            confidence += strength * near * stable * if fine { 1. } else { 0.90 };
+            count += 1;
+        }
+        (255. * confidence / count.max(1) as f32).round() as u8
+    }
+
     fn measured(&self, k: Key) -> Option<f32> {
         let (block, i) = address(k);
         let id = *self.idx.get(&block)?;
@@ -129,20 +157,24 @@ impl Grid {
                 for i in (0..8).step_by(step) {
                     let z = xyz.z;
                     let a = 660. * scale / z;
-                    let x = (xyz.x * a + 384. * scale + 0.25 * scale).floor() as i32;
-                    let y = (xyz.y * a + 316. * scale + 0.25 * scale).floor() as i32;
+                    let u = xyz.x * a + 384. * scale + 0.25 * scale;
+                    let v = xyz.y * a + 316. * scale + 0.25 * scale;
+                    let x = u.floor() as i32;
+                    let y = v.floor() as i32;
                     xyz += dx;
                     if x < 0 || y < 0 || x >= f.w as i32 || y >= f.h as i32 || z < 100. {
                         continue;
                     }
-                    let d = f.depth[x as usize + f.w * y as usize] - z;
+                    let (x, y) = (x as usize, y as usize);
+                    let d = f.depth[x + f.w * y] - z;
                     if d.abs() > pitch * 2.75 {
                         continue;
                     }
                     block[slot(i + 8 * j + 64 * k, step == 1)].observe(
                         d,
-                        (280. / z).powi(2).clamp(0.4, 1.2),
+                        (280. / z).powi(2).clamp(0.4, 1.2) * f.light(x, y),
                         pitch,
+                        step == 2,
                     );
                 }
             }
@@ -215,6 +247,7 @@ struct Frame {
     r: Matrix3<f32>,
     v: V,
     depth: Vec<f32>,
+    luma: Vec<u8>,
     scale: usize,
     w: usize,
     h: usize,
@@ -225,7 +258,28 @@ fn word(reader: &mut impl Read) -> Result<u32> {
     Ok(u32::from_le_bytes(b))
 }
 impl Frame {
-    fn read(reader: &mut impl Read, scale: usize) -> Result<Self> {
+    // Use actual local return, including the delay between command and shutter.
+    // Brightness modulates the weight only, never the measured range or sign.
+    fn light(&self, x: usize, y: usize) -> f32 {
+        if self.luma.is_empty() {
+            return 1.;
+        }
+        let v = self.luma[x / self.scale + 768 * (y / self.scale)] as f32;
+        0.72 + 0.28 * (v / 12.).min((255. - v) / 25.).clamp(0., 1.)
+    }
+    fn relief(&self, k: usize, stride: usize, pitch: f32) -> bool {
+        let z = self.depth[k];
+        [stride, stride * self.w].into_iter().any(|d| {
+            let (a, b) = (self.depth[k - d], self.depth[k + d]);
+            // Second difference rejects sloping planes. At a step require
+            // agreement with at least one neighbor to avoid isolated spikes.
+            a > 0.
+                && b > 0.
+                && (a + b - 2. * z).abs() > pitch * 0.90
+                && (z - a).abs().min((z - b).abs()) < pitch * 1.35
+        })
+    }
+    fn read(reader: &mut impl Read, scale: usize, lit: bool) -> Result<Self> {
         let mut a = [0.; 12];
         for v in &mut a {
             *v = f32::from_bits(word(reader)?);
@@ -253,10 +307,13 @@ impl Frame {
         {
             return Err("invalid depth".into());
         }
+        let mut luma = vec![0; if lit { 768 * 632 } else { 0 }];
+        reader.read_exact(&mut luma)?;
         Ok(Self {
             r,
             v,
             depth,
+            luma,
             scale,
             w,
             h,
@@ -277,14 +334,12 @@ impl Frame {
                 let v = (y as f32 + 0.25 * (2. - scale)) / scale - 316.;
                 let p = self.r.transpose() * (V::new(u * z / 660., v * z / 660., z) - self.v);
                 let ray = self.r.transpose() * V::new(u / 660., v / 660., 1.);
-                let edge = [self.depth[k + stride], self.depth[k + stride * self.w]]
-                    .iter()
-                    .any(|&d| d > 0. && (z - d).abs() > pitch * 1.2);
+                let edge = self.relief(k, stride, pitch);
                 // Include the signed band on both sides of a tile boundary.
-                for delta in [0., -1.7, 1.7] {
+                for delta in [0., -2.25, 2.25] {
                     let tile =
                         ((p + ray * (delta * pitch)) / (pitch * 8.)).map(|x| x.floor() as i32);
-                    *touched.entry(tile.into()).or_insert(false) |= edge || z < 260.;
+                    *touched.entry(tile.into()).or_insert(false) |= edge;
                 }
             }
         }
@@ -298,14 +353,22 @@ pub fn reconstruct(reader: &mut (impl Read + Seek), pitch: f32) -> Result<Mesh> 
 pub fn reconstruct_checked(
     reader: &mut (impl Read + Seek),
     pitch: f32,
-    mut check: impl FnMut() -> Result<()>,
+    check: impl FnMut() -> Result<()>,
 ) -> Result<Mesh> {
+    reconstruct_supported(reader, pitch, check).map(|q| q.0)
+}
+pub fn reconstruct_supported(
+    reader: &mut (impl Read + Seek),
+    pitch: f32,
+    mut check: impl FnMut() -> Result<()>,
+) -> Result<(Mesh, Vec<u8>)> {
     check()?;
     let mut magic = [0; 8];
     reader.read_exact(&mut magic)?;
     let n = word(reader)?;
     let scale = word(reader)? as usize;
-    if &magic != b"DLVOL040"
+    let lit = &magic == b"DLVOL041";
+    if (!lit && &magic != b"DLVOL040")
         || !matches!(scale, 1 | 2)
         || !(6..=600).contains(&n)
         || !(0.18..=1.0).contains(&pitch)
@@ -323,7 +386,7 @@ pub fn reconstruct_checked(
         std::thread::scope(|scope| -> Result<()> {
             let mut batch = vec![];
             for _ in first..(first + 6).min(n) {
-                let f = Frame::read(reader, scale)?;
+                let f = Frame::read(reader, scale, lit)?;
                 batch.push(scope.spawn(move || f.tiles(pitch)));
             }
             for task in batch {
@@ -351,7 +414,14 @@ pub fn reconstruct_checked(
         fine: vec![],
         pitch,
     };
-    for (k, (seen, sharp)) in census {
+    // Preserve a one-block margin on either side of recurring relief.
+    // Flat interiors remain on the coarser sub-lattice.
+    let detail = |k: &Key| {
+        census
+            .get(k)
+            .is_some_and(|&(seen, sharp)| sharp >= 3 && sharp * 2 >= seen)
+    };
+    for (&k, &(seen, _)) in &census {
         if seen < 4 {
             continue;
         }
@@ -359,15 +429,11 @@ pub fn reconstruct_checked(
             return Err("detail tile budget exceeded, increase pitch".into());
         }
         grid.idx.insert(k, grid.fine.len());
-        grid.fine.push(sharp >= 3 && sharp * 2 >= seen);
-        grid.data.push(vec![
-            Vote::default();
-            if sharp >= 3 && sharp * 2 >= seen {
-                512
-            } else {
-                64
-            }
-        ]);
+        let fine = detail(&k)
+            || (0..3).any(|axis| detail(&shift(k, axis, -1)) || detail(&shift(k, axis, 1)));
+        grid.fine.push(fine);
+        grid.data
+            .push(vec![Vote::default(); if fine { 512 } else { 64 }]);
     }
     let _ = writeln!(
         std::io::stdout().lock(),
@@ -381,14 +447,14 @@ pub fn reconstruct_checked(
         "tile selection {:?}",
         start.elapsed()
     );
-    let gpu = if std::env::var("DEPTHLAB_GPU_FUSION").as_deref() == Ok("1") {
+    let gpu = if !lit && std::env::var("DEPTHLAB_GPU_FUSION").as_deref() == Ok("1") {
         Some(fusion::Integrator::new(&grid)?)
     } else {
         None
     };
     for keys in schedule {
         check()?;
-        let f = Frame::read(reader, scale)?;
+        let f = Frame::read(reader, scale, lit)?;
         if let Some(gpu) = &gpu {
             gpu.add(&grid, &keys, &f);
         } else {
@@ -410,7 +476,12 @@ pub fn reconstruct_checked(
     if mesh.faces.is_empty() {
         return Err("no supported surface".into());
     }
-    Ok(mesh)
+    let mut support = Vec::with_capacity(mesh.vertices.len());
+    for chunk in mesh.vertices.chunks(16384) {
+        check()?;
+        support.extend(chunk.iter().map(|p| grid.support(p)));
+    }
+    Ok((mesh, support))
 }
 
 #[cfg(test)]
@@ -437,7 +508,12 @@ mod tests {
                 continue;
             }
             for _ in 0..4 {
-                g.data[id][slot(i, g.fine[id])].observe(x as f32 * 0.0625, 1., g.pitch);
+                g.data[id][slot(i, g.fine[id])].observe(
+                    x as f32 * 0.0625,
+                    1.,
+                    g.pitch,
+                    !g.fine[id],
+                );
             }
         }
         for x in -8..8 {
@@ -472,6 +548,108 @@ mod tests {
             d.extend(row);
         }
         d
+    }
+    #[test]
+    fn tilted_plane_spike_and_step_get_distinct_treatment() {
+        let raw = data(10);
+        let mut f = Frame::read(&mut &raw[16..], 1, false).unwrap();
+        let k = 315 * 768 + 375;
+        f.depth.fill(300.);
+        f.depth[k - 2] = 299.;
+        f.depth[k + 2] = 301.;
+        assert!(!f.relief(k, 2, 0.4));
+        f.depth[k - 2] = 301.;
+        assert!(!f.relief(k, 2, 0.4));
+        f.depth[k - 2] = 300.;
+        assert!(f.relief(k, 2, 0.4));
+    }
+    #[test]
+    fn mixed_returns_favor_clean_depth_without_creating_depth() {
+        let raw = data(10);
+        let mut f = Frame::read(&mut &raw[16..], 1, false).unwrap();
+        f.luma = vec![60; 768 * 632];
+        f.luma[1] = 0;
+        f.luma[2] = 255;
+        let mut weighted = Vote::default();
+        let mut equal = Vote::default();
+        for (x, d) in [(0, 0.), (1, 0.22), (2, 0.22)] {
+            weighted.observe(d, f.light(x, 0), 0.4, false);
+            equal.observe(d, 1., 0.4, false);
+        }
+        assert!(weighted.valid(0.4).unwrap() < equal.valid(0.4).unwrap());
+        let mut archive = b"DLVOL041".to_vec();
+        archive.extend(&raw[8..16]);
+        for frame in raw[16..].chunks_exact(48 + 4 * 768 * 632) {
+            archive.extend(frame);
+            archive.extend(&f.luma);
+        }
+        let (m, s) = reconstruct_supported(&mut Cursor::new(&archive), 0.35, || Ok(())).unwrap();
+        assert_eq!(m.vertices.len(), s.len());
+        assert!(s.iter().any(|&v| v > 30));
+        archive.pop();
+        assert!(reconstruct(&mut Cursor::new(&archive), 0.35).is_err());
+    }
+    #[test]
+    fn known_steps_with_noise_partial_dropout_and_mixed_returns() {
+        let mut raw = b"DLVOL041".to_vec();
+        raw.extend(12u32.to_le_bytes());
+        raw.extend(1u32.to_le_bytes());
+        let mut seed = 17u32;
+        for i in 0..12 {
+            // Three levels at unknown grid phases. Alternate motion and local
+            // clipping. Deliberately bias only the poorly exposed observations.
+            let t = (i as f32 - 5.5) * 0.29;
+            for a in [1., 0., 0., t, 0., 1., 0., 0., 0., 0., 1., 270.17] {
+                raw.extend(a.to_le_bytes());
+            }
+            let mut depth = vec![0f32; 768 * 632];
+            let mut light = vec![80u8; 768 * 632];
+            for y in 270..362 {
+                for x in 315..453 {
+                    let k = x + y * 768;
+                    seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+                    if seed % 19 == 1 {
+                        continue;
+                    }
+                    let u = (x as f32 - 383.75) * 270.17 / 660. - t;
+                    let step = if u < -8. {
+                        0.
+                    } else if u > 8. {
+                        2.
+                    } else {
+                        0.50
+                    };
+                    let bias = if i % 4 == 0 && step > 0. {
+                        light[k] = if i % 8 == 0 { 0 } else { 255 };
+                        0.10
+                    } else {
+                        0.
+                    };
+                    let z = 270.17 - step + bias + 0.08 * ((seed >> 16) as f32 / 65536. - 0.5);
+                    depth[k] = f32::from_bits(z.to_bits().to_le());
+                }
+            }
+            raw.extend(bytemuck::cast_slice::<_, u8>(&depth));
+            raw.extend(&light);
+        }
+        for pitch in [0.38, 0.48] {
+            let (m, _) = reconstruct_supported(&mut Cursor::new(&raw), pitch, || Ok(())).unwrap();
+            let levels = [-16., 0., 16.].map(|x| {
+                let mut z: Vec<_> = m
+                    .vertices
+                    .iter()
+                    .filter(|v| (v.x - x).abs() < 4. && v.y.abs() < 10.)
+                    .map(|v| v.z)
+                    .collect();
+                eprintln!("band {x} samples {}", z.len());
+                assert!(z.len() > 200);
+                z.sort_by(f32::total_cmp);
+                z[z.len() / 2]
+            });
+            let heights = [levels[0] - levels[1], levels[0] - levels[2]];
+            eprintln!("grid {pitch}, synthetic step estimates {heights:?}");
+            assert!((heights[0] - 0.50).abs() < 0.05 && (heights[1] - 2.).abs() < 0.05);
+        }
     }
     #[test]
     fn opposing_observations_retain_two_distinct_surfaces_and_step() {
@@ -511,12 +689,12 @@ mod tests {
     #[test]
     fn low_confidence_or_competing_depths_are_unknown() {
         let mut v = Vote::default();
-        v.observe(0., 1., 0.5);
-        v.observe(0., 1., 0.5);
+        v.observe(0., 1., 0.5, false);
+        v.observe(0., 1., 0.5, false);
         assert!(v.valid(0.5).is_none());
         let mut mixed = Vote::default();
         for i in 0..10 {
-            mixed.observe(if i % 2 == 0 { 0.91 } else { -0.91 }, 1., 0.5);
+            mixed.observe(if i % 2 == 0 { 0.91 } else { -0.91 }, 1., 0.5, false);
         }
         assert!(mixed.valid(0.5).is_none());
     }

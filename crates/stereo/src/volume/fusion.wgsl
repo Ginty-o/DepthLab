@@ -40,6 +40,6 @@ fn integrate(@builtin(workgroup_id) group:vec3u,@builtin(local_invocation_index)
         let a=w/(w+old.y);
         let mean=old.x+min(a*err,1e6);
         let scatter=(1.-a)*(old.z+min(a*err*err,1e6));
-        votes[base+i]=vec4f(mean,old.y+w,scatter,f32(count+1u+select(0u,1024u,abs(d)<pitch*1.85)));
+        votes[base+i]=vec4f(mean,old.y+w,scatter,f32(count+1u+select(0u,1024u,abs(d)<pitch*select(1.85,2.25,step==2u))));
     }
 }

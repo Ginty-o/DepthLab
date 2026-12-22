@@ -90,9 +90,15 @@ def archive(frames, data, graph, out, progress):
     g = corrections(frames["id"][picks], graph)
     poses = frames["P"][picks] @ np.linalg.inv(g)
     with out.open("xb") as f:
-        f.write(struct.pack("<8sII", b"DLVOL040", len(picks), 2))
+        f.write(struct.pack("<8sII", b"DLVOL041", len(picks), 2))
         for i, k in enumerate(picks):
             if i % 20 == 0:
                 progress(9, f"Combining measurements   /   {i + 1} of {len(picks)}")
             f.write(poses[i].astype("<f4").tobytes())
             data["full"][k].tofile(f)
+            left = frames["left"][k] if "left" in frames.dtype.names else cv2.resize(
+                frames["img"][k][0], (768, 632), interpolation=cv2.INTER_AREA
+            )
+            if left.shape != (632, 768) or left.dtype != np.uint8:
+                raise ValueError("Invalid infrared weight image")
+            left.tofile(f)

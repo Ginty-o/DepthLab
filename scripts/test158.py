@@ -24,6 +24,30 @@ def rows(*groups):
 
 
 class DetailTests(unittest.TestCase):
+    def test_archive_keeps_the_correct_ir_return_for_each_depth_view(self):
+        ids = np.arange(6, dtype="<u4")
+        frames = np.zeros(
+            6, dtype=[("id", "<u4"), ("P", "<f4", (3, 4)), ("left", "u1", (632, 768))]
+        )
+        frames["P"][:, :, :3] = np.eye(3)
+        frames["id"] = ids
+        data = np.zeros(6, dtype=dense158.FORMAT)
+        for i in ids:
+            frames["left"][i].fill(4 + int(i) * 50)
+            data["full"][i].fill(270.0 + int(i))
+        with tempfile.TemporaryDirectory() as tmp:
+            dest = Path(tmp) / "tiny.vol"
+            poses = np.repeat(np.eye(4)[None], 6, axis=0)
+            with patch.object(dense158, "corrections", return_value=poses):
+                dense158.archive(frames, data, None, dest, lambda *_: None)
+            with dest.open("rb") as saved:
+                self.assertEqual(saved.read(16), struct.pack("<8sII", b"DLVOL041", 6, 2))
+                for i in ids:
+                    self.assertEqual(saved.read(48), frames["P"][i].tobytes())
+                    self.assertEqual(saved.read(1536 * 1264 * 4), data["full"][i].tobytes())
+                    self.assertEqual(saved.read(768 * 632), frames["left"][i].tobytes())
+                self.assertEqual(saved.read(1), b"")
+
     def test_recovery_does_not_retime_or_relabel_the_original(self):
         data = rows(80, 220, 30)
         data[150]["status"] = "lost"

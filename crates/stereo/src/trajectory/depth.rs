@@ -17,6 +17,7 @@ pub struct Alignment {
     pub after: f64,
     pub samples: usize,
     pub applied: bool,
+    pub revisits: usize,
 }
 #[derive(Clone, Copy)]
 struct Camera {
@@ -171,6 +172,103 @@ fn eligible(before: Score, after: Score) -> bool {
         && after.hits * 100 >= before.hits * 99
         && after.mean() < 0.96 * before.mean()
 }
+// Index occupied world tiles, then verify each proposed loop against both
+// measured images. Rank deterministically and spread hypotheses across time.
+// The index only proposes pairs. It cannot add a pose constraint by itself.
+fn spatial(
+    c: &[Camera],
+    train: &[Vec<Sample>],
+    views: &[DepthView],
+    check: &impl Fn() -> Result<()>,
+) -> Result<Vec<(usize, usize)>> {
+    use std::collections::HashMap;
+    let mut index = HashMap::<[i32; 3], Vec<usize>>::new();
+    let mut sizes = Vec::new();
+    let mut loops = Vec::new();
+    for (j, cloud) in train.iter().enumerate() {
+        if j % 8 == 0 {
+            check()?;
+        }
+        let cam = c[j];
+        let mut tiles = cloud
+            .iter()
+            .map(|s| {
+                let p = cam.r.transpose() * (s.p - cam.t);
+                [p.x, p.y, p.z].map(|v| (v / 12.).floor() as i32)
+            })
+            .collect::<Vec<_>>();
+        tiles.sort_unstable();
+        tiles.dedup();
+        sizes.push(tiles.len());
+        let mut counts = vec![0usize; j];
+        for tile in tiles {
+            let list = index.entry(tile).or_default();
+            for &i in list.iter() {
+                counts[i] += 1;
+            }
+            list.push(j);
+        }
+        let mut candidates = counts
+            .into_iter()
+            .enumerate()
+            .filter_map(|(i, n)| {
+                let sum = sizes[i] + sizes[j];
+                (j - i >= 12 && n >= 20 && 10 * n >= sum)
+                    .then(|| (std::cmp::Reverse(n * 10000 / sum), i))
+            })
+            .collect::<Vec<_>>();
+        candidates.sort_unstable();
+        let mut used = Vec::<usize>::new();
+        for (_, i) in candidates.into_iter().take(80) {
+            if used.iter().any(|v| v.abs_diff(i) < 10) {
+                continue;
+            }
+            used.push(i);
+            let confirmed = |a: usize, b: usize| {
+                let mut s = Score::default();
+                let mut normals = P::zeros();
+                pairs(c[a], c[b], &train[a], views[b].depth, |m| {
+                    let n = m.n;
+                    let old = s.hits;
+                    s.push(m);
+                    if s.hits > old {
+                        normals += n;
+                    }
+                });
+                // Flat patches alone do not identify an arbitrary return.
+                s.hits >= 80 && s.hits * 10 >= s.seen * 7 && normals.norm() < 0.993 * s.hits as f32
+            };
+            if confirmed(i, j) && confirmed(j, i) {
+                loops.push((i, j));
+            }
+            if used.len() >= 4 {
+                break;
+            }
+        }
+    }
+    Ok(loops)
+}
+pub fn revisit_links(
+    views: &[DepthView],
+    check: &impl Fn() -> Result<()>,
+) -> Result<Vec<(usize, usize)>> {
+    if views.len() > 600
+        || views
+            .iter()
+            .any(|v| v.depth.len() != 768 * 632 || v.rows.iter().any(|v| !v.is_finite()))
+    {
+        return Err("Invalid spatial link input".into());
+    }
+    let c = views
+        .iter()
+        .map(|v| Camera::from(v.rows))
+        .collect::<Vec<_>>();
+    let train = views
+        .iter()
+        .map(|v| samples(v.depth, 5))
+        .collect::<Vec<_>>();
+    spatial(&c, &train, views, check)
+}
 /// Inputs must already have passed calibration, pose, and depth validation.
 pub fn align(views: &[DepthView], check: &impl Fn() -> Result<()>) -> Result<Alignment> {
     let n = views.len();
@@ -203,6 +301,12 @@ pub fn align(views: &[DepthView], check: &impl Fn() -> Result<()>) -> Result<Ali
             }
         }
     }
+    let temporal = links.len();
+    for link in spatial(&base, &train, views, check)? {
+        if !links.contains(&link) {
+            links.push(link);
+        }
+    }
     let (before, old) = evaluate(&base, &hold, views, &links);
     let mut result = Alignment {
         rows: views.iter().map(|v| v.rows).collect(),
@@ -210,6 +314,7 @@ pub fn align(views: &[DepthView], check: &impl Fn() -> Result<()>) -> Result<Ali
         after: before.mean(),
         samples: before.seen,
         applied: false,
+        revisits: links.len() - temporal,
     };
     if before.seen < 1000 {
         return Ok(result);
@@ -439,6 +544,32 @@ mod tests {
         let v: Vec<_> = (0..6).map(|_| plane(&z, 0.)).collect();
         assert!(align(&v, &|| Err("cancel".into())).is_err());
         assert!(align(&v[1..], &|| Ok(())).is_err());
+    }
+    #[test]
+    fn nonperiodic_return_after_excursion_needs_real_overlap() {
+        let z = (0..768 * 632)
+            .map(|i| 300. + (i % 768) as f32 * 0.11 * ((i / 768 / 55 % 2) as f32 - 0.5) * 2.)
+            .collect::<Vec<_>>();
+        let varied = (0..768 * 632)
+            .map(|i| 300. + ((i % 768) as f32 * 0.017).sin() * 12.)
+            .collect::<Vec<_>>();
+        let mut views: Vec<_> = (0..18).map(|_| plane(&z, 0.)).collect();
+        for v in &mut views[1..17] {
+            v.rows[3] = 410.;
+        }
+        views[0] = plane(&varied, 0.);
+        views[17] = plane(&varied, 0.65);
+        let pairs = revisit_links(&views, &|| Ok(())).unwrap();
+        assert!(pairs.contains(&(0, 17)) && !pairs.contains(&(0, 15)));
+        views[17] = plane(&varied, 8.);
+        assert!(
+            !revisit_links(&views, &|| Ok(()))
+                .unwrap()
+                .contains(&(0, 17))
+        );
+        let flat = vec![300.; 768 * 632];
+        let views: Vec<_> = (0..18).map(|_| plane(&flat, 0.)).collect();
+        assert!(revisit_links(&views, &|| Ok(())).unwrap().is_empty());
     }
     #[test]
     fn guard_against_cherry_picking_and_local_regression() {
