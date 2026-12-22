@@ -15,6 +15,7 @@ pub struct PreviewState {
 }
 #[derive(Clone)]
 pub struct Project {
+    pub source_recipe: Option<PathBuf>,
     pub layout: Option<super::anchors::Layout>,
     pub dense_preview: bool,
     pub recovery: Recovery,
@@ -30,6 +31,7 @@ pub struct Project {
 impl Default for Project {
     fn default() -> Self {
         Self {
+            source_recipe: None,
             layout: None,
             dense_preview: false,
             recovery: Recovery::Standard,
@@ -81,6 +83,7 @@ impl Project {
             return Err("expected a new DLFR take, maximum 16".into());
         }
         self.preview = None;
+        self.source_recipe = None;
         self.takes.push(path.to_owned());
         Ok(())
     }
@@ -182,6 +185,7 @@ impl Project {
             _ => return Err("unknown project".into()),
         };
         let mut p = Self {
+            source_recipe: Some(path.to_owned()),
             layout: None,
             dense_preview: false,
             recovery: match parts[0] {

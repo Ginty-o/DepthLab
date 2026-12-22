@@ -977,3 +977,8 @@ Four standard builds were byte-identical. On 258 sampled views the return pass m
 ## E168 / Failure injection and replay
 
 Run cargo test --locked -p depthlab-studio detail::attempts. All five tests passed. An invalid header and a truncated second volume failed independently, then a six-view synthetic plane passed extraction with the expected height. The private E167 recording produced the same mesh bytes after E168 in a second fresh directory. The original standard mesh checksum stayed unchanged. See [limits](e167.md#e168--automatic-retries).
+
+
+## E169 / Resumed builds, return accuracy and synthetic relief
+
+The fresh Studio build and resume harness produced byte-identical standard and detail meshes, poses and confidence. The coarse-grid test exposed missing support at lattice-aligned planes. The repaired 0.48 mm path retained 15,760 of 18,496 PCB rays with 12.94 folds per thousand edges. Actual median return disagreement was 0.251 mm across eligible cells. The 0.020 mm synthetic step error excludes camera and tracking error. 299 enabled Rust tests and 70 Python tests passed. Verified the Confidence overlay in the release viewer. [Setup, controls, rejected alternatives and limitations](e169.md).

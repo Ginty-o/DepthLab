@@ -5,6 +5,7 @@ edition.workspace = true
 publish.workspace = true
 
 [dependencies]
+crc32fast = "1"
 depthlab-reconstruction={path="../../crates/reconstruction"}
 depthlab-usb = { path = "../../crates/usb" }
 eframe = { version = "0.37", default-features = false, features = ["glow", "default_fonts", "x11"] }

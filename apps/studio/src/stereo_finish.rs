@@ -4,7 +4,7 @@ use crate::{dense, fine, live::Pairer};
 use depthlab_stereo::{
     dense::{FULL, HALF},
     tracking::Pose,
-    trajectory::depth::{DepthView, align, screen},
+    trajectory::depth::{DepthView, align, revisit_links, screen},
 };
 use depthlab_usb::{
     Result,
@@ -90,7 +90,7 @@ impl View {
 
 // A jump cannot be crossed just because two views are close in time. Test
 // several local baselines and keep only one connected component.
-fn connected(views: &[View]) -> Result<Vec<usize>> {
+fn connected(views: &[View], check: &impl Fn() -> Result<()>) -> Result<Vec<usize>> {
     let mut labels = (0..views.len()).collect::<Vec<_>>();
     let mut degree = vec![0; views.len()];
     for (i, v) in views.iter().enumerate() {
@@ -107,6 +107,36 @@ fn connected(views: &[View]) -> Result<Vec<usize>> {
                         if *label == a {
                             *label = b;
                         }
+                    }
+                }
+            }
+        }
+    }
+    // Recover separated visits only with two independent, reciprocal links.
+    if labels.windows(2).any(|pair| pair[0] != pair[1]) {
+        let refs = views
+            .iter()
+            .map(|v| DepthView {
+                rows: v.rows,
+                depth: &v.depth,
+            })
+            .collect::<Vec<_>>();
+        let mut witnesses = std::collections::BTreeMap::new();
+        for (i, j) in revisit_links(&refs, check)? {
+            if degree[i] < 2 || degree[j] < 2 || labels[i] == labels[j] {
+                continue;
+            }
+            let (a, b) = if labels[i] < labels[j] {
+                (i, j)
+            } else {
+                (j, i)
+            };
+            let (x, y) = *witnesses.entry((labels[a], labels[b])).or_insert((a, b));
+            if x.abs_diff(a) >= 2 && y.abs_diff(b) >= 2 {
+                let (to, from) = (labels[a], labels[b]);
+                for label in &mut labels {
+                    if *label == from {
+                        *label = to;
                     }
                 }
             }
@@ -267,7 +297,7 @@ pub fn build(
         maps.read_exact(bytemuck::cast_slice_mut(&mut depth))?;
         views.push(View::new(pose_rows, depth)?);
     }
-    let group = connected(&views)?;
+    let group = connected(&views, &check)?;
     let n = group.len().min(400);
     fs::write(
         dir.join("stage.txt"),
@@ -293,7 +323,9 @@ pub fn build(
     } else {
         "stereo.vol"
     }))?);
-    dest.write_all(b"DLVOL040")?;
+    dest.write_all(b"DLVOL041")?;
+    let mut luma = vec![0u8; HALF];
+    let mut weak = 0usize;
     dest.write_all(&(n as u32).to_le_bytes())?;
     dest.write_all(&2u32.to_le_bytes())?;
     // Bound memory and preserve stream order regardless of worker scheduling.
@@ -339,11 +371,18 @@ pub fn build(
                 .iter_mut()
                 .for_each(|v| *v = f32::from_bits(v.to_bits().swap_bytes()));
             dest.write_all(bytemuck::cast_slice(frame))?;
+            let j = selected[first + offset] as u64;
+            rays.seek(SeekFrom::Start(12 + (56 + HALF as u64) * j + 56))?;
+            rays.read_exact(&mut luma)?;
+            weak += luma.iter().filter(|&&v| !(12..=230).contains(&v)).count();
+            dest.write_all(&luma)?;
         }
     }
     dest.flush()?;
+    let loops = aligned.revisits;
+    let weak_pct = 100. * weak as f64 / (n * HALF) as f64;
     Ok(format!(
-        "Stereo detail from {n} of {count} depth views. {}. Held-out agreement {:.3} to {:.3} mm over {} samples (capped mean). Rejected {rejected} of {checked} depth samples by visibility.",
+        "Stereo detail from {n} of {count} depth views, {loops} extra revisit links, {weak_pct:.1}% dark or clipped IR pixels. {}. Held-out agreement {:.3} to {:.3} mm over {} samples (capped mean). Rejected {rejected} of {checked} depth samples by visibility.",
         if aligned.applied {
             "Depth alignment applied"
         } else {
@@ -373,8 +412,11 @@ mod tests {
         }
         views.push(plane(320., 0.));
         views.push(plane(0., 0.));
-        assert_eq!(connected(&views).unwrap(), (0..8).collect::<Vec<_>>());
-        assert!(connected(&views[..5]).is_err());
+        assert_eq!(
+            connected(&views, &|| Ok(())).unwrap(),
+            (0..8).collect::<Vec<_>>()
+        );
+        assert!(connected(&views[..5], &|| Ok(())).is_err());
         assert!(!views[0].supports(&views[8]));
         assert!(!views[0].supports(&views[9]));
         assert!(View::new([0.; 12], vec![0.; HALF]).is_err());
@@ -384,6 +426,9 @@ mod tests {
         let views = (0..13)
             .map(|i| plane(if i < 6 { 295. } else { 320. }, 0.))
             .collect::<Vec<_>>();
-        assert_eq!(connected(&views).unwrap(), (6..13).collect::<Vec<_>>());
+        assert_eq!(
+            connected(&views, &|| Ok(())).unwrap(),
+            (6..13).collect::<Vec<_>>()
+        );
     }
 }

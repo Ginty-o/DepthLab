@@ -463,3 +463,8 @@ A finer lattice alone produced duplicate surfaces on the interrupted PCB replay.
 ## E168 / Success requires an extracted mesh
 
 A worker exit code alone cannot guarantee usable geometry. Keep alternatives until extraction succeeds, then discard generated stereo intermediates. Never replace the primary surface or relax observation checks for completion. Prefer an explicitly labeled coarser layer on resource limits. Use only the trusted replay boundary for interrupted recordings.
+
+
+## E169 / Validate work before reuse and preserve measured scale
+
+Use bounded retries for known capacity limits and verified restarts at completed standard and depth stages. Keep prior versions intact. Select loops by reciprocal spatial evidence and accept only rigid corrections that improve held-out agreement. Keep real measurements at low weight under weak return. Reject the stronger attenuation and finer global grid because of lost coverage and folds. Confidence ranks local agreement and carries no calibrated error bound. [Measurements](e169.md).

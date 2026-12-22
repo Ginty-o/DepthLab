@@ -45,7 +45,9 @@ impl Viewer {
                 return Err("Select an existing DepthLab PLY mesh.".into());
             }
             let mesh = super::fair::read_viewer(&p).map_err(|e| e.to_string())?;
-            Ok((p, super::scan::render(mesh)))
+            let mut scene = super::scan::render(mesh);
+            super::support::apply(&p, &mut scene);
+            Ok((p, scene))
         }));
     }
     fn install(&mut self, p: PathBuf, mut scene: Scene) {
@@ -109,8 +111,8 @@ impl Viewer {
         if !self.error.is_empty() {
             ui.colored_label(Color32::YELLOW, &self.error);
         }
-        if let Some(note) = &self.info.stereo {
-            ui.colored_label(super::MUTED, note);
+        if let Some((short, note)) = self.info.summary() {
+            ui.colored_label(super::MUTED, short).on_hover_text(note);
         }
         if let Some(note) = &self.info.partial {
             ui.colored_label(Color32::YELLOW, note);

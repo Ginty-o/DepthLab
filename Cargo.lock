@@ -406,6 +406,7 @@ name = "depthlab-studio"
 version = "0.1.0"
 dependencies = [
  "bytemuck",
+ "crc32fast",
  "depthlab-calibration",
  "depthlab-reconstruction",
  "depthlab-stereo",

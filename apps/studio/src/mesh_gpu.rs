@@ -26,6 +26,8 @@ pub struct Draw {
 const VS: &str = r#"#version 330 core
 layout(location=0) in vec3 position;
 layout(location=1) in vec3 normal;
+layout(location=2) in float strength;
+out float confidence;
 uniform mat4 mvp;
 uniform mat3 rotation;
 out vec3 N;
@@ -36,12 +38,14 @@ void main(){
   // Camera space has +X left, +Y up and +Z away. Light in eye space.
   N=(rotation*normal)*vec3(-1.,1.,-1.);
   P=position;
+  confidence=strength;
   Z=gl_Position.z;
 }"#;
 const FS: &str = r#"#version 330 core
 in vec3 N;
 in vec3 P;
 in float Z;
+in float confidence;
 uniform int mode;
 uniform float angle;
 uniform vec4 plane;
@@ -62,6 +66,7 @@ void main(){
   if(mode==1)color=vec3(.92,.83,.69);
   if(mode==2)color=vec3(.64,.69,.75);
   if(mode==3)color=.54+.43*cos(vec3(0.,2.,4.)+Z*16.);
+  if(mode==7)color=mix(vec3(.98,.49,.16),vec3(.16,.86,.77),smoothstep(.2,.75,confidence));
   if(mode==5)color=vec3(1.,.58,.12);
   color=color*(.24+.73*diff+.20*fill)+vec3(.14*rim+spec*(mode==2?.38:.11));
   outColor=vec4(color,1.);
@@ -106,8 +111,10 @@ impl Surface {
             gl.bind_buffer(glow::ARRAY_BUFFER, Some(vbo));
             for i in 0..2 {
                 gl.enable_vertex_attrib_array(i);
-                gl.vertex_attrib_pointer_f32(i, 3, glow::FLOAT, false, 24, i as i32 * 12);
+                gl.vertex_attrib_pointer_f32(i, 3, glow::FLOAT, false, 28, i as i32 * 12);
             }
+            gl.enable_vertex_attrib_array(2);
+            gl.vertex_attrib_pointer_f32(2, 1, glow::FLOAT, false, 28, 24);
             gl.bind_buffer(glow::ELEMENT_ARRAY_BUFFER, Some(ibo));
             gl.bind_vertex_array(None);
             eprintln!("Mesh viewport: {}", gl.get_parameter_string(glow::RENDERER));
@@ -127,11 +134,11 @@ impl Surface {
         let mut vertices = Vec::new();
         for z in [-0.5, 0.5] {
             for [x, y] in [[-0.85, -0.85], [0.85, -0.85], [0., 0.85]] {
-                vertices.push([x, y, z, 0., 0., 1.]);
+                vertices.push([x, y, z, 0., 0., 1., 1.]);
             }
         }
         for [x, y] in [[0.45, 0.45], [0.95, 0.45], [0.70, 0.95]] {
-            vertices.push([x, y, 0., 0., 0., 1.]);
+            vertices.push([x, y, 0., 0., 0., 1., 1.]);
         }
         let g = Arc::new(Geometry {
             vertices,

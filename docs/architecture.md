@@ -365,3 +365,8 @@ Studio project.rs owns single-take detail eligibility. interrupted.rs shares rea
 ## E168 / Ordered detail attempts
 
 detail/attempts.rs owns the finite source order, panic boundary and stop conditions. detail.rs applies resource-only spacing retries within each candidate and publishes only an extracted mesh. stereo_finish.rs explicitly separates checked cache and fresh recording paths. Recovered takes never use a complete-take cache.
+
+
+## E169 / Reconstruction handoff
+
+Studio standard.rs isolates replay attempts and checkpoint.rs binds saved work to recording, recipe, calibration, pitch and published outputs. stereo_finish.rs and trajectory/depth.rs handle temporal and spatial links for independent stereo. The Python color and Rust stereo writers share the DLVOL041 depth and left IR stream, consumed by volume/detail.rs. support.rs binds aligned support bytes to the saved PLY. The viewer uses them only for coloring. See [E169](e169.md).

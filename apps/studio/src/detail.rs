@@ -20,19 +20,24 @@ pub fn finish(root: &Path, take: &Path, trace: &Path, out: &Path, pitch: f32) ->
         Default::default(),
     )
 }
+pub struct Job<'a> {
+    pub limit: Option<Prefix>,
+    pub source: Option<&'a Path>,
+    pub standard_pitch: f32,
+}
 pub fn controlled(
     root: &Path,
     take: &Path,
     trace: &Path,
     out: &Path,
-    limit: Option<Prefix>,
+    job: Job<'_>,
     cancel: &AtomicBool,
     warm: super::precompute::Cache,
 ) -> Result<Mesh> {
-    process(root, take, trace, out, Mode::Auto(limit), cancel, warm)
+    process(root, take, trace, out, Mode::Auto(job), cancel, warm)
 }
-enum Mode {
-    Auto(Option<Prefix>),
+enum Mode<'a> {
+    Auto(Job<'a>),
     Fixed(f32),
 }
 fn process(
@@ -40,16 +45,18 @@ fn process(
     take: &Path,
     trace: &Path,
     out: &Path,
-    mode: Mode,
+    mode: Mode<'_>,
     cancel: &AtomicBool,
     warm: super::precompute::Cache,
 ) -> Result<Mesh> {
-    let (pitch, adapt, limit) = match mode {
-        Mode::Fixed(p) => (p, false, None),
+    let (pitch, adapt, limit) = match &mode {
+        Mode::Fixed(p) => (*p, false, None),
         // A conservative first spacing for recovered stereo detail. The finer
         // grid amplified residual disagreement on the interrupted replay.
-        Mode::Auto(Some(limit)) => (0.48, true, Some(limit)),
-        Mode::Auto(None) => (0.38, true, None),
+        Mode::Auto(Job {
+            limit: Some(limit), ..
+        }) => (0.48, true, Some(*limit)),
+        Mode::Auto(_) => (0.38, true, None),
     };
     let check = || -> Result<()> {
         if cancel.load(Ordering::Acquire) {
@@ -66,10 +73,48 @@ fn process(
     let root = abs(root)?;
     let dest = abs(out)?;
     fs::create_dir(&dest)?;
+    let mut key = None;
+    if let Mode::Auto(job) = mode {
+        let _ = fs::write(
+            dest.join("stage.txt"),
+            "2 Verifying the standard mesh and recording",
+        );
+        if dest.with_extension("dlproj").is_file() {
+            key = crate::checkpoint::save(&root, &dest, take, job.standard_pitch, check).ok();
+        }
+        check()?;
+        if let (Some(k), Some(recipe)) = (&key, job.source)
+            && let Some(saved) = crate::checkpoint::volume(recipe, k, check)
+        {
+            check()?;
+            let _ = fs::write(
+                dest.join("stage.txt"),
+                "9 Resuming verified depth measurements",
+            );
+            if let Ok((mesh, support, spacing)) = extract(&dest, &saved.path, pitch, adapt, check) {
+                fs::write(
+                    dest.join("build.log"),
+                    "Resumed verified depth measurements\n",
+                )?;
+                if !saved.partial.is_empty() {
+                    fs::write(dest.join("partial.txt"), saved.partial)?;
+                }
+                return publish(&dest, mesh, support, spacing, saved.note, check);
+            }
+        }
+        check()?;
+    }
     // Never mix unfinalized precomputation or whole-file readers with a pinned prefix.
     let scratch = limit.is_none().then(|| warm.publish(&dest));
     let log_path = dest.join("build.log");
     let log = File::create_new(&log_path)?;
+    if adapt && key.is_none() && dest.with_extension("dlproj").is_file() {
+        use std::io::Write;
+        let _ = writeln!(
+            &log,
+            "Standard checkpoint unavailable. Continuing full reconstruction."
+        );
+    }
     let mut cmd = Command::new("python");
     #[cfg(windows)]
     {
@@ -153,8 +198,14 @@ fn process(
                 )?),
             };
             let volume = dest.join(src.volume());
-            let (mesh, spacing) = extract(&dest, &volume, pitch, adapt, check)?;
-            Ok((mesh, spacing, note))
+            if let Some(k) = &key
+                && let Err(e) = crate::checkpoint::keep_volume(&volume, k, note.as_deref(), check)
+                && let Ok(mut file) = fs::OpenOptions::new().append(true).open(&log_path)
+            {
+                let _ = writeln!(&mut file, "Depth checkpoint unavailable. {e}");
+            }
+            let (mesh, support, spacing) = extract(&dest, &volume, pitch, adapt, check)?;
+            Ok((mesh, support, spacing, note))
         },
         |s| {
             let _ = writeln!(log, "{s}");
@@ -162,19 +213,31 @@ fn process(
     );
     // These are generated intermediates in a directory created for this attempt.
     // No cache file, volume or mesh from an earlier run is touched.
-    for name in [
-        "matched.bin",
-        "matched.ready",
-        "stereo.bin",
-        "stereo.rays",
-        "checked.vol",
-        "stereo.vol",
-    ] {
+    for name in ["matched.bin", "matched.ready", "stereo.bin", "stereo.rays"] {
         let _ = fs::remove_file(dest.join(name));
     }
-    let (mesh, spacing, note) = result.map_err(|e| format!("{e}. See {}", log_path.display()))?;
+    let (mesh, support, spacing, note) =
+        result.map_err(|e| format!("{e}. See {}", log_path.display()))?;
+    if let Some(n) = &note {
+        let _ = writeln!(log, "{n}");
+    }
+    let mesh = publish(&dest, mesh, support, spacing, note, check)?;
+    for name in ["stereo.vol", "checked.vol", "depth.vol"] {
+        let path = dest.join(name);
+        let _ = fs::remove_file(path.with_added_extension("ready"));
+        let _ = fs::remove_file(path);
+    }
+    Ok(mesh)
+}
+fn publish(
+    dest: &Path,
+    mesh: Mesh,
+    support: Vec<u8>,
+    spacing: f32,
+    note: Option<String>,
+    check: impl Fn() -> Result<()>,
+) -> Result<Mesh> {
     if let Some(note) = note {
-        let _ = writeln!(log, "{note}");
         fs::write(dest.join("stereo.txt"), note)?;
     }
     fs::write(dest.join("pitch.txt"), format!("{spacing:.3}"))?;
@@ -183,6 +246,16 @@ fn process(
     let part = dest.join("scene.partial");
     mesh.save(&part)?;
     File::options().write(true).open(&part)?.sync_all()?;
+    if let Err(e) = crate::support::save(&part, &support) {
+        use std::io::Write;
+        if let Ok(mut log) = fs::OpenOptions::new()
+            .append(true)
+            .open(dest.join("build.log"))
+        {
+            let _ = writeln!(log, "Confidence map unavailable. {e}");
+        }
+    }
+    check()?;
     fs::rename(part, dest.join("scene.ply"))?;
     let _ = fs::write(dest.join("stage.txt"), "12 Preparing the viewer");
     Ok(mesh)
@@ -194,7 +267,7 @@ fn extract(
     pitch: f32,
     adapt: bool,
     check: impl Fn() -> Result<()> + Copy,
-) -> Result<(Mesh, f32)> {
+) -> Result<(Mesh, Vec<u8>, f32)> {
     let mut spacing = pitch;
     let mesh = loop {
         check()?;
@@ -202,14 +275,14 @@ fn extract(
             dest.join("stage.txt"),
             format!("10 Reconstructing the surface at {spacing:.2} mm"),
         )?;
-        let result = depthlab_stereo::volume::detail::reconstruct_checked(
+        let result = depthlab_stereo::volume::detail::reconstruct_supported(
             &mut File::open(volume)?,
             spacing,
             check,
         );
         let reason = match result {
-            Ok(m) if !adapt || super::fair::fits(m.vertices.len(), m.faces.len()) => {
-                break m;
+            Ok((m, s)) if !adapt || super::fair::fits(m.vertices.len(), m.faces.len()) => {
+                break (m, s);
             }
             Ok(_) => "detail exceeds the viewer limit".to_string(),
             Err(e) => e.to_string(),
@@ -226,7 +299,7 @@ fn extract(
         }
         spacing = next;
     };
-    Ok((mesh, spacing))
+    Ok((mesh.0, mesh.1, spacing))
 }
 
 fn next_pitch(pitch: f32, reason: &str) -> Option<f32> {
@@ -261,6 +334,15 @@ impl Info {
                 .and_then(|s| s.trim().parse::<f32>().ok())
                 .filter(|x| (0.18..=1.).contains(x)),
         }
+    }
+    pub fn summary(&self) -> Option<(&str, &str)> {
+        self.stereo.as_deref().map(|note| {
+            let short = note
+                .split_once(", ")
+                .filter(|(s, _)| s.ends_with("depth views"))
+                .map_or(note, |(s, _)| s);
+            (short, note)
+        })
     }
     pub fn label(&self) -> &'static str {
         if self.stereo.is_some() {
@@ -310,7 +392,11 @@ fn recovered_stereo_finish() -> Result<()> {
         take,
         &trace,
         &dest,
-        Some(p.prefixes[take]),
+        Job {
+            limit: Some(p.prefixes[take]),
+            source: None,
+            standard_pitch: p.voxel,
+        },
         &AtomicBool::new(false),
         Default::default(),
     )?;
@@ -323,5 +409,74 @@ fn recovered_stereo_finish() -> Result<()> {
     let info = Info::load(&dest);
     assert!(info.stereo.is_some());
     eprintln!("{} {:?} {:?}", info.caption(), expected, info.stereo);
+    Ok(())
+}
+
+#[test]
+#[ignore = "needs two disposable copies of a private replay recipe, its verified mesh, GPU and poses"]
+fn resume_volume_replay() -> Result<()> {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../..")
+        .canonicalize()?;
+    let recipe =
+        std::path::PathBuf::from(env::var_os("DEPTHLAB_CHECKPOINT").ok_or("missing recipe")?);
+    let dest =
+        std::path::PathBuf::from(env::var_os("DEPTHLAB_RECOVERED_DETAIL").ok_or("missing dest")?);
+    let p = crate::project::Project::load(&recipe)?;
+    let take = &p.takes[0];
+    let trace = recipe.with_extension("poses.csv");
+    let d = recipe.with_extension("detail");
+    let limit = p.prefixes.get(take).copied();
+    let check = || Ok(());
+    let k = fs::read_to_string(d.join("standard.ready"))?;
+    let note = crate::stereo_finish::build(&root, take, &trace, &d, limit, false, check)?;
+    eprintln!("{note}");
+    crate::checkpoint::keep_volume(&d.join("stereo.vol"), &k, Some(&note), check)?;
+    let out = dest.with_extension("dlproj");
+    p.save(&out)?;
+    let (msg, scene, spacing) =
+        crate::scan::build_project(&root, &p, &dest.with_extension("ply"), |_, _, _| Ok(()))?;
+    assert!(msg.starts_with("Resumed"));
+    drop(scene);
+    let m = controlled(
+        &root,
+        take,
+        &out.with_extension("poses.csv"),
+        &dest,
+        Job {
+            limit,
+            source: Some(&recipe),
+            standard_pitch: spacing,
+        },
+        &AtomicBool::new(false),
+        Default::default(),
+    )?;
+    let path = dest.join("scene.ply");
+    assert!(fs::read_to_string(dest.join("build.log"))?.contains("Resumed verified depth"));
+    let mut scene = crate::scan::render(crate::fair::read_viewer(&path)?);
+    crate::support::apply(&path, &mut scene);
+    assert!(scene.evidence);
+    assert_eq!(scene.faces.len(), m.faces.len());
+    assert!(m.faces.len() > 1000);
+    eprintln!("{} resumed triangles", m.faces.len());
+    Ok(())
+}
+
+#[test]
+#[ignore = "offline volume, fresh destination and explicit pitch"]
+fn inspect_reconstruction() -> Result<()> {
+    let path = std::path::PathBuf::from(env::var_os("DEPTHLAB_VOLUME").ok_or("missing volume")?);
+    let dest =
+        std::path::PathBuf::from(env::var_os("DEPTHLAB_RECOVERED_DETAIL").ok_or("missing dest")?);
+    fs::create_dir(&dest)?;
+    let (mesh, s, p) = extract(
+        &dest,
+        &path,
+        env::var("DEPTHLAB_PITCH")?.parse()?,
+        false,
+        || Ok(()),
+    )?;
+    eprintln!("{} faces", mesh.faces.len());
+    publish(&dest, mesh, s, p, None, || Ok(()))?;
     Ok(())
 }

@@ -48,9 +48,41 @@ pub fn build_project(
     root: &Path,
     project: &super::project::Project,
     out: &Path,
-    progress: impl FnMut(usize, usize, usize) -> Result<()>,
-) -> Result<(String, super::viewport::Scene)> {
-    replay_with_stages(root, project, out, false, &[], progress)
+    mut progress: impl FnMut(usize, usize, usize) -> Result<()>,
+) -> Result<(String, super::viewport::Scene, f32)> {
+    if let Some(src) = project.source_recipe.as_deref()
+        && project.stereo_detail()
+        && super::checkpoint::available(src)
+        && let Some((scene, pitch)) =
+            super::checkpoint::restore(root, src, out, &project.takes[0], || progress(0, 0, 0))?
+    {
+        return Ok((
+            format!("Resumed verified standard mesh at {pitch} mm"),
+            scene,
+            pitch,
+        ));
+    }
+    let mut retry = project.clone();
+    let ((msg, scene), pitch) = super::standard::attempt(project.voxel, |pitch| {
+        progress(1, 0, 0)?;
+        retry.voxel = pitch;
+        super::standard::stage(out, |staged| {
+            replay_with_stages(root, &retry, staged, false, &[], &mut progress)
+        })
+    })?;
+    let mut msg = msg.replace(
+        &out.with_added_extension("building")
+            .join(out.file_name().unwrap())
+            .display()
+            .to_string(),
+        &out.display().to_string(),
+    );
+    if pitch != project.voxel {
+        msg.push_str(&format!(
+            " / Standard spacing increased to {pitch} mm after reaching the memory budget"
+        ));
+    }
+    Ok((msg, scene, pitch))
 }
 pub fn reconstruct(
     root: &Path,
@@ -126,6 +158,8 @@ fn replay_with_stages(
     let mut pose_gpu = None;
     let mut tracker = Tracker::default();
     let mut map = Volume::new(project.voxel)?;
+    let available = super::fair::free_ram();
+    map.reserve_for_extraction(available);
     let mut all = vec![];
     // Single-take assist can run the historical, tick-indexed refinement pass.
     // Across captures ticks can repeat. Fuse the navigator's accepted poses directly.
@@ -134,6 +168,7 @@ fn replay_with_stages(
     let mut missing = 0u64;
     if project.takes.len() > 1 {
         map.continuous_replay();
+        map.reserve_for_extraction(available);
     }
     if multi_assist {
         map.require_baseline();
@@ -179,6 +214,7 @@ fn replay_with_stages(
                 if audit.link.is_some_and(session::Link::rapid) {
                     if audit.seconds == 0 {
                         map.continuous_replay();
+                        map.reserve_for_extraction(available);
                     }
                     hybrid = project.hybrid && !multi_assist;
                     let first = if include_preview {
@@ -533,7 +569,9 @@ fn replay_with_stages(
         tracker.bridged
     );
     if hybrid || multi_assist {
-        let clean = map.mesh(&model).without_collapsed_faces();
+        let clean = map
+            .replay_mesh(Some(&model), super::fair::free_ram())?
+            .without_collapsed_faces();
         if !clean.faces.is_empty() {
             clean.save(&out.with_extension("consistent.ply"))?;
             let mut scene = render(clean);
@@ -543,12 +581,16 @@ fn replay_with_stages(
         map.include_all_views();
     }
     crate::console::report!("final volume blocks {}", map.block_count());
-    let mesh = if project.layout.is_some() {
-        map.world_mesh()
-    } else {
-        map.mesh(&model)
+    let mesh = map
+        .replay_mesh(
+            project.layout.is_none().then_some(&model),
+            super::fair::free_ram(),
+        )?
+        .without_collapsed_faces();
+    drop(map);
+    if !super::fair::fits(mesh.vertices.len(), mesh.faces.len()) {
+        return Err("standard exceeds the viewer limit".into());
     }
-    .without_collapsed_faces();
     if project.layout.is_some() && mesh.faces.is_empty() {
         return Err(
             "No surface supported by fixed markers. Keep at least five markers visible.".into(),
@@ -595,13 +637,14 @@ fn replay_with_stages(
             .filter(|r| r.3.starts_with("lost,") || r.3.starts_with("weak,"))
             .count();
         let health = format!(
-            "{}   /   {received} pairs   /   {missing} missing   /   {mapped} of {} tracked",
+            "{}   /   {received} pairs   /   {missing} missing   /   {mapped} of {} tracked   /   {} mm standard",
             if project.prefixes.is_empty() {
                 "Verified"
             } else {
                 "Interrupted"
             },
-            mapped + rejected
+            mapped + rejected,
+            project.voxel
         );
         if let Ok(mut f) = File::create_new(out.with_extension("health.txt")) {
             let _ = writeln!(f, "{health}");
@@ -717,6 +760,7 @@ fn reintegrate(
     if text.lines().count() > 1400 {
         map.continuous_replay();
     }
+    map.reserve_for_extraction(super::fair::free_ram());
     if matches!(mode, Mode::Consistent) {
         map.require_baseline()
     }

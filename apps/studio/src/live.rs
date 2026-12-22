@@ -1811,7 +1811,10 @@ impl Live {
                     s.lock().unwrap().standard_progress = Some((take, n, total));
                     r.checkpoint()
                 }) {
-                    Ok((msg, pts)) => {
+                    Ok((msg, pts, actual_pitch)) => {
+                        if let Some(p) = &mut s.lock().unwrap().project {
+                            p.voxel = actual_pitch;
+                        }
                         result.push_str(&format!(" / {msg}"));
                         s.lock().unwrap().surface = Some(pts);
                         if full {
@@ -1828,7 +1831,11 @@ impl Live {
                                         &path,
                                         &dest_mesh.with_extension("poses.csv"),
                                         &out,
-                                        project.prefixes.get(&path).copied(),
+                                        super::detail::Job {
+                                            limit: project.prefixes.get(&path).copied(),
+                                            source: project.source_recipe.as_deref(),
+                                            standard_pitch: actual_pitch,
+                                        },
                                         &r.cancel,
                                         warm,
                                     )
@@ -1843,6 +1850,7 @@ impl Live {
                             match detail_result {
                                 Ok(mesh) => {
                                     let mut scene = super::scan::render(mesh);
+                                    super::support::apply(&out.join("scene.ply"), &mut scene);
                                     if let Ok(model) = super::depth::model(&root) {
                                         scene.scanner_view(
                                             model.view(depthlab_stereo::tracking::Pose::identity()),
@@ -2172,8 +2180,8 @@ impl Live {
         }
         let final_mesh = self.scene.as_ref().is_some_and(|s| !s.faces.is_empty());
         if final_mesh {
-            if let Some(note) = &self.detail_info.stereo {
-                ui.colored_label(super::MUTED, note);
+            if let Some((short, note)) = self.detail_info.summary() {
+                ui.colored_label(super::MUTED, short).on_hover_text(note);
             }
             if let Some(note) = &self.detail_info.partial {
                 ui.colored_label(Color32::YELLOW, note);

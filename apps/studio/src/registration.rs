@@ -172,7 +172,7 @@ mod tests {
     use super::*;
     fn surface(p: &[V]) -> Geometry {
         Geometry {
-            vertices: p.iter().map(|q| [q.x, q.y, q.z, 0., 0., 1.]).collect(),
+            vertices: p.iter().map(|q| [q.x, q.y, q.z, 0., 0., 1., 1.]).collect(),
             faces: vec![],
         }
     }

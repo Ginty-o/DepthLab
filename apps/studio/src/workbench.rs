@@ -10,7 +10,7 @@ use nalgebra::{Matrix4, Rotation3};
 use std::{path::Path, sync::Arc};
 
 pub struct Geometry {
-    pub vertices: Vec<[f32; 6]>,
+    pub vertices: Vec<[f32; 7]>,
     pub faces: Vec<[u32; 3]>,
 }
 impl Geometry {
@@ -22,7 +22,7 @@ impl Geometry {
         let mut vertices = Vec::new();
         for z in [-0.5, 0.5] {
             for [x, y] in [[-0.8, -0.8], [0.8, -0.8], [0., 0.8]] {
-                vertices.push([x, y, z, 0., 0., 1.]);
+                vertices.push([x, y, z, 0., 0., 1., 1.]);
             }
         }
         Self {
@@ -117,6 +117,8 @@ pub struct Bench {
     max: V,
     tool: Tool,
     material: i32,
+    evidence: bool,
+    confidence: bool,
     light: f32,
     wire: bool,
     drag: super::mesh_input::Gesture,
@@ -145,7 +147,7 @@ impl Bench {
                 min = min.inf(&point);
                 max = max.sup(&point);
                 let [a, b, c] = scene.normals.get(i).copied().unwrap_or([0., 0., 1.]);
-                [x, y, z, a, b, c]
+                [x, y, z, a, b, c, p.confidence]
             })
             .collect();
         let g = Arc::new(Geometry {
@@ -176,6 +178,8 @@ impl Bench {
             max,
             tool: Tool::Orbit,
             material: 0,
+            evidence: scene.evidence,
+            confidence: false,
             light: 125.,
             wire: false,
             drag: Default::default(),
@@ -335,6 +339,14 @@ impl Bench {
                 self.view.pitch = 0.;
                 self.view.fit(self.min, self.max);
             }
+            if self.evidence {
+                let hint="Color by repeated depth support and consistency. Strong areas can still have systematic error.";
+                ui.toggle_value(&mut self.confidence,"Confidence").on_hover_text(hint);
+                if self.confidence {
+                    ui.colored_label(Color32::from_rgb(250,126,42),"Weak");
+                    ui.colored_label(Color32::from_rgb(40,220,197),"Strong");
+                }
+            }
             ui.menu_button("Appearance", |ui| {
                 ui.set_min_width(218.);
                 ui.strong("Surface");
@@ -342,7 +354,7 @@ impl Bench {
                     .into_iter()
                     .enumerate()
                 {
-                    ui.selectable_value(&mut self.material, i as i32, v);
+                    if ui.selectable_value(&mut self.material, i as i32, v).clicked(){self.confidence=false;}
                 }
                 ui.separator();
                 ui.checkbox(&mut self.wire, "Wireframe");
@@ -563,7 +575,7 @@ impl Bench {
                 faces: self.buf.clone(),
                 matrix: m,
                 rotation: rotation.into_inner(),
-                material: self.material,
+                material: if self.confidence { 7 } else { self.material },
                 light: self.light.to_radians(),
                 wire: self.wire,
                 cut,

@@ -98,7 +98,7 @@ mod tests {
         raw.flush()?;
         drop(raw);
         let mut errors = vec![];
-        let (m, spacing) = finish(
+        let (m, _, spacing) = finish(
             Ok(true),
             true,
             true,

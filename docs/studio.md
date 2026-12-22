@@ -1,5 +1,11 @@
 # DepthLab Studio · Acquisition and review
 
+## E169 / Resume an interrupted build and inspect support
+
+Open the unfinished scan's standard mesh. Choose **Resume build** when available. Studio checks stored stages and creates a new version, rebuilding stale stages. Before the first checkpoint, use **Reprocess**. Under memory pressure Studio can increase the standard spacing and report it in the scan health record. A completed build always keeps Reprocess available while the recording exists.
+
+On new detail meshes choose **Confidence** next to **Front**. Orange highlights less consistent or weakly supported areas. Teal indicates stronger evidence. The colors do not establish a dimensional tolerance. Click Confidence again to restore the previous material. Keep scene.support alongside scene.ply for review. [Validation and limits](e169.md).
+
 ## E166 / Recovering a scan and finishing detail
 
 If capture stops unexpectedly, check that illumination is off. Power off the scanner if illumination persists. Studio keeps the recording and attempts to build from complete stereo pairs. After a crash, open the project marked **Recovery available** and choose **Recover scan**. Wait for the standard mesh. For a new pass, choose **Continue scan**, verify the connection and start on an overlapping part of the same scene. The new pass previews independently. After Stop, Studio replays both passes, aligns the new views against the earlier map and saves a combined version. If alignment fails, use **Actions → Build last pass separately**. Always keep the source files with their project.

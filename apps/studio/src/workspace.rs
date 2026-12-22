@@ -318,15 +318,21 @@ impl Studio {
             }
         };
         let available = !takes.is_empty() && takes.iter().all(|t| t.is_file());
+        let resume = super::checkpoint::available(&path);
         let hint = if changed {
             "Save or undo your trims before reprocessing."
         } else if !available {
             "Original recording unavailable."
+        } else if resume {
+            "Verify saved stages and resume in a new version. Invalid stages are rebuilt."
         } else {
             "Rebuild from the original recording. Keep this version."
         };
         let response = ui
-            .add_enabled(!changed && !busy && available, Button::new("Reprocess"))
+            .add_enabled(
+                !changed && !busy && available,
+                Button::new(if resume { "Resume build" } else { "Reprocess" }),
+            )
             .on_hover_text(hint);
         if self
             .home

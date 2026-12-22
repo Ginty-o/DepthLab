@@ -1,6 +1,10 @@
 # Handoff · 2026-12-21
 
-## Current handoff - E168
+## Current handoff - E169
+
+[Recovery, global alignment and confidence](e169.md) documents the installed release. The same private interrupted replay gave matching output bytes after restart. The new confidence layer is available on newly finished detail meshes. Coverage improved slightly and folds decreased. Repeated PCB height disagreement remains above 0.05 mm. A separate physical check is needed to measure absolute accuracy. No scanner activity.
+
+## Previous handoff - E168
 
 Studio now retries failed automatic surface extraction using independent inputs. The order for finalized single markerless acquisitions is color-assisted depth, validated cached stereo when available and one fresh native stereo replay. Recovered prefixes use the native path directly. The two private E167 and E168 finishes produced identical mesh bytes. See [retry policy and tests](e167.md#e168--automatic-retries). The updated regular release is installed. Repeated corruption, insufficient measurements, storage errors and hardware failures remain possible.
 

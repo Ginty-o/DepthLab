@@ -15,6 +15,7 @@ pub struct Scene {
     pan: Vec2,
     mode: usize,
     has_support: bool,
+    pub evidence: bool,
     open: Vec<[bool; 3]>,
     size: usize,
     clip: f32,
@@ -54,6 +55,7 @@ impl Scene {
             pan: Vec2::ZERO,
             mode: 0,
             has_support: false,
+            evidence: false,
             open: vec![],
             size: 2,
             clip: 1000.,
@@ -157,6 +159,15 @@ impl Scene {
         self.dirty = true;
     }
     fn color(&self, p: Point) -> Color32 {
+        if self.evidence && self.mode == 4 {
+            let t = ((p.confidence - 0.2) / 0.55).clamp(0., 1.);
+            let t = t * t * (3. - 2. * t);
+            return Color32::from_rgb(
+                (250. - 210. * t) as u8,
+                (126. + 94. * t) as u8,
+                (42. + 155. * t) as u8,
+            );
+        }
         if self.mode == 3 {
             return Color32::from_rgb(132, 194, 222);
         }
@@ -374,6 +385,14 @@ impl Scene {
             ui.horizontal_wrapped(|ui| {
                 if !self.faces.is_empty() {
                     self.dirty |= ui.selectable_value(&mut self.mode, 3, "Surface").changed();
+                    if self.evidence {
+                        self.dirty |= ui
+                            .selectable_value(&mut self.mode, 4, "Confidence")
+                            .changed();
+                        if self.mode == 4 {
+                            ui.small("Orange  Weak   /   Teal  Strong");
+                        }
+                    }
                 }
                 for (i, label) in ["Depth", "Match score", "Intensity"].iter().enumerate() {
                     if !self.faces.is_empty() && i > 2 * usize::from(self.has_support) {

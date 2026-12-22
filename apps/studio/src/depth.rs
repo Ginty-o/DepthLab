@@ -74,7 +74,7 @@ pub fn cli(root: &Path, args: &[String]) -> Result<()> {
  [arg] if arg=="--feature-pairs"=>depthlab_stereo::pairs::run(std::io::stdin().lock(),std::io::BufWriter::new(std::io::stdout().lock()))?,
  [arg,take,trace,out,pitch] if arg=="--finish-detail"=>{
     let mesh=if pitch=="auto"{
-        crate::detail::controlled(root,Path::new(take),Path::new(trace),Path::new(out),None,&std::sync::atomic::AtomicBool::new(false),Default::default())?
+        crate::detail::controlled(root,Path::new(take),Path::new(trace),Path::new(out),crate::detail::Job{limit:None,source:None,standard_pitch:1.},&std::sync::atomic::AtomicBool::new(false),Default::default())?
     }else{
         crate::detail::finish(root,Path::new(take),Path::new(trace),Path::new(out),pitch.parse()?)?
     };

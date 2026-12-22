@@ -3,6 +3,7 @@ mod anchors;
 mod archive;
 mod capture;
 mod catalog;
+mod checkpoint;
 mod closure;
 mod console;
 mod dense;
@@ -48,8 +49,10 @@ mod samples;
 mod scan;
 mod sensors;
 mod shelf;
+mod standard;
 mod station;
 mod stereo_finish;
+mod support;
 #[cfg(test)]
 mod tracking_bench;
 mod trajectory;
