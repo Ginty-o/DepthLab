@@ -47,11 +47,26 @@ fn no_overlap_is_not_a_conflict() {
     assert!(conflicts(42, 180) && !conflicts(132, 180));
 }
 impl Worker {
-    pub fn start(m: Arc<Model>, feed: Feed, cache: Option<Arc<Volume>>, dense: bool) -> Self {
+    pub fn start(
+        m: Arc<Model>,
+        feed: Feed,
+        cache: Option<Arc<Volume>>,
+        dense: bool,
+        room: bool,
+    ) -> Self {
         let (tx, rx) = mpsc::sync_channel::<(Pose, Vec<Point>)>(2);
         let task = thread::spawn(move || {
             let mut map = cache.unwrap_or_else(|| {
-                Arc::new(Volume::preview(if dense { 1.5 } else { 2.5 }).unwrap())
+                Arc::new(
+                    Volume::preview(if room {
+                        super::room::PITCH
+                    } else if dense {
+                        1.5
+                    } else {
+                        2.5
+                    })
+                    .unwrap(),
+                )
             });
             let mut count: usize = 0;
             let cadence = if dense { 4 } else { 2 };
@@ -101,7 +116,7 @@ impl Worker {
             tx,
             task,
             skipped: 0,
-            dense,
+            dense: dense || room,
         }
     }
     pub fn offer(&mut self, pose: Pose, points: &[Point], far: f32) {

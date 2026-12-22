@@ -174,6 +174,7 @@ struct Stats {
     show_sensors: bool,
     preview: Option<Arc<super::project::PreviewState>>,
     dense_preview: bool,
+    room: bool,
     keep_preview: bool,
     timed_seconds: Option<u32>,
     replay_start: usize,
@@ -245,7 +246,13 @@ fn process(
 ) -> Result<()> {
     let prep = Instant::now();
     let m = Arc::new(super::depth::model(root)?);
-    let mut gpu = Preview::with_slopes(slopes)?;
+    let room = stats.lock().unwrap().room;
+    let registration = room.then(|| depthlab_stereo::tracking::room::Registration::new(&m));
+    let mut gpu = if room {
+        Preview::room()?
+    } else {
+        Preview::with_slopes(slopes)?
+    };
     let mut detail = stats
         .lock()
         .unwrap()
@@ -338,6 +345,7 @@ fn process(
             feed.clone(),
             if old_far == far { map } else { None },
             stats.lock().unwrap().dense_preview,
+            room,
         )
     });
     ready.send(())?;
@@ -359,7 +367,11 @@ fn process(
         let mut count = 0;
         for (pose, cloud) in display {
             let start = Instant::now();
-            let preview = coverage.observe(&model, pose, &cloud, far);
+            let preview = if room {
+                depthlab_stereo::tracking::room::observe(&mut coverage, &model, pose, &cloud, far)
+            } else {
+                coverage.observe(&model, pose, &cloud, far)
+            };
             if !preview.is_empty() {
                 *latest.lock().unwrap() = Some(preview);
             }
@@ -511,7 +523,7 @@ fn process(
                 let spin = from.and_then(|t| zero.step(&gyro, t, tick));
                 estimate.used_gyro = spin.is_some();
                 if tracker.recovery == depthlab_stereo::tracking::Recovery::Guarded {
-                    let admitted = tracker.verified(depthlab_stereo::tracking::Observation {
+                    let observation = depthlab_stereo::tracking::Observation {
                         tick,
                         model: &m,
                         points: &pts,
@@ -519,7 +531,12 @@ fn process(
                         images: &planes,
                         spin,
                         color: color.as_ref().map(|(t, y)| (*t, y.as_slice())),
-                    });
+                    };
+                    let admitted = if let Some(registration) = &registration {
+                        registration.register(&mut tracker, observation)
+                    } else {
+                        tracker.verified(observation)
+                    };
                     assessment = Some(tracker.assessment());
                     admitted
                 } else {
@@ -598,7 +615,12 @@ fn process(
                 tracker.failures += 1;
             } else if !hybrid || auto {
                 let spin = previous.and_then(|t| zero.step(&control.recent_motion(), t, tick));
-                if tracker.recovery.enabled() && !hybrid && pts.len() >= 2500 && median > 0. {
+                if !room
+                    && tracker.recovery.enabled()
+                    && !hybrid
+                    && pts.len() >= 2500
+                    && median > 0.
+                {
                     tracker.sparse_hint(&depthlab_stereo::tracking::rectified(&m, &pts), spin)
                 } else {
                     tracker.missing(spin);
@@ -647,11 +669,19 @@ fn process(
         if lit && track && far > 0. && median > far && status.starts_with("Tracking ·") {
             status.push_str(" · beyond far limit");
         }
+        if room && lit && track && pose.is_none() {
+            status = if tracker.accepted > 0 {
+                "Tracking lost · return to a nearby corner or doorway"
+            } else {
+                "Room · include a nearby corner and floor, then hold still"
+            }
+            .into();
+        }
         let mut camera = None;
         if lit && track {
             trajectory.push(pose);
             if !fixed && !hybrid && id.is_multiple_of(if backlogged { 12 } else { 3 }) {
-                camera = Some(super::navigation::camera(&m, &pts));
+                camera = Some(super::navigation::depth_camera(&m, &pts, room));
             }
         }
         if estimate.blocked {
@@ -1222,6 +1252,35 @@ fn run(
         }
     }
     Ok(label)
+}
+#[test]
+#[ignore = "Requires an imported room pulse and a GPU. Offline only."]
+fn room_preview_replay() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let take = PathBuf::from(std::env::var_os("DEPTHLAB_ROOM_TAKE").unwrap());
+    let stats = Shared::default();
+    {
+        let mut s = stats.lock().unwrap();
+        s.room = true;
+        s.recovery = depthlab_stereo::tracking::Recovery::Guarded;
+        s.far = super::room::FAR;
+        s.complete_replay = true;
+    }
+    run(
+        root,
+        Source::Replay(take),
+        Arc::default(),
+        stats.clone(),
+        None,
+    )
+    .unwrap();
+    let s = stats.lock().unwrap();
+    let f = s.fusion.lock().unwrap();
+    println!(
+        "room preview {} tracked / {} lost / {} triangles",
+        s.tracked, s.lost, f.triangles
+    );
+    assert!(s.tracked >= 7 && f.triangles > 0 && f.error.is_none());
 }
 #[test]
 #[ignore = "Requires a local markerless scan with known drift and a GPU"]
@@ -1805,6 +1864,9 @@ impl Live {
             Source::Replay(_) if recovering => "Recover scan".to_owned(),
             Source::Replay(p) if project.takes.contains(p) => "Offline rebuild".into(),
             Source::Replay(_) => "Depth replay".to_owned(),
+            Source::Usb(DepthMode::RapidFill(_)) if project.room => {
+                "Room · USB · IR + white".into()
+            }
             Source::Usb(DepthMode::RapidFill(_)) => "USB · IR + white".into(),
             Source::Usb(DepthMode::RapidShort) => "USB · 40 fps IR · 650".into(),
             Source::Usb(DepthMode::RapidInfrared) => "USB · 40 fps IR".into(),
@@ -1824,7 +1886,9 @@ impl Live {
         {
             let mut s = stats.lock().unwrap();
             s.detail_requested = detail;
+            s.room = project.room;
             s.live_detail = rapid
+                && !project.room
                 && project.dense_preview
                 && project.far > 0.
                 && std::env::var("DEPTHLAB_PRECOMPUTE").as_deref() != Ok("0")
@@ -1858,12 +1922,18 @@ impl Live {
                     std::sync::atomic::Ordering::Release,
                 );
                 control.exposure.enable();
+                if project.room {
+                    // Request the validated mid exposure once the firmware
+                    // session has confirmed the normal optical response.
+                    control.exposure.step(true);
+                }
                 s.preview = project.preview.take();
                 s.keep_preview = true;
                 s.timed_seconds = (limit > 0).then_some(limit as u32);
             }
             s.rapid = rapid;
-            s.detail_retry = (rapid || matches!(source, Source::Replay(_))) && !s.hybrid;
+            s.detail_retry =
+                !project.room && (rapid || matches!(source, Source::Replay(_))) && !s.hybrid;
             control
                 .key_start
                 .store(key && rapid, std::sync::atomic::Ordering::Release);
@@ -2509,6 +2579,7 @@ impl Live {
             && final_mesh
             && let Some(project) = self.project()
             && project.layout.is_none()
+            && !project.room
             && !self.showing_detail
             && let [take] = project.takes.as_slice()
         {

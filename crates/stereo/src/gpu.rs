@@ -11,8 +11,86 @@ impl Rectifier {
         Ok(Rectified(a, b))
     }
 }
+#[derive(Clone)]
 pub struct Rectified(pub(crate) Vec<f32>, pub(crate) Vec<f32>);
 impl Rectified {
+    /// Require stable, high-contrast image structure in both cameras. Flat or
+    /// noisy tiles cannot certify stillness even if the solver reports zero motion.
+    pub fn stationary_with(&self, other: &Self) -> bool {
+        [(&self.0, &other.0), (&self.1, &other.1)]
+            .into_iter()
+            .all(|(a, b)| {
+                // Compare temporal change with the cost of a two-pixel
+                // shift. Use the strongest textured tiles, ignoring read noise.
+                let mut tiles = Vec::new();
+                for y in (8..H - 32).step_by(32) {
+                    for x in (8..W - 32).step_by(32) {
+                        let (mut energy, mut diff) = (0., 0.);
+                        for row in (y..y + 32).step_by(2) {
+                            for k in (row * W + x..row * W + x + 32).step_by(2) {
+                                // Average each 2 by 2 cell before comparing
+                                // neighboring cells to suppress shot noise.
+                                let cell = |p: &[f32], i: usize| {
+                                    (p[i] + p[i + 1] + p[i + W] + p[i + W + 1]) * 0.25
+                                };
+                                let v = cell(a, k);
+                                let w = cell(b, k);
+                                let u = cell(a, k + 2);
+                                let t = cell(a, k + 2 * W);
+                                if v.min(w).min(u).min(t) < 0. {
+                                    continue;
+                                }
+                                energy += (v - u).powi(2) + (v - t).powi(2);
+                                diff += (v - w).powi(2);
+                            }
+                        }
+                        if energy > 100. {
+                            tiles.push((energy, diff));
+                        }
+                    }
+                }
+                tiles.sort_unstable_by(|a, b| b.0.total_cmp(&a.0));
+                tiles.truncate(16);
+                let stable = tiles
+                    .iter()
+                    .filter(|(energy, diff)| *diff < 0.15 * energy)
+                    .count();
+                tiles.len() >= 5 && stable * 4 >= tiles.len() * 3
+            })
+    }
+    /// Only for a stationary camera and scene. Invalid rectification pixels stay masked.
+    pub fn stationary_mean(frames: &[Self]) -> Result<Self> {
+        let Some(first) = frames.first() else {
+            return Err("No rectified pairs".into());
+        };
+        let mut mean = Self(first.0.clone(), first.1.clone());
+        for (i, f) in frames.iter().enumerate().skip(1) {
+            for (dst, src) in [(&mut mean.0, &f.0), (&mut mean.1, &f.1)] {
+                for (a, &b) in dst.iter_mut().zip(src) {
+                    if *a < 0. || b < 0. {
+                        *a = -1.;
+                    } else {
+                        *a += (b - *a) / (i + 1) as f32;
+                    }
+                }
+            }
+        }
+        Ok(mean)
+    }
+    /// Difference of stationary, identically exposed images for tests of
+    /// projected structure independent of the ambient texture.
+    pub fn illuminated_difference(mut self, ambient: &Self) -> Self {
+        for (dst, src) in [(&mut self.0, &ambient.0), (&mut self.1, &ambient.1)] {
+            for (a, &b) in dst.iter_mut().zip(src) {
+                *a = if *a < 0. || b < 0. {
+                    -1.
+                } else {
+                    (*a - b).max(0.)
+                };
+            }
+        }
+        self
+    }
     /// Process-local fingerprint of both planes for verified same-job reuse.
     pub fn sample_key(&self) -> u64 {
         use std::hash::{DefaultHasher, Hasher};
@@ -42,7 +120,10 @@ pub struct Preview {
     /// Host elapsed time for upload through map completion, excluding CPU filtering.
     pub transfer_and_compute: std::time::Duration,
     passes: u32,
+    room: bool,
+    far: f32,
 }
+pub const ROOM_FAR: f32 = 3400.;
 const BYTES: u64 = (W * H * 8) as u64;
 impl Preview {
     pub fn new() -> Result<Self> {
@@ -58,6 +139,18 @@ impl Preview {
         Self::create(6)
     }
     fn create(passes: u32) -> Result<Self> {
+        Self::configured(passes, 0.)
+    }
+    /// Wide disparity search for low-contrast room surfaces. No optical changes.
+    pub fn room() -> Result<Self> {
+        Self::configured(1, ROOM_FAR)
+    }
+    /// Offline only. The 12 m ceiling is a diagnostic search bound.
+    pub fn hallway() -> Result<Self> {
+        Self::configured(1, 12000.)
+    }
+    fn configured(passes: u32, far: f32) -> Result<Self> {
+        let room = far > 0.;
         let instance = Instance::default();
         let adapter = pollster::block_on(instance.request_adapter(&RequestAdapterOptions {
             power_preference: PowerPreference::HighPerformance,
@@ -75,7 +168,13 @@ impl Preview {
             layout: None,
             module: &shader,
             entry_point: Some("main"),
-            compilation_options: Default::default(),
+            compilation_options: PipelineCompilationOptions {
+                constants: &[
+                    ("room", f64::from(room)),
+                    ("stress", f64::from(far > ROOM_FAR)),
+                ],
+                ..Default::default()
+            },
             cache: None,
         });
         let buf = |usage, size| {
@@ -114,6 +213,8 @@ impl Preview {
             read,
             name,
             passes,
+            room,
+            far,
             transfer_and_compute: Default::default(),
         })
     }
@@ -147,12 +248,22 @@ impl Preview {
         self.transfer_and_compute = start.elapsed();
         let data = self.read.slice(..).get_mapped_range()?;
         let v: &[[f32; 2]] = bytemuck::cast_slice(&data);
+        let (minimum, reverse, neighbor) = if self.room {
+            (
+                (super::F * m.baseline / f64::from(self.far)) as f32,
+                0.65,
+                0.7,
+            )
+        } else {
+            (65., 1.2, 1.5)
+        };
         let mut points = Vec::with_capacity(110000);
+        let mut room_grid = self.room.then(|| vec![0f32; W * H / 2]);
         for i in 0..W * H / 2 {
             for (pass, field) in v.chunks_exact(W * H).enumerate() {
                 let (a, b) = field.split_at(W * H / 2);
                 let [d, c] = a[i];
-                if d < 65. || (b[i - d.round() as usize][0] - d).abs() > 1.2 {
+                if d < minimum || (b[i - d.round() as usize][0] - d).abs() > reverse {
                     continue;
                 }
                 // Under 2:1 compression alternate pixels land between right
@@ -177,7 +288,7 @@ impl Preview {
                         3 => x,
                         _ => 0.,
                     };
-                    (a[j][0] - d + delta).abs() < 1.5
+                    (a[j][0] - d + delta).abs() < neighbor
                 })
                 .count();
                 if pass == 5 && (count < 7 || c < 0.90) {
@@ -185,9 +296,20 @@ impl Preview {
                 }
                 if count >= 5 && (pass < 2 || (count >= 6 && c >= 0.86)) {
                     let j = i + i / W * W;
-                    points.push(m.point(j, d, c, l[j]));
+                    if let Some(grid) = &mut room_grid {
+                        grid[i] = d;
+                    } else {
+                        points.push(m.point(j, d, c, l[j]));
+                    }
                     break;
                 }
+            }
+        }
+        if let Some(grid) = room_grid {
+            for i in room_regions(grid) {
+                let j = i + i / W * W;
+                let [d, c] = v[i];
+                points.push(m.point(j, d, c, l[j]));
             }
         }
         drop(data);
@@ -196,9 +318,113 @@ impl Preview {
     }
 }
 
+// Low-contrast matching can produce isolated false clusters. Require a
+// connected disparity region before any candidate reaches registration.
+fn room_regions(mut grid: Vec<f32>) -> impl Iterator<Item = usize> {
+    let mut valid = vec![false; grid.len()];
+    let mut region = Vec::new();
+    for i in 0..grid.len() {
+        if grid[i] == 0. {
+            continue;
+        }
+        region.clear();
+        region.push((i, std::mem::take(&mut grid[i])));
+        let mut head = 0;
+        while head < region.len() {
+            let (k, d) = region[head];
+            head += 1;
+            // The matcher always masks a border at least three samples wide.
+            for n in [k - 1, k + 1, k - W, k + W] {
+                if grid[n] > 0. && (grid[n] - d).abs() < 0.85 {
+                    region.push((n, std::mem::take(&mut grid[n])));
+                }
+            }
+        }
+        // Overlapping 21 by 21 windows share measurements. Reject tiny isolated islands.
+        if region.len() >= 96 {
+            for &(k, _) in &region {
+                valid[k] = true;
+            }
+        }
+    }
+    valid
+        .into_iter()
+        .enumerate()
+        .filter_map(|(k, ok)| ok.then_some(k))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn stationary_pair_needs_structure_and_both_eyes() {
+        let plane = |offset: usize| {
+            (0..W * H)
+                .map(|k| if (k + offset) % 16 < 8 { 12. } else { 2. })
+                .collect()
+        };
+        let a = Rectified(plane(0), plane(0));
+        assert!(a.stationary_with(&a));
+        assert!(!a.stationary_with(&Rectified(plane(0), plane(2))));
+        let blank = Rectified(vec![1.; W * H], vec![1.; W * H]);
+        assert!(!blank.stationary_with(&blank));
+        assert!(Rectified::stationary_mean(&[]).is_err());
+    }
+    #[test]
+    #[ignore = "explicit GPU room sweep"]
+    fn room_sweep() {
+        let m = Model::new(&depthlab_calibration::synthetic::reference()).unwrap();
+        let mut gpu = Preview::room().unwrap();
+        let plane = |d: usize, seed: u32| {
+            let mut a = vec![2.; W * H];
+            for y in 160..400 {
+                for x in 250..600 {
+                    let t = (seed + (y * W + x) as u32).wrapping_mul(2654435761);
+                    a[y * W + x - d] +=
+                        ((t ^ (t >> 13)).wrapping_mul(2246822519) % 5) as f32 * 0.22;
+                }
+            }
+            a
+        };
+        for z in [500., 1000., 1400., 2000., 3000., 4200.] {
+            let d = (super::super::F * m.baseline / z).round() as usize;
+            let points = gpu
+                .prepared(&m, Rectified(plane(0, 0), plane(d, 0)))
+                .unwrap();
+            let correct = crate::tracking::rectified(&m, &points)
+                .iter()
+                .filter(|v| (660. * m.baseline / f64::from(v.z) - d as f64).abs() < 0.5)
+                .count();
+            println!("room {z} mm shift {d}: {correct}/{}", points.len());
+            if z > 3400. {
+                assert!(points.len() < 20)
+            } else {
+                assert!(correct > 20000 && correct * 100 >= points.len() * 99)
+            }
+        }
+        let false_matches = gpu
+            .prepared(&m, Rectified(plane(0, 0), plane(21, 90000)))
+            .unwrap()
+            .len();
+        println!("unrelated {false_matches}");
+        assert_eq!(false_matches, 0);
+        let mut stress = Preview::hallway().unwrap();
+        let pts = stress
+            .prepared(&m, Rectified(plane(0, 0), plane(10, 0)))
+            .unwrap();
+        assert!(pts.len() > 20000);
+        assert!(
+            stress
+                .prepared(&m, Rectified(plane(0, 0), plane(21, 90000)))
+                .unwrap()
+                .is_empty()
+        );
+        assert!(
+            gpu.prepared(&m, Rectified(vec![3.; W * H], vec![3.; W * H]))
+                .unwrap()
+                .is_empty()
+        );
+    }
     #[test]
     #[ignore = "explicit GPU near-range and overlap sweep"]
     fn near_field_overlap() {

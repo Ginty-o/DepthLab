@@ -181,7 +181,14 @@ fn replay_with_stages(
         }
     }
     let model = super::depth::model(root)?;
-    let mut gpu = Preview::detailed()?;
+    let registration = project
+        .room
+        .then(|| depthlab_stereo::tracking::room::Registration::new(&model));
+    let mut gpu = if project.room {
+        Preview::room()?
+    } else {
+        Preview::detailed()?
+    };
     let mut pose_gpu = None;
     let mut tracker = Tracker::default();
     let mut map = Volume::new(project.voxel)?;
@@ -276,7 +283,9 @@ fn replay_with_stages(
         let mut texture = Vec::new();
         let mut times = std::collections::HashMap::new();
         let mut gate = None;
-        let mut parallel = if project.takes.len() == 1
+        let mut dwell = super::room::Dwell::default();
+        let mut parallel = if !project.room
+            && project.takes.len() == 1
             && stages.is_empty()
             && !hybrid
             && !multi_assist
@@ -341,8 +350,10 @@ fn replay_with_stages(
                 (model.prepare(&p.left.data, &p.right.data)?, None)
             };
             // Match the live Rapid pose solver. Reserve detailed stereo for fusion.
-            let live_depth =
-                project.layout.is_none() && (!guided || project.auto) && window.start >= 35;
+            let live_depth = !project.room
+                && project.layout.is_none()
+                && (!guided || project.auto)
+                && window.start >= 35;
             let mut pts = if let Some(points) = seed {
                 points
             } else if live_depth {
@@ -384,7 +395,7 @@ fn replay_with_stages(
                 } else {
                     let spin = from.and_then(|start| zero.step(&gyro, start, t));
                     if guarded {
-                        tracker.verified(depthlab_stereo::tracking::Observation {
+                        let observation = depthlab_stereo::tracking::Observation {
                             tick: t,
                             model: &model,
                             points: &pts,
@@ -392,7 +403,12 @@ fn replay_with_stages(
                             images: &planes,
                             spin,
                             color: p.color.as_ref().map(|(t, y)| (*t, y.as_slice())),
-                        })
+                        };
+                        if let Some(registration) = &registration {
+                            registration.register(&mut tracker, observation)
+                        } else {
+                            tracker.verified(observation)
+                        }
                     } else {
                         tracker.natural(&cloud, &planes, model.baseline as f32, spin)
                     }
@@ -449,6 +465,15 @@ fn replay_with_stages(
                     } else {
                         let cloud = if live_depth {
                             rectified(&model, &gpu.borrowed(&model, &planes)?)
+                        } else if project.room
+                            && let Some(mean) = dwell.push(p.left.id, fix.pose, planes)?
+                        {
+                            let burst = rectified(&model, &gpu.prepared(&model, mean)?);
+                            if burst.len() > cloud.len() {
+                                burst
+                            } else {
+                                cloud
+                            }
                         } else {
                             cloud
                         };
@@ -533,6 +558,12 @@ fn replay_with_stages(
         }
         if next_stage.peek().is_some() {
             return Err("Checkpoint outside accepted time span".into());
+        }
+        if project.room {
+            crate::console::report!("Room dwell stacks {}", dwell.count);
+        }
+        if project.room && !rows.iter().any(|(_, _, _, row)| row.starts_with("ok,")) {
+            return Err("Room could not lock. Start near a corner with the floor and nearby objects visible. Recording retained.".into());
         }
         if !hybrid && !rows.iter().any(|(_, _, _, row)| row.starts_with("ok,")) {
             return Err(format!("Take {} could not lock to the map. Start with overlap from the previous pass. Your recordings are saved.", part + 1).into());
@@ -659,6 +690,9 @@ fn replay_with_stages(
     drop(map);
     if !super::fair::fits(mesh.vertices.len(), mesh.faces.len()) {
         return Err("standard exceeds the viewer limit".into());
+    }
+    if project.room && mesh.faces.is_empty() {
+        return Err("Insufficient repeated room depth. Move closer and hold at a corner. Recording retained.".into());
     }
     if project.layout.is_some() && mesh.faces.is_empty() {
         return Err(

@@ -30,6 +30,7 @@ impl Recovery {
 }
 mod model;
 mod natural;
+pub mod room;
 pub use natural::evidence::{Assessment, Observation};
 type V = Vector3<f32>;
 pub type Pose = Isometry3<f32>;

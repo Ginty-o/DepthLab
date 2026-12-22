@@ -20,6 +20,7 @@ pub struct Scene {
     open: Vec<[bool; 3]>,
     size: usize,
     clip: f32,
+    clip_limit: f32,
     camera: Option<depthlab_stereo::View>,
     follow: bool,
     perspective: bool,
@@ -40,8 +41,30 @@ fn quantiles(points: &[Point], k: usize) -> [f32; 3] {
     [2, 50, 98].map(|q| v[q * v.len() / 100])
 }
 impl Scene {
+    pub fn point_cloud(points: Vec<Point>) -> Self {
+        let mut scene = Self::new(points);
+        let mut low = [f32::INFINITY; 3];
+        let mut high = [f32::NEG_INFINITY; 3];
+        for p in &scene.points {
+            for k in 0..3 {
+                low[k] = low[k].min(p.xyz[k]);
+                high[k] = high[k].max(p.xyz[k]);
+            }
+        }
+        scene.frame_region(low, high);
+        scene.span = scene.span.max(high[2] - low[2]).max(10.);
+        scene.yaw = -0.82;
+        scene.pitch = -0.4;
+        scene.size = 1;
+        scene
+    }
     pub fn new(points: Vec<Point>) -> Self {
         let q = [0, 1, 2].map(|k| quantiles(&points, k));
+        let clip_limit = points
+            .iter()
+            .map(|p| p.xyz[2])
+            .fold(1000_f32, f32::max)
+            .ceil();
         let span = (q[0][2] - q[0][0]).max((q[1][2] - q[1][0]) * 1.45).max(10.);
         Self {
             points,
@@ -60,7 +83,8 @@ impl Scene {
             evidence: false,
             open: vec![],
             size: 2,
-            clip: 1000.,
+            clip: clip_limit,
+            clip_limit,
             camera: None,
             follow: true,
             perspective: false,
@@ -107,7 +131,12 @@ impl Scene {
         scene.yaw = self.yaw;
         scene.pitch = self.pitch;
         scene.perspective = self.perspective;
-        scene.clip = self.clip;
+        scene.clip_limit = scene.clip_limit.max(self.clip_limit);
+        scene.clip = if self.clip == self.clip_limit {
+            scene.clip_limit
+        } else {
+            self.clip
+        };
         scene.center = self.center;
         scene.span = self.span;
         if let Some(b) = &self.review
@@ -184,7 +213,9 @@ impl Scene {
         }
         let t = if self.mode == 0 {
             // Fixed inverse-depth ramp keeps the foreground distinct as the background moves.
-            if self.camera.is_some() {
+            if self.clip_limit > 1000. {
+                1. - p.xyz[2] / self.clip_limit
+            } else if self.camera.is_some() {
                 (1. / p.xyz[2].max(1.) - 1. / 750.) / (1. / 180. - 1. / 750.)
             } else {
                 0.5 + (self.center[2] - p.xyz[2]) / (self.span * 0.45)
@@ -440,11 +471,13 @@ impl Scene {
                     self.pitch = 0.;
                     self.zoom = 1.;
                     self.pan = Vec2::ZERO;
-                    self.clip = 1000.;
+                    self.clip = self.clip_limit;
                     self.picks.clear();
                     self.dirty = true;
                 }
-                if self.faces.is_empty() && ui.button("Export full PLY").clicked() {
+                if self.faces.is_empty() && base.is_file() {
+                    ui.label(format!("{} points", self.points.len()));
+                } else if self.faces.is_empty() && ui.button("Export full PLY").clicked() {
                     self.message = match depthlab_stereo::export(base, &self.points) {
                         Ok(()) => format!("Saved {}", base.display()),
                         Err(e) => e.to_string(),
@@ -460,7 +493,7 @@ impl Scene {
                     ui.label(format!("{} triangles", self.faces.len()));
                 }
                 self.dirty |= ui
-                    .add(Slider::new(&mut self.clip, 150.0..=1000.).text("Far clip"))
+                    .add(Slider::new(&mut self.clip, 150.0..=self.clip_limit).text("Far clip"))
                     .changed();
                 ui.colored_label(super::MINT, format!("{} points", self.points.len()));
             });
@@ -590,6 +623,15 @@ impl Scene {
             ui.painter().line_segment([a, b], (1., Color32::WHITE));
         }
         ui.small("Drag to orbit    /    Right-drag to pan    /    Wheel to zoom    /    Click two points to measure");
+        if let [i] = self.picks[..]
+            && self.faces.is_empty()
+        {
+            let p = self.points[i];
+            ui.small(format!(
+                "Camera Z  {:.0} mm    /    Match score  {:.2}",
+                p.xyz[2], p.confidence
+            ));
+        }
         if let [a, b] = self.picks[..] {
             let d = [0, 1, 2]
                 .map(|k| (self.points[a].xyz[k] - self.points[b].xyz[k]).powi(2))

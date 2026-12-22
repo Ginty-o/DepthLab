@@ -1,5 +1,9 @@
 # DepthLab Studio · Acquisition and review
 
+## E176 / Map a room
+
+In a project, start a new scan and select **Room · Experimental**. Begin around 1 m from a corner with the floor visible. Sweep slowly, pause for a second at useful angles and keep a nearby feature in view. Tracking can pause on featureless walls. This mode uses 15 mm voxels, a 3.4 m forward cutoff and automatic room reconstruction on Stop. Expect gaps beyond 1.4 m. See [room tests and PLY review](e176.md).
+
 ## E175 / Choose recording and mesh quality
 
 **RAM first** compresses the continuous USB recording in memory and saves it automatically on Stop. It switches to disk if memory runs low. A crash can lose unsaved data. Choose **Disk** to write as you scan. Keep free space for the full original and the build. Wait for the save and verification to finish.

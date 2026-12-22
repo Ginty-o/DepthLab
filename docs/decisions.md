@@ -492,3 +492,7 @@ Keep grid pitch independent from the physical depth scale for fixed-pitch experi
 ## E175 / RAM-first recording and fine meshes
 
 Prefer lossless compression and discardable derived matches over losing raw views that may be needed during recovery. Stop remains the automatic durability boundary. Keep an explicit disk option for crash recovery. Use measured memory headroom with a reserve and shrink batches before reducing quality. Keep Standard as default because the 0.20 mm trials still show missing edges. See [E175](e175.md).
+
+## E176 / Separate the room cutoff from the hallway experiment
+
+Keep a 3.4 m fusion cutoff. Stable passive stereo matches beyond 6 m coexist with sparse projected-light evidence. Avoid advancing on a lone plane. Keep mm outputs and the stock brightness guard. See [E176](e176.md).

@@ -18,6 +18,7 @@ pub struct Project {
     pub source_recipe: Option<PathBuf>,
     pub layout: Option<super::anchors::Layout>,
     pub dense_preview: bool,
+    pub room: bool,
     pub recovery: Recovery,
     pub preview: Option<std::sync::Arc<PreviewState>>,
     pub takes: Vec<PathBuf>,
@@ -34,6 +35,7 @@ impl Default for Project {
             source_recipe: None,
             layout: None,
             dense_preview: false,
+            room: false,
             recovery: Recovery::Standard,
             takes: vec![],
             prefixes: Default::default(),
@@ -47,9 +49,26 @@ impl Default for Project {
     }
 }
 impl Project {
+    pub fn room() -> Self {
+        Self {
+            room: true,
+            voxel: super::room::PITCH,
+            far: super::room::FAR,
+            recovery: Recovery::Guarded,
+            ..Default::default()
+        }
+    }
+    fn valid_room(&self) -> bool {
+        self.far == super::room::FAR
+            && super::room::PITCHES.contains(&self.voxel)
+            && self.recovery == Recovery::Guarded
+            && !self.hybrid
+            && !self.auto
+            && self.layout.is_none()
+    }
     /// Final eligibility is checked again after recovery has restored the recipe.
     pub fn stereo_detail(&self) -> bool {
-        self.takes.len() == 1 && self.layout.is_none() && !self.auto && !self.hybrid
+        !self.room && self.takes.len() == 1 && self.layout.is_none() && !self.auto && !self.hybrid
     }
     pub fn continuation(folder: &Path, recipe: &Path) -> Result<Self> {
         if !folder.join(".dlspace").is_file()
@@ -88,7 +107,15 @@ impl Project {
         Ok(())
     }
     pub fn save(&self, path: &Path) -> Result<()> {
-        let mut text = if let Some(map) = &self.layout {
+        let mut text = if self.room {
+            if !self.valid_room() {
+                return Err("Invalid room settings".into());
+            }
+            format!(
+                "DLPROJECT9 {} {} {} room\n",
+                self.voxel, self.far, self.gyro
+            )
+        } else if let Some(map) = &self.layout {
             if self.hybrid || self.auto || self.recovery.enabled() {
                 return Err("Cannot combine a surveyed layout with relative tracking.".into());
             }
@@ -180,7 +207,8 @@ impl Project {
             .split_whitespace()
             .collect();
         let (size, far, gyro, hybrid, auto) = match parts[..] {
-            ["DLPROJECT8", s, f, g, "guarded"]
+            ["DLPROJECT9", s, f, g, "room"]
+            | ["DLPROJECT8", s, f, g, "guarded"]
             | ["DLPROJECT7", s, f, g, "map"]
             | ["DLPROJECT6", s, f, g, "adaptive"]
             | ["DLPROJECT5", s, f, g, "fixed", _]
@@ -194,11 +222,12 @@ impl Project {
             source_recipe: Some(path.to_owned()),
             layout: None,
             dense_preview: false,
+            room: parts[0] == "DLPROJECT9",
             recovery: match parts[0] {
                 "DLPROJECT4" => Recovery::Sparse,
                 "DLPROJECT6" => Recovery::Adaptive,
                 "DLPROJECT7" => Recovery::Map,
-                "DLPROJECT8" => Recovery::Guarded,
+                "DLPROJECT8" | "DLPROJECT9" => Recovery::Guarded,
                 _ => Recovery::Standard,
             },
             takes: vec![],
@@ -210,8 +239,12 @@ impl Project {
             hybrid,
             auto,
         };
-        if (auto && !hybrid) || !(0.5..=4.).contains(&p.voxel) || !(150. ..=1000.).contains(&p.far)
-        {
+        let invalid = if p.room {
+            !p.valid_room()
+        } else {
+            (auto && !hybrid) || !(0.5..=4.).contains(&p.voxel) || !(150. ..=1000.).contains(&p.far)
+        };
+        if invalid {
             return Err("invalid project settings".into());
         }
         if parts[0] == "DLPROJECT5" {
@@ -301,6 +334,32 @@ mod tests {
         p.auto = false;
         p.takes.push("take.dlfr".into());
         assert!(!p.stereo_detail());
+    }
+    #[test]
+    fn room_roundtrip_is_separate_from_object_recipes() {
+        let file =
+            std::env::temp_dir().join(format!("depthlab-room-{}.dlproj", std::process::id()));
+        let mut p = Project::room();
+        p.add(&file.with_file_name("room take.dlfr")).unwrap();
+        for &pitch in super::super::room::PITCHES {
+            p.voxel = pitch;
+            p.save(&file).unwrap();
+            let q = Project::load(&file).unwrap();
+            assert!(q.room && !q.stereo_detail() && q.recovery == Recovery::Guarded);
+            assert_eq!((q.far, q.voxel), (3400., pitch));
+            std::fs::remove_file(&file).unwrap();
+        }
+        p.hybrid = true;
+        assert!(p.save(&file).is_err());
+        for text in [
+            "DLPROJECT9 1 550 true room",
+            "DLPROJECT8 15 3400 true guarded",
+            "DLPROJECT9 15 550 true room",
+        ] {
+            std::fs::write(&file, format!("{text}\nroom take.dlfr\n")).unwrap();
+            assert!(Project::load(&file).is_err());
+            std::fs::remove_file(&file).unwrap();
+        }
     }
     #[test]
     fn recipe_roundtrip() {

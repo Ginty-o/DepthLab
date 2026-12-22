@@ -86,11 +86,15 @@ impl Track {
     }
 }
 pub fn camera(m: &Model, pts: &[Point]) -> ColorImage {
+    depth_camera(m, pts, false)
+}
+pub fn depth_camera(m: &Model, pts: &[Point], room: bool) -> ColorImage {
     let mut im = ColorImage::filled([192, 158], Color32::from_rgb(7, 15, 22));
     for pt in pts.iter().step_by(2) {
         if let Some(i) = m.ray_index(pt) {
             let pix = (157 - i / 768 / 4) * 192 + (191 - i % 768 / 4);
-            let t = ((pt.xyz[2] - 150.) / 500.).clamp(0., 1.);
+            let t = ((pt.xyz[2] - 150.) / if room { super::room::FAR - 150. } else { 500. })
+                .clamp(0., 1.);
             im.pixels[pix] = Color32::from_rgb(
                 (245. - 215. * t) as u8,
                 (150. + 65. * t) as u8,

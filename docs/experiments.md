@@ -1006,3 +1006,7 @@ Tiled 0.48 mm control matched the previous mesh and support exactly. At 0.20 mm,
 ## E175 / RAM-first recording and fine meshes
 
 A full 18.80 GB RAM round trip used about 10.18 GB for payload. Forced spill, interrupted capture and direct recording replay passed offline. The real High reconstruction produced 59,785,995 triangles. Adaptive reduced projected PCB overlap from 7.23% to 5.42% with less coverage. A saved EXStar comparison still shows a flatter rim. No new hardware trial. See [E175](e175.md).
+
+## E176 / Room depth and hallway flash
+
+Stationary center medians were 2.782 and 3.082 m after the reported 12 inch move. The hallway yielded 43,554 repeating points, including 1269 beyond 6 m. Only 30 of those had additional difference-image support. Synthetic motion passed. Moving capture remains unverified. See [E176](e176.md).

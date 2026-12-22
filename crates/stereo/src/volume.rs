@@ -74,8 +74,8 @@ pub struct Volume {
 }
 impl Volume {
     pub fn new(size: f32) -> Result<Self> {
-        if !(0.5..=4.).contains(&size) {
-            return Err("voxel size outside 0.5..4".into());
+        if !(0.5..=4.).contains(&size) && !crate::tracking::room::PITCHES.contains(&size) {
+            return Err("invalid object or room voxel size".into());
         }
         Ok(Self {
             blocks: HashMap::new(),

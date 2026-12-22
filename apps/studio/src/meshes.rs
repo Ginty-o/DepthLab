@@ -42,7 +42,10 @@ impl Viewer {
         }
         self.job = Some(thread::spawn(move || {
             if !p.is_file() || !p.extension().is_some_and(|x| x.eq_ignore_ascii_case("ply")) {
-                return Err("Select an existing DepthLab PLY mesh.".into());
+                return Err("Select an existing DepthLab PLY mesh or point cloud.".into());
+            }
+            if let Some(scene) = cloud(&p).map_err(|e| e.to_string())? {
+                return Ok((p, scene));
             }
             let mesh = super::fair::read_viewer(&p).map_err(|e| e.to_string())?;
             let mut scene = super::scan::render(mesh);
@@ -104,7 +107,7 @@ impl Viewer {
         if self.job.is_some() {
             ui.horizontal(|ui| {
                 ui.spinner();
-                ui.strong("Reading triangles and preparing surface normals");
+                ui.strong("Loading 3D data");
             });
             ui.ctx().request_repaint_after(Duration::from_millis(50));
         }
@@ -183,4 +186,86 @@ fn check_saved_surfaces() -> depthlab_usb::Result<()> {
         }
     }
     Ok(())
+}
+
+/// Recognize the exact unmeshed DepthLab stereo export. Keep the existing
+/// mesh reader and its allocation guards independent of point-cloud review.
+fn cloud(path: &Path) -> depthlab_usb::Result<Option<Scene>> {
+    use std::io::BufRead;
+    let mut lines = std::io::BufReader::new(std::fs::File::open(path)?).lines();
+    for tag in [
+        "ply",
+        "format ascii 1.0",
+        "comment DepthLab left camera native units",
+    ] {
+        if lines.next().transpose()?.as_deref() != Some(tag) {
+            return Ok(None);
+        }
+    }
+    let n = lines
+        .next()
+        .ok_or("Missing point count")??
+        .strip_prefix("element vertex ")
+        .ok_or("Expected vertex count")?
+        .parse::<usize>()?;
+    if !(1..=8_000_000).contains(&n) {
+        return Err("Empty cloud or above the point viewer limit".into());
+    }
+    for tag in [
+        "property float x",
+        "property float y",
+        "property float z",
+        "property float confidence",
+        "property uchar intensity",
+        "end_header",
+    ] {
+        if lines.next().transpose()?.as_deref() != Some(tag) {
+            return Err("Unexpected point header".into());
+        }
+    }
+    let mut points = Vec::new();
+    for row in lines {
+        let row = row?;
+        let mut fields = row.split_ascii_whitespace();
+        let mut next = || fields.next().ok_or("Incomplete point");
+        let point = depthlab_stereo::Point {
+            xyz: [next()?.parse()?, next()?.parse()?, next()?.parse()?],
+            confidence: next()?.parse()?,
+            intensity: next()?.parse()?,
+        };
+        if points.len() >= n
+            || fields.next().is_some()
+            || !point.xyz.iter().all(|v| v.is_finite() && v.abs() < 1e7)
+            || !(0. ..=1.).contains(&point.confidence)
+        {
+            return Err("Invalid point data".into());
+        }
+        points.push(point);
+    }
+    if points.len() != n {
+        return Err("Truncated cloud".into());
+    }
+    Ok(Some(Scene::point_cloud(points)))
+}
+
+#[test]
+fn room_cloud_roundtrip() {
+    let file = std::env::temp_dir().join(format!("room-cloud-{}.ply", std::process::id()));
+    let pts = [1200., 3000., 6500.].map(|z| depthlab_stereo::Point {
+        xyz: [0., 0., z],
+        confidence: 0.9,
+        intensity: 3,
+    });
+    depthlab_stereo::export(&file, &pts).unwrap();
+    let mut scene = cloud(&file).unwrap().unwrap();
+    assert_eq!(scene.points.len(), 3);
+    assert!(scene.faces.is_empty());
+    let img = scene.render(480, 320);
+    assert!(img.pixels.iter().filter(|p| **p != img.pixels[0]).count() > 2);
+    let malformed = std::fs::read_to_string(&file)
+        .unwrap()
+        .replace("6500.0000", "NaN");
+    std::fs::write(&file, malformed).unwrap();
+    assert!(cloud(&file).is_err());
+    std::fs::remove_file(file).unwrap();
 }

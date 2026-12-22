@@ -14,10 +14,12 @@ pub fn attempt<T>(start: f32, mut run: impl FnMut(f32) -> Result<T>) -> Result<(
                     LIMIT | "standard edge budget exceeded" | "standard exceeds the viewer limit"
                 ) =>
             {
-                let Some(next) = [0.75, 1., 1.25, 1.5, 2., 3., 4.]
-                    .into_iter()
-                    .find(|n| *n > p)
-                else {
+                let steps: &[f32] = if super::room::PITCHES.contains(&start) {
+                    super::room::PITCHES
+                } else {
+                    &[0.75, 1., 1.25, 1.5, 2., 3., 4.]
+                };
+                let Some(next) = steps.iter().copied().find(|n| *n > p) else {
                     return Err(e);
                 };
                 p = next;

@@ -64,7 +64,9 @@ impl Setup {
                 base.chars().take(49).collect::<String>(),
                 p.takes.len() + 1
             ),
-            mode: if p.layout.is_some() {
+            mode: if p.room {
+                3
+            } else if p.layout.is_some() {
                 2
             } else if p.hybrid {
                 1
@@ -105,6 +107,7 @@ impl Setup {
             0 => p.recovery = depthlab_stereo::tracking::Recovery::Guarded,
             1 => p.hybrid = true,
             2 => p.layout = Some(self.layout.clone()?),
+            3 => p = Project::room(),
             _ => return None,
         }
         Some(p)
@@ -437,12 +440,12 @@ impl Studio {
                         ui.add_space(10.);
                         if let Some((path,p))=&self.setup.continuation {
                             ui.strong(format!("Adding pass {} to {}",p.takes.len()+1,layers::title(path)));
-                            ui.colored_label(MINT,if let Some(layout)=&p.layout {format!("{} fixed markers",layout.len())} else if p.hybrid {"Marker assist".into()} else {"Markerless".into()});
+                            ui.colored_label(MINT,if p.room {"Room".into()} else if let Some(layout)=&p.layout {format!("{} fixed markers",layout.len())} else if p.hybrid {"Marker assist".into()} else {"Markerless".into()});
                             ui.label(if p.layout.is_some() {"Leave the fixed markers in place. Keep five or more visible."}else if p.hybrid{"Keep the stickers fixed. Begin with five or more previously seen markers."}else{"Begin at the end of the previous pass. Hold a familiar view before moving into new areas."});
                             ui.label("The preview shows the new pass. After Stop, Studio aligns the recordings and builds a combined surface. The previous version stays in the project.");
                         } else {
                         ui.label(RichText::new("Tracking").strong().size(17.));
-                        let names=[("Markerless","Follow the shape of the scene. No stickers needed."),("Marker assist","Add five or more dots to help track smooth surfaces."),("Fixed markers","Keep the scan in your imported coordinate system.")];
+                        let names=[("Markerless","Follow the shape of the scene. No stickers needed."),("Marker assist","Add five or more dots to help track smooth surfaces."),("Fixed markers","Keep the scan in your imported coordinate system."),("Room  ·  Experimental","Map walls and large objects with 15 mm voxels. Distant surfaces may have gaps.")];
                         for (i,(name,note)) in names.into_iter().enumerate(){
                             if i==2 && self.setup.layout.is_none(){continue}
                             let selected=i==self.setup.mode;
@@ -489,7 +492,7 @@ impl Studio {
                             ui.horizontal_top(|ui|{ui.colored_label(MINT,RichText::new(key).strong());ui.add(Label::new(tip).wrap());});
                         }
                         ui.separator();
-                        ui.label(if continuing {"Combined scans use the standard mesh. Existing detail layers stay available."}else if self.setup.mode==0 && self.quality==crate::quality::Quality::Fast {"Studio saves the base mesh. Choose Reprocess later for more detail."}else if self.setup.mode==0{"A standard mesh is saved first. Studio then checks whether it can recover finer detail."}else{"Marker tracking builds a standard mesh automatically."});
+                        ui.label(if self.setup.mode==3 {"Start about 1 m from a corner. Keep a nearby edge, doorway or furniture in view as you move slowly. A bare wall cannot show sideways motion. Returns past 1.4 m are experimental."}else if continuing {"Combined scans use the standard mesh. Existing detail layers stay available."}else if self.setup.mode==0 && self.quality==crate::quality::Quality::Fast {"Studio saves the base mesh. Choose Reprocess later for more detail."}else if self.setup.mode==0{"A standard mesh is saved first. Studio then checks whether it can recover finer detail."}else{"Marker tracking builds a standard mesh automatically."});
                         ui.add_space(6.);
                         ui.checkbox(&mut self.ready,"EXStar is closed. I am behind the scanner with a clear light path and open vents.");
                         let name=self.setup.name.trim();
@@ -524,6 +527,9 @@ fn fixed_tracking_never_falls_back_to_relative() {
     assert!(setup.project().unwrap().hybrid);
     setup.mode = 2;
     assert!(setup.project().is_none());
+    setup.mode = 3;
+    let p = setup.project().unwrap();
+    assert!(p.room && p.far > 3000. && !p.hybrid && p.layout.is_none());
 }
 
 #[test]

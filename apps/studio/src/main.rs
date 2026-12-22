@@ -49,6 +49,7 @@ mod retention;
 mod return_bench;
 mod review;
 mod revisit;
+mod room;
 mod samples;
 mod scan;
 mod sensors;

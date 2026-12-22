@@ -123,3 +123,7 @@ Four supervised ambient USB record-sensors usb 3 --monitor-fan runs on SuperSpee
 ## E145 - [D33 physical](d33-physical.md)
 
 Three fixed camera exposures and two four-second 40 Hz IR-only trials, first still and then moving. Vendor guard passed. All five returned to ambient with off ACK and quiet USB. Peak CPU 41 °C. No reported fan blockage, actual_raw 255 unresolved. Both eyes show a brightness step at a reproducible lag, separate texture interval changes. No direct exposure readback or emitter level changes.
+
+## E176 / IR at room distances
+
+Three supervised plane pulses with camera requests 2000, 4000 and 4000. Stock protections, off acknowledgements and idle quiet USB on all three. The first and hallway brightness checks were inconclusive. See [E176](e176.md).

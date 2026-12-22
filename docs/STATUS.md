@@ -1,6 +1,10 @@
 # Handoff · 2026-12-22
 
-## Current handoff - E175
+## Current handoff - E176
+
+[Experimental Room mode and hallway review](e176.md) are installed. Room uses 15 mm voxels and a 3.4 m cutoff. Inspect the separate hallway point clouds with --view. Stationary camera returns around 3 m are possible, incomplete and sensitive to contrast. A moving room sweep remains open. Keep the normal supervision and brightness checks in place.
+
+## Previous handoff - E175
 
 [RAM-first recording and fine meshes](e175.md) are installed in Studio. New continuous scans buffer losslessly in RAM by default, spill under pressure and automatically save the original on Stop. Use Disk when crash recovery matters. Complete single markerless jobs now have Fast, Standard (default), Adaptive and High. Both 0.20 mm modes are experimental. High rebuilt 59.79 million triangles from a real take and poses in 123 s. Adaptive reduced overlap with a coverage cost. PCB edge errors remain substantial. See the calibration comparison and supervised next checks. No new device runs.
 

@@ -394,3 +394,7 @@ Fixed-pitch fusion reuses the census and dual-cell triangulator in spatial slabs
 ## E175 / RAM-first recording and fine meshes
 
 The USB session writer owns packed RAM pages, disk spill and ordered save. Studio selects capture policy and passes derived matches directly to native matching by ownership. The stereo library owns local alignment, uncertainty weighting and tiled CPU/GPU fusion. Studio owns mesh quality selection, fallback and publication. See [E175](e175.md).
+
+## E176 / Room mapping
+
+The stereo GPU and tracking modules own wide-range matching, connected support and scaled registration. Studio owns room recipes, burst selection, range exports and PLY review. See [E176](e176.md).
