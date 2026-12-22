@@ -13,21 +13,39 @@ use std::{
     io::{BufWriter, Write},
     path::Path,
 };
+fn trace_width(header: &str) -> Option<usize> {
+    let suffix = header.strip_prefix(crate::live::TRACE_COLUMNS)?;
+    match suffix {
+        "" => Some(18),
+        s if s.strip_prefix(',') == Some(crate::live::EVIDENCE_COLUMNS) => Some(31),
+        _ => None,
+    }
+}
+
+#[test]
+fn accept_only_known_trajectory_schemas() {
+    use crate::live::{EVIDENCE_COLUMNS, TRACE_COLUMNS};
+    let extended = format!("{TRACE_COLUMNS},{EVIDENCE_COLUMNS}");
+    for s in [TRACE_COLUMNS, extended.as_str()] {
+        assert_eq!(trace_width(s), Some(s.split(',').count()));
+    }
+    assert_eq!(trace_width(&format!("{TRACE_COLUMNS},extra")), None);
+    assert_eq!(trace_width(&extended.replace(",tx,ty,", ",ty,tx,")), None);
+}
+
 pub fn run(take: Option<&Path>, src: &Path, links: &Path, out: &Path) -> Result<()> {
     let trace = fs::read_to_string(src)?;
     let mut lines = trace.lines();
-    if !lines
+    let width = lines
         .next()
-        .is_some_and(|s| s.starts_with("id,tick,points,median_z,processing_ms,active,"))
-    {
-        return Err("expected replay trace".into());
-    }
+        .and_then(trace_width)
+        .ok_or("expected replay trace")?;
     let mut poses = BTreeMap::new();
     let mut rows = vec![];
     let mut prev = None;
     for row in lines {
         let v: Vec<_> = row.split(',').collect();
-        if v.len() != 18
+        if v.len() != width
             || !matches!(v[5], "true" | "false")
             || v[10..17].iter().any(|s| s.is_empty() != v[10].is_empty())
         {

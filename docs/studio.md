@@ -1,5 +1,11 @@
 # DepthLab Studio · Acquisition and review
 
+## E172 / New markerless scans
+
+Select **Markerless** in **New IR scan** for guarded tracking. If Studio says **Fusion paused**, slow down and show a distinctive part of the scene already scanned. Include an edge or corner with visible texture. You can return to an earlier area. Wait for tracking to resume, then sweep across any gap again. The recording continues while the surface waits for a verified position. An independent red alignment warning still warrants inspecting the result.
+
+The setting is saved with the scan. Continuing or rebuilding an older scan retains its original tracking recipe. Marker-assisted and fixed layouts are unchanged. See [E172](e172.md) for offline comparison and limits.
+
 ## E171 / Alignment warning
 
 During a markerless scan, a red alignment warning means matching features repeatedly landed in different places. The displayed distance is the largest confirmed discrepancy. Stop and check for duplicated surfaces before measuring or adding a pass. Studio continues recording until you stop. If scanner alerts are enabled, Studio requests the usual loss sound. Local tracking can still be active. The warning stays visible and the scan list flags new takes with this warning in their timing log. Recording verification only checks the saved data. A blank or repeating scene can still defeat the check.

@@ -1,6 +1,10 @@
 # Handoff · 2026-12-22
 
-## Current handoff - E171
+## Current handoff - E172
+
+[Guarded markerless tracking](e172.md) is installed for new markerless scans. Older recipes retain their previous behavior. The entire verified 3,415-pair prefix of a second affected recording was replayed. On 174 fixed view pairs, P90 disagreement fell from 23.63 to 2.73 mm, with 97 additional poses withheld. One pair still exceeds 5 mm. No live device tests. The owner retains the original project. Next check generalization on a new scene, especially after prolonged weak geometry, and profile preview backlog under CPU and GPU contention. Verify with a measured reference before drawing conclusions about dimensional accuracy.
+
+## Previous handoff - E171
 
 [Silent markerless slip](e171.md) covers the installed warning. A replay of the affected scan accepted every mapped pose yet independently placed matching features about 143 mm apart. Two distinct matched views can now raise a persistent alignment warning even during local lock. This change leaves acquisition, tracking poses and fusion intact. The original project is untouched. Next investigate splitting the map around weakly constrained motion, fitting separate segments and validating them on unused observations before fusion.
 

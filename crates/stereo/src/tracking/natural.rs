@@ -1,6 +1,8 @@
 //! Sparse stereo-backed natural features. Retrieval proposes a pose only.
 //! Require independent held-out depths before installing a new reference.
 use super::*;
+#[path = "evidence.rs"]
+pub(super) mod evidence;
 #[path = "scan_map.rs"]
 mod scan_map;
 use crate::gpu::Rectified;
@@ -222,7 +224,7 @@ impl Tracker {
     // A short, uninterrupted gyro chain can veto a geometrically plausible
     // repeat of a different side of the object. It never supplies position.
     pub(super) fn heading_conflict(&self, pose: Pose) -> bool {
-        let limit = if self.recovery == Recovery::Map {
+        let limit = if self.recovery.uses_map() {
             // Tolerate gradual integration error, not a sudden change of side.
             0.025 + 0.00012 * self.failures as f32
         } else {
@@ -349,8 +351,8 @@ impl Tracker {
                     return fix;
                 }
             }
-            if f.len() >= 12 || self.recovery == Recovery::Map {
-                if self.recovery == Recovery::Map {
+            if f.len() >= 12 || self.recovery.uses_map() {
+                if self.recovery.uses_map() {
                     a.occupancy.take();
                     scan_map::make_room(&mut a.keys);
                 } else if a.keys.len() >= 32 {
@@ -370,7 +372,9 @@ impl Tracker {
                         vec![]
                     },
                     cloud: points.to_vec(),
-                    sketch: (self.recovery == Recovery::Map)
+                    sketch: self
+                        .recovery
+                        .uses_map()
                         .then(|| scan_map::Sketch::build(points)),
                     templates,
                 }));
@@ -494,7 +498,7 @@ impl Tracker {
             .take(if adaptive { 3 } else { 1 })
             .filter_map(check);
         let aligned = verified.next();
-        let mapped = if self.recovery == Recovery::Map && aligned.is_none() {
+        let mapped = if self.recovery.uses_map() && aligned.is_none() {
             scan_map::recover(self, points, spin)
         } else {
             None

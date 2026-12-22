@@ -16,6 +16,9 @@ pub struct Link {
     pub rms: f32,
 }
 fn best(bits: u128, list: &[Feature]) -> Option<usize> {
+    nearest(bits, list, false)
+}
+fn nearest(bits: u128, list: &[Feature], wide: bool) -> Option<usize> {
     let (mut idx, mut first, mut second) = (0, 129, 129);
     for (i, f) in list.iter().enumerate() {
         let d = (bits ^ f.bits).count_ones();
@@ -27,7 +30,11 @@ fn best(bits: u128, list: &[Feature]) -> Option<usize> {
             second = d;
         }
     }
-    (first < 34 && 5 * first < 4 * second).then_some(idx)
+    if wide {
+        (first < 42 && first * 10 < 9 * second).then_some(idx)
+    } else {
+        (first < 34 && 5 * first < 4 * second).then_some(idx)
+    }
 }
 impl View {
     pub fn len(&self) -> usize {
@@ -136,6 +143,19 @@ impl View {
             features,
             coverage: coverage.count_ones(),
         })
+    }
+    // A broader descriptor search is allowed only with the separate spatial
+    // depth test in the guarded mapper. Keep the legacy matcher unchanged.
+    pub(super) fn retrieve(&self, older: &Self) -> Option<Link> {
+        let mut pairs = Vec::new();
+        for (i, f) in self.features.iter().enumerate() {
+            if let Some(j) = nearest(f.bits, &older.features, true)
+                && nearest(older.features[j].bits, &self.features, true) == Some(i)
+            {
+                pairs.push((f.xyz, older.features[j].xyz));
+            }
+        }
+        consensus(&pairs)
     }
     pub fn register(&self, older: &Self) -> Option<Link> {
         let mut pairs = vec![];

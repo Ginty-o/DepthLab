@@ -17,6 +17,9 @@ use std::{
 
 #[path = "capture_failure.rs"]
 mod capture_failure;
+#[cfg(test)]
+#[path = "guarded_bench.rs"]
+mod guarded_bench;
 #[path = "pressure.rs"]
 pub mod pressure;
 pub enum Source {
@@ -25,6 +28,8 @@ pub enum Source {
 }
 #[derive(Default)]
 pub(crate) struct Pairer {
+    pub(crate) use_color: bool,
+    color: Option<(u32, Vec<u8>)>,
     sides: [Option<Plane>; 2],
     count: usize,
     unpaired: usize,
@@ -41,6 +46,7 @@ pub(crate) struct Plane {
     pub data: Vec<u8>,
 }
 pub(crate) struct Pair {
+    pub color: Option<(u32, Vec<u8>)>,
     ordinal: usize,
     pub left: Plane,
     pub right: Plane,
@@ -56,6 +62,7 @@ impl Pair {
         };
         Self {
             ordinal: 0,
+            color: None,
             left: plane(),
             right: plane(),
             at: Instant::now(),
@@ -77,6 +84,12 @@ impl Pairer {
     pub fn accept(&mut self, f: Frame<'_>) -> Result<Option<Pair>> {
         if f.channel >= 2 {
             self.texture += 1;
+            if self.use_color && f.channel == 2 {
+                self.color = f
+                    .packet
+                    .get(64..64 + 1920 * 1200)
+                    .map(|y| (f.ticks, y.to_vec()));
+            }
             return Ok(None);
         }
         let p = Plane {
@@ -111,6 +124,7 @@ impl Pairer {
             self.previous = Some((l.id, l.tick));
             self.count += 1;
             return Ok(Some(Pair {
+                color: self.color.take(),
                 ordinal: self.count - 1,
                 left: self.sides[0].take().unwrap(),
                 right: self.sides[1].take().unwrap(),
@@ -266,7 +280,7 @@ fn process(
     let prepare = warm.is_some();
     let cpu = thread::spawn(move || -> std::result::Result<(), String> {
         let mut rectifier = depthlab_stereo::gpu::Rectifier::default();
-        for pair in rx {
+        for mut pair in rx {
             let started = Instant::now();
             let dots = (hybrid || fixed).then(|| {
                 depthlab_stereo::markers::rapid(&model, &pair.left.data, &pair.right.data)
@@ -285,6 +299,7 @@ fn process(
                     pair.at,
                     pair.left.id,
                     pair.left.tick,
+                    pair.color.take(),
                     prepare.then_some(pair),
                     planes,
                     dots,
@@ -362,7 +377,8 @@ fn process(
     let model = m.clone();
     let (send, computed) = mpsc::sync_channel(1);
     let stereo = thread::spawn(move || -> std::result::Result<usize, String> {
-        for (started, prepared_at, ordinal, at, id, tick, raw, planes, dots, secondary) in prepared
+        for (started, prepared_at, ordinal, at, id, tick, color, raw, planes, dots, secondary) in
+            prepared
         {
             let submitted = Instant::now();
             let mut transfer = Duration::ZERO;
@@ -399,6 +415,7 @@ fn process(
                     at,
                     id,
                     tick,
+                    color,
                     raw,
                     planes,
                     dots,
@@ -422,6 +439,7 @@ fn process(
         at,
         id,
         tick,
+        color,
         raw,
         planes,
         dots,
@@ -468,6 +486,7 @@ fn process(
         let mut solved = received;
         let mut pose = None;
         let mut matched = 0;
+        let mut assessment = None;
         if track && lit && control.exposure.changed_at(ordinal) {
             tracker.exposure_change();
         }
@@ -491,7 +510,21 @@ fn process(
             } else {
                 let spin = from.and_then(|t| zero.step(&gyro, t, tick));
                 estimate.used_gyro = spin.is_some();
-                tracker.natural(&cloud, &planes, m.baseline as f32, spin)
+                if tracker.recovery == depthlab_stereo::tracking::Recovery::Guarded {
+                    let admitted = tracker.verified(depthlab_stereo::tracking::Observation {
+                        tick,
+                        model: &m,
+                        points: &pts,
+                        cloud: &cloud,
+                        images: &planes,
+                        spin,
+                        color: color.as_ref().map(|(t, y)| (*t, y.as_slice())),
+                    });
+                    assessment = Some(tracker.assessment());
+                    admitted
+                } else {
+                    tracker.natural(&cloud, &planes, m.baseline as f32, spin)
+                }
             };
             if hybrid {
                 let sample = depthlab_stereo::hybrid::bridge::Sample {
@@ -550,6 +583,8 @@ fn process(
                     stable = 0;
                     if tracker.accepted == 0 {
                         "Finding initial alignment · hold steady".into()
+                    } else if assessment.is_some_and(|a| a.held) && tracker.failures == 0 {
+                        "Fusion paused · show a distinctive part of the scan".into()
                     } else if tracker.failures < 3 {
                         "Checking alignment · slow down".into()
                     } else {
@@ -601,9 +636,7 @@ fn process(
             }
             .into();
         }
-        if tracker.recovery == depthlab_stereo::tracking::Recovery::Map
-            && status.starts_with("Tracking lost")
-        {
+        if tracker.recovery.uses_map() && status.starts_with("Tracking lost") {
             status = if pts.len() < 4000 || median <= 0. {
                 "Tracking lost · show more surface detail"
             } else {
@@ -726,7 +759,8 @@ fn process(
         }
         if stable == 1
             && (s.tracking.starts_with("Tracking lost")
-                || s.tracking.starts_with("Waiting for a unique"))
+                || s.tracking.starts_with("Waiting for a unique")
+                || s.tracking.starts_with("Fusion paused"))
         {
             s.returns += 1;
         }
@@ -774,6 +808,7 @@ fn process(
             short: estimate.recovered && (2..5).contains(&estimate.count) && pose.is_some(),
             gyro: estimate.used_gyro,
             visual: estimate.visual,
+            assessment,
         });
         s.last_ms = ms;
         s.peak_ms = s.peak_ms.max(ms);
@@ -917,6 +952,7 @@ fn run(
         process(&base, rx, worker_stats, ready, control, true, true).map_err(|e| e.to_string())
     });
     let mut p = Pairer {
+        use_color: stats.lock().unwrap().recovery == depthlab_stereo::tracking::Recovery::Guarded,
         rapid: matches!(
             source,
             Source::Usb(DepthMode::RapidInfrared | DepthMode::RapidShort | DepthMode::RapidFill(_))
@@ -1254,6 +1290,7 @@ pub fn rate_test(root: &Path, path: &Path, start: usize) -> Result<()> {
             p.enqueue(
                 &tx,
                 Pair {
+                    color: None,
                     ordinal: 0,
                     at: Instant::now(),
                     left: plane(l),
@@ -1336,6 +1373,7 @@ pub fn stress(root: &Path, path: &Path, dense: bool) -> Result<()> {
         pairs.enqueue(
             &tx,
             Pair {
+                color: None,
                 ordinal: i as usize,
                 left,
                 right,
@@ -1450,6 +1488,7 @@ pub fn audit_range(
     Ok(())
 }
 struct LiveSample {
+    assessment: Option<depthlab_stereo::tracking::Assessment>,
     active: bool,
     pose: Option<depthlab_stereo::tracking::Pose>,
     matches: usize,
@@ -1458,13 +1497,20 @@ struct LiveSample {
     gyro: bool,
     visual: bool,
 }
+pub(crate) const TRACE_COLUMNS: &str = "id,tick,points,median_z,processing_ms,active,matches,conflict,short,gyro,tx,ty,tz,qx,qy,qz,qw,visual";
+pub(crate) const EVIDENCE_COLUMNS: &str = "info_x,info_y,info_z,info_rx,info_ry,info_rz,condition_ratio,ir_matches,color_links,gyro_error_rad,withheld,ambiguous,rejoined";
+
 fn write_trace(stats: &Stats, path: &Path) -> Result<()> {
-    use std::io::Write;
-    let mut out = std::io::BufWriter::new(std::fs::File::create_new(path)?);
-    writeln!(
-        out,
-        "id,tick,points,median_z,processing_ms,active,matches,conflict,short,gyro,tx,ty,tz,qx,qy,qz,qw,visual"
-    )?;
+    let out = std::io::BufWriter::new(std::fs::File::create_new(path)?);
+    trace_rows(stats, out)
+}
+fn trace_rows(stats: &Stats, mut out: impl std::io::Write) -> Result<()> {
+    let guarded = stats.recovery == depthlab_stereo::tracking::Recovery::Guarded;
+    if guarded {
+        writeln!(out, "{TRACE_COLUMNS},{EVIDENCE_COLUMNS}")?;
+    } else {
+        writeln!(out, "{TRACE_COLUMNS}")?;
+    }
     for ((&(id, tick, n, z), ms), f) in stats.trace.iter().zip(&stats.times).zip(&stats.live_trace)
     {
         write!(
@@ -1475,13 +1521,33 @@ fn write_trace(stats: &Stats, path: &Path) -> Result<()> {
         if let Some(p) = f.pose {
             let t = p.translation.vector;
             let q = p.rotation.quaternion();
-            writeln!(
+            write!(
                 out,
                 "{},{},{},{},{},{},{},{}",
                 t.x, t.y, t.z, q.i, q.j, q.k, q.w, f.visual
             )?;
         } else {
-            writeln!(out, ",,,,,,,false")?;
+            write!(out, ",,,,,,,false")?;
+        }
+        if !guarded {
+            writeln!(out)?;
+        } else if let Some(a) = f.assessment {
+            for v in a.axes {
+                write!(out, ",{v}")?;
+            }
+            writeln!(
+                out,
+                ",{},{},{},{},{},{},{}",
+                a.ratio,
+                a.ir,
+                a.color_links,
+                a.gyro_error.unwrap_or(f32::NAN),
+                a.held,
+                a.ambiguous,
+                a.recovered
+            )?;
+        } else {
+            writeln!(out, ",,,,,,,,,,,,,")?;
         }
     }
     out.flush()?;
@@ -2612,6 +2678,7 @@ mod tests {
             data: vec![],
         };
         let pair = || Pair {
+            color: None,
             ordinal: 0,
             left: side(),
             right: side(),

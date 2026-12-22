@@ -378,3 +378,7 @@ The tracker hands off accepted observations through bounded nonblocking channels
 ## E171 / Markerless alignment warning
 
 The revisit worker owns a bounded set of coherent landmark displacements. It publishes first confirmation and peak separation to the live UI and alert controller. Closing the queue retains the evidence for the timing log. The shelf checks timing logs of component takes for a persistent warning. See [E171](e171.md).
+
+## E172 / Guarded markerless tracking
+
+Studio pairs color luma with stereo and forwards the same observations to the native live and reconstruction paths. The stereo tracker owns six-axis support, IR motion, gyro checks, a bounded color and depth archive, competing corrections and the admission decision. The existing independent revisit monitor remains separate. Offline review tests and check172.py consume private data without opening a device. See [E172](e172.md).

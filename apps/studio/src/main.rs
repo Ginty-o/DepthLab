@@ -10,6 +10,8 @@ mod dense;
 mod depth;
 mod detail;
 mod evidence;
+#[cfg(test)]
+mod evidence_bench;
 mod fair;
 mod fine;
 mod fine_panel;

@@ -990,3 +990,7 @@ Replayed 560 recorded pairs at 40 Hz with gyro, exposure history and markerless 
 ## E171 / Markerless alignment warning
 
 Two 40 Hz replays accepted 3,781 poses without a reported loss. The new independent check confirmed 22.4 mm at 4.125 s and 142.7 mm at 75.8 s. A separate two-section diagnostic reduced median mismatch from 140.19 to 2.80 mm on 220 held-out IR matches. Residual error rules out an automatic rigid repair. See [E171](e171.md).
+
+## E172 / Guarded markerless tracking
+
+An 85.375 s recovered take yielded 3,164 admitted poses, 97 fewer than the original. All 174 scored RootSIFT view pairs remained available. Disagreements above 5 mm fell from 66 to one. Two synthetic gaps rejoined after 100 and 675 ms of returned data. A 40 Hz isolated replay had zero queue drops and matched the rebuilt trajectory. A concurrent test run dropped six preview pairs. No scanner operation or external ground truth. See [E172](e172.md).

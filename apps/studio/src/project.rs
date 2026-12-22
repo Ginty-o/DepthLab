@@ -100,6 +100,11 @@ impl Project {
                 map.len(),
                 map.rows()
             )
+        } else if self.recovery == Recovery::Guarded && !self.hybrid && !self.auto {
+            format!(
+                "DLPROJECT8 {} {} {} guarded\n",
+                self.voxel, self.far, self.gyro
+            )
         } else if self.recovery == Recovery::Map && !self.hybrid && !self.auto {
             format!("DLPROJECT7 {} {} {} map\n", self.voxel, self.far, self.gyro)
         } else if self.recovery == Recovery::Adaptive && !self.hybrid && !self.auto {
@@ -175,7 +180,8 @@ impl Project {
             .split_whitespace()
             .collect();
         let (size, far, gyro, hybrid, auto) = match parts[..] {
-            ["DLPROJECT7", s, f, g, "map"]
+            ["DLPROJECT8", s, f, g, "guarded"]
+            | ["DLPROJECT7", s, f, g, "map"]
             | ["DLPROJECT6", s, f, g, "adaptive"]
             | ["DLPROJECT5", s, f, g, "fixed", _]
             | ["DLPROJECT4", s, f, g, "recovery"]
@@ -192,6 +198,7 @@ impl Project {
                 "DLPROJECT4" => Recovery::Sparse,
                 "DLPROJECT6" => Recovery::Adaptive,
                 "DLPROJECT7" => Recovery::Map,
+                "DLPROJECT8" => Recovery::Guarded,
                 _ => Recovery::Standard,
             },
             takes: vec![],
@@ -332,6 +339,10 @@ mod tests {
         p.recovery = Recovery::Map;
         p.save(&path).unwrap();
         assert_eq!(Project::load(&path).unwrap().recovery, Recovery::Map);
+        std::fs::remove_file(&path).unwrap();
+        p.recovery = Recovery::Guarded;
+        p.save(&path).unwrap();
+        assert_eq!(Project::load(&path).unwrap().recovery, Recovery::Guarded);
         std::fs::remove_file(path).unwrap();
     }
 }

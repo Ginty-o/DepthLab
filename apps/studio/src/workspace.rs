@@ -102,7 +102,7 @@ impl Setup {
             ..Default::default()
         };
         match self.mode {
-            0 => p.recovery = depthlab_stereo::tracking::Recovery::Map,
+            0 => p.recovery = depthlab_stereo::tracking::Recovery::Guarded,
             1 => p.hybrid = true,
             2 => p.layout = Some(self.layout.clone()?),
             _ => return None,
@@ -591,7 +591,7 @@ fn scan_map_only_for_new_markerless_scans() {
     let mut s = Setup::default();
     assert_eq!(
         s.project().unwrap().recovery,
-        depthlab_stereo::tracking::Recovery::Map
+        depthlab_stereo::tracking::Recovery::Guarded
     );
     s.mode = 1;
     let assisted = s.project().unwrap();

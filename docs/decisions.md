@@ -476,3 +476,7 @@ Preserve camera-rate pose solving and raw recording priority. Accept sparse loca
 ## E171 / Markerless alignment warning
 
 Keep the markerless alignment warning latched because a renewed local lock cannot validate previously fused observations. Require independent incoming views before warning. Continue recording and preserve all poses for later recovery. A single large correction still leaves measurable drift. See [E171](e171.md).
+
+## E172 / Guarded markerless tracking
+
+Keep local motion estimates separate from poses admitted to the visible map. A low plane residual can hide tangential motion. Prefer short gaps over repeated features when gyro, appearance or geometry conflict. Version the change in DLPROJECT8 so continuing an old scan does not silently change its coordinate history. A correction is causal and cannot repair all prior drift. See [E172](e172.md).

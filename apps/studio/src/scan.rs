@@ -266,6 +266,8 @@ fn replay_with_stages(
         let mut first_tick = None;
         let mut next_stage = stages.iter().copied().peekable();
         let mut pairs = super::live::Pairer::default();
+        let guarded = project.recovery == depthlab_stereo::tracking::Recovery::Guarded;
+        pairs.use_color = guarded;
         let mut file = open()?;
         let mut magic = [0; 8];
         file.read_exact(&mut magic)?;
@@ -381,7 +383,19 @@ fn replay_with_stages(
                     tracker.guided(&cloud, None, rotation)
                 } else {
                     let spin = from.and_then(|start| zero.step(&gyro, start, t));
-                    tracker.natural(&cloud, &planes, model.baseline as f32, spin)
+                    if guarded {
+                        tracker.verified(depthlab_stereo::tracking::Observation {
+                            tick: t,
+                            model: &model,
+                            points: &pts,
+                            cloud: &cloud,
+                            images: &planes,
+                            spin,
+                            color: p.color.as_ref().map(|(t, y)| (*t, y.as_slice())),
+                        })
+                    } else {
+                        tracker.natural(&cloud, &planes, model.baseline as f32, spin)
+                    }
                 };
                 row = fix
                     .as_ref()
@@ -485,7 +499,15 @@ fn replay_with_stages(
                     Ok(())
                 };
                 let r = if piped {
-                    super::rebuild::decode(file, limit, &model, window.clone(), process, index)?
+                    super::rebuild::decode(
+                        file,
+                        limit,
+                        &model,
+                        window.clone(),
+                        guarded,
+                        process,
+                        index,
+                    )?
                 } else {
                     session::parallel_take(
                         file,
@@ -556,6 +578,8 @@ fn replay_with_stages(
     drop(csv);
     if multi_assist {
         journal.save_markers(&poses)?;
+    }
+    if multi_assist || project.recovery == depthlab_stereo::tracking::Recovery::Guarded {
         tracker.accepted = all
             .iter()
             .flat_map(|t| &t.0)
@@ -810,6 +834,7 @@ fn reintegrate(
         map.require_baseline()
     }
     let mut pairs = super::live::Pairer::default();
+
     let mut accepted = 0;
     session::replay(File::open(take)?, |_, e| {
         if let Event::Usb(f) = e

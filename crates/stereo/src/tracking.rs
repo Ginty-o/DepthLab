@@ -15,10 +15,14 @@ pub enum Recovery {
     Sparse,
     Adaptive,
     Map,
+    Guarded,
 }
 impl Recovery {
     fn adaptive(self) -> bool {
-        matches!(self, Self::Adaptive | Self::Map)
+        matches!(self, Self::Adaptive | Self::Map | Self::Guarded)
+    }
+    pub fn uses_map(self) -> bool {
+        matches!(self, Self::Map | Self::Guarded)
     }
     pub fn enabled(self) -> bool {
         self != Self::Standard
@@ -26,6 +30,7 @@ impl Recovery {
 }
 mod model;
 mod natural;
+pub use natural::evidence::{Assessment, Observation};
 type V = Vector3<f32>;
 pub type Pose = Isometry3<f32>;
 const N: usize = W * H / 2;
@@ -407,6 +412,7 @@ impl Reference {
 #[derive(Default, Clone)]
 pub struct Tracker {
     atlas: natural::Atlas,
+    evidence: natural::evidence::Guard,
     restarting: bool,
     recent: Vec<V>,
     pub recovery: Recovery,
@@ -448,6 +454,7 @@ impl Tracker {
     pub fn new_take(&mut self) {
         self.light = Default::default();
         self.atlas.reset_heading();
+        self.evidence.break_chain();
         self.restarting = self.accepted > 0;
         self.step = None;
         self.tentative = None;
@@ -598,11 +605,7 @@ impl Tracker {
             self.predictions += 1;
             // Keep the motion seed through the full accepted step range.
             // The geometric gates below still bound the measured displacement.
-            let prediction_limit = if self.recovery == Recovery::Map {
-                14.
-            } else {
-                10.
-            };
+            let prediction_limit = if self.recovery.uses_map() { 14. } else { 10. };
             let shift = self
                 .step
                 .filter(|m| gyro_ok && m.translation.vector.norm() < prediction_limit)

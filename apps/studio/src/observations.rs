@@ -14,7 +14,7 @@ use std::{
     path::Path,
 };
 pub fn run(root: &Path, take: &Path, poses: &Path, out: &Path, with_motion: bool) -> Result<()> {
-    collect(root, take, poses, out, with_motion, None)
+    collect(root, take, poses, out, with_motion, None, None)
 }
 
 type Packet = (super::live::Pair, Pose);
@@ -45,7 +45,7 @@ pub fn detail_inputs(
             };
             job().map_err(|e| e.to_string())
         });
-        let result = collect(root, take, poses, out, true, Some(tx));
+        let result = collect(root, take, poses, out, true, Some(tx), None);
         let written = worker.join().map_err(|_| "Stereo input worker stopped")?;
         written?;
         result?;
@@ -63,6 +63,7 @@ fn collect(
     out: &Path,
     with_motion: bool,
     dense: Option<std::sync::mpsc::SyncSender<Packet>>,
+    limit: Option<session::Prefix>,
 ) -> Result<()> {
     let mut seen = 0usize;
     let m = super::depth::model(root)?;
@@ -84,8 +85,9 @@ fn collect(
     std::fs::create_dir(out)?;
 
     let mut samples = vec![];
-    let report = session::parallel(
-        File::open(take)?,
+    let report = session::parallel_take(
+        super::interrupted::open_take(take, limit)?,
+        limit,
         |_, e| {
             if with_motion && let Event::Motion(m) = &e {
                 samples.push((m.ticks, m.axes));
@@ -146,7 +148,7 @@ fn collect(
         },
         |_| Ok(()),
     )?;
-    report.verify()?;
+    super::interrupted::verify_take(&report, limit)?;
     if !report.link.is_some_and(session::Link::rapid) || rows.next().is_some() {
         return Err("require matching Rapid pose table".into());
     }
@@ -266,4 +268,26 @@ fn write_motion(out: &Path, samples: &[(u32, [i16; 6])]) -> Result<()> {
     }
     f.flush()?;
     Ok(())
+}
+
+#[test]
+#[ignore = "Requires a private single-take project and its calibrated cameras"]
+fn review_rgbd() -> Result<()> {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let recipe = std::path::PathBuf::from(std::env::var_os("DEPTHLAB_REVIEW").unwrap());
+    let dest = std::path::PathBuf::from(std::env::var_os("DEPTHLAB_REVIEW_OUT").unwrap());
+    let p = super::project::Project::load(&recipe)?;
+    assert_eq!(p.takes.len(), 1);
+    let take = &p.takes[0];
+    let out = dest.join("color");
+    collect(
+        &root,
+        take,
+        &recipe.with_extension("poses.csv"),
+        &out,
+        true,
+        None,
+        p.prefixes.get(take).copied(),
+    )?;
+    landmarks(&out, &dest.join("native.csv"))
 }

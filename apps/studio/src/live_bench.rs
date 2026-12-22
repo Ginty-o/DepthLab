@@ -69,6 +69,7 @@ fn paced_surface() -> Result<()> {
                 data: q.data.clone(),
             };
             Pair {
+                color: None,
                 left: clone(&p.left),
                 right: clone(&p.right),
                 ordinal: p.ordinal,

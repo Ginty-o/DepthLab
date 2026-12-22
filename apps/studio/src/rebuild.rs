@@ -116,6 +116,7 @@ pub fn decode(
     limit: Option<depthlab_usb::session::Prefix>,
     model: &depthlab_stereo::Model,
     window: std::ops::Range<usize>,
+    color: bool,
     mut visit: impl FnMut(crate::live::Pair, Option<Prepared>) -> Result<()>,
     index: impl FnMut(depthlab_usb::session::Index) -> Result<()> + Send,
 ) -> Result<depthlab_usb::session::Report> {
@@ -125,6 +126,7 @@ pub fn decode(
         let producer = scope.spawn(move || {
             let job = || -> Result<_> {
                 let mut pairs = crate::live::Pairer::default();
+                pairs.use_color = color;
                 let mut gpu = Preview::with_slopes(true)?;
                 let mut rect = depthlab_stereo::gpu::Rectifier::default();
                 let mut row = 0;

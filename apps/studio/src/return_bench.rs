@@ -80,6 +80,7 @@ fn markerless_return_fixture() -> Result<()> {
         None,
         &m,
         window.clone(),
+        false,
         |pair, prep| {
             let i = n;
             n += 1;
