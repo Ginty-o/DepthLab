@@ -9,9 +9,11 @@ use std::{
 #[path = "fusion.rs"]
 mod fusion;
 mod progressive;
+mod refine;
 mod slabs;
 pub use progressive::Progressive;
 pub use slabs::reconstruct_tiled;
+pub use slabs::{Refinement, reconstruct_refined};
 type V = Vector3<f32>;
 #[derive(Default, Clone, Copy)]
 struct Vote {
@@ -181,7 +183,16 @@ impl Grid {
                         continue;
                     }
                     let (x, y) = (x as usize, y as usize);
-                    let d = f.depth[x + f.w * y] - z;
+                    let at = x + f.w * y;
+                    let nearest = f.depth[at];
+                    if nearest == 0. {
+                        continue;
+                    }
+                    let d = if f.confidence.is_empty() {
+                        nearest
+                    } else {
+                        f.subpixel(u, v, at)
+                    } - z;
                     if d.abs() > vote_pitch * 2.75 {
                         continue;
                     }
@@ -267,6 +278,7 @@ struct Frame {
     v: V,
     depth: Vec<f32>,
     luma: Vec<u8>,
+    confidence: Vec<u8>,
     scale: usize,
     w: usize,
     h: usize,
@@ -280,6 +292,9 @@ impl Frame {
     // Use actual local return, including the delay between command and shutter.
     // Brightness modulates the weight only, never the measured range or sign.
     fn light(&self, x: usize, y: usize) -> f32 {
+        if !self.confidence.is_empty() {
+            return self.confidence[x + y * self.w] as f32 / 255.;
+        }
         if self.luma.is_empty() {
             return 1.;
         }
@@ -333,6 +348,7 @@ impl Frame {
             v,
             depth,
             luma,
+            confidence: vec![],
             scale,
             w,
             h,
@@ -407,15 +423,31 @@ fn reconstruct_mode(
     let mut schedule = vec![];
     let mut entries = 0usize;
     let vote_pitch = slabs.as_ref().map_or(pitch, |s| s.vote_pitch);
+    let mut frames = Vec::new();
+    if let Some(plan) = slabs.as_ref().and_then(|s| s.refine) {
+        let frame_bytes = 768 * 632 * (scale as u64).pow(2) * 5;
+        if frame_bytes * n as u64 + (8 << 30) > plan.available {
+            return Err("Not enough memory for joint surface verification".into());
+        }
+        for _ in 0..n {
+            check()?;
+            frames.push(Frame::read(reader, scale, lit)?);
+        }
+        refine::prepare(&mut frames, &mut check)?;
+    }
     // A small batch overlaps tile lookup for adjacent views. Consume the
     // resulting schedules in camera order. Do not retain decoded depth maps.
     for first in (0..n).step_by(6) {
         check()?;
         std::thread::scope(|scope| -> Result<()> {
             let mut batch = vec![];
-            for _ in first..(first + 6).min(n) {
-                let f = Frame::read(reader, scale, lit)?;
-                batch.push(scope.spawn(move || f.tiles(pitch, vote_pitch)));
+            for i in first..(first + 6).min(n) {
+                if let Some(f) = frames.get(i as usize) {
+                    batch.push(scope.spawn(move || f.tiles(pitch, vote_pitch)));
+                } else {
+                    let f = Frame::read(reader, scale, lit)?;
+                    batch.push(scope.spawn(move || f.tiles(pitch, vote_pitch)));
+                }
             }
             for task in batch {
                 let tiles = task.join().map_err(|_| "tile census failed")?;
@@ -441,7 +473,14 @@ fn reconstruct_mode(
     if reader.read(&mut [0; 1])? != 0 {
         return Err("trailing depth data".into());
     }
-    if let Some(limits) = slabs {
+    if let Some(mut limits) = slabs {
+        // Account for cached depth/confidence before committing the global output.
+        for frame in &frames {
+            limits.output_bytes = limits
+                .output_bytes
+                .saturating_sub(frame.depth.capacity() * 4 + frame.confidence.capacity());
+        }
+        limits.frames = frames;
         return slabs::run(reader, pitch, (scale, lit), census, schedule, limits, check);
     }
     let mut grid = Grid {
@@ -597,6 +636,8 @@ mod tests {
                 reconstruct_supported(&mut Cursor::new(bytes), pitch, || Ok(())).unwrap();
             let limits = slabs::Limits {
                 vote_pitch: pitch,
+                refine: None,
+                frames: vec![],
                 tiles: 1,
                 output_bytes: 64 << 20,
             };
@@ -615,6 +656,8 @@ mod tests {
         let raw = data(10);
         let limits = slabs::Limits {
             vote_pitch: 0.2,
+            refine: None,
+            frames: vec![],
             tiles: 4,
             output_bytes: 1,
         };
@@ -641,6 +684,45 @@ mod tests {
             Ok(())
         });
         assert_eq!(stopped.err().unwrap().to_string(), "interrupted");
+    }
+
+    #[test]
+    fn refined_resource_and_stop_guards_precede_large_allocations() {
+        let mut plan = Refinement {
+            available: 9 << 30,
+            adaptive: true,
+            gpu: false,
+        };
+        let raw = data(10);
+        let fail = |p| {
+            reconstruct_refined(&mut Cursor::new(&raw), 0.20, p, || Ok(()))
+                .err()
+                .unwrap()
+                .to_string()
+        };
+        assert!(fail(plan).contains("10 GiB"));
+        plan.available = 12 << 30;
+        let mut header = b"DLVOL041".to_vec();
+        header.extend(600u32.to_le_bytes());
+        header.extend(2u32.to_le_bytes());
+        let err = reconstruct_refined(&mut Cursor::new(&header), 0.20, plan, || Ok(()))
+            .err()
+            .unwrap()
+            .to_string();
+        assert!(err.contains("enough memory"));
+        let mut checks = 0;
+        let err = reconstruct_refined(&mut Cursor::new(&raw), 0.20, plan, || {
+            checks += 1;
+            if checks == 13 {
+                Err("operator stop".into())
+            } else {
+                Ok(())
+            }
+        })
+        .err()
+        .unwrap()
+        .to_string();
+        assert_eq!(err, "operator stop");
     }
 
     #[test]
@@ -726,10 +808,30 @@ mod tests {
             raw.extend(bytemuck::cast_slice::<_, u8>(&depth));
             raw.extend(&light);
         }
-        for (pitch, scale) in [(0.20, 0.20), (0.20, 0.48), (0.38, 0.38), (0.48, 0.48)] {
-            let (m, _) =
+        for (pitch, scale, adaptive) in [
+            (0.20, 0.48, Some(false)),
+            (0.20, 0.48, Some(true)),
+            (0.20, 0.20, None),
+            (0.20, 0.48, None),
+            (0.38, 0.38, None),
+            (0.48, 0.48, None),
+        ] {
+            let (m, support) = if let Some(adaptive) = adaptive {
+                reconstruct_refined(
+                    &mut Cursor::new(&raw),
+                    pitch,
+                    Refinement {
+                        available: 16 << 30,
+                        gpu: false,
+                        adaptive,
+                    },
+                    || Ok(()),
+                )
+            } else {
                 reconstruct_tiled(&mut Cursor::new(&raw), pitch, scale, 16 << 30, || Ok(()))
-                    .unwrap();
+            }
+            .unwrap();
+            assert_eq!(support.len(), m.vertices.len());
             let levels = [-16., 0., 16.].map(|x| {
                 let mut z: Vec<_> = m
                     .vertices
@@ -743,7 +845,9 @@ mod tests {
                 z[z.len() / 2]
             });
             let heights = [levels[0] - levels[1], levels[0] - levels[2]];
-            eprintln!("grid {pitch} depth scale {scale}, synthetic step estimates {heights:?}");
+            eprintln!(
+                "grid {pitch} depth scale {scale} adaptive {adaptive:?}, synthetic step estimates {heights:?}"
+            );
             assert!((heights[0] - 0.50).abs() < 0.05 && (heights[1] - 2.).abs() < 0.05);
         }
     }

@@ -10,6 +10,7 @@ pub(super) struct Integrator {
     kernel: ComputePipeline,
     group: BindGroup,
     depth: Buffer,
+    evidence: Buffer,
     params: Buffer,
     tiles: Buffer,
     votes: Buffer,
@@ -52,6 +53,11 @@ impl Integrator {
             (crate::dense::FULL * 4) as u64,
             store | BufferUsages::COPY_DST,
         );
+        let evidence = buffer(
+            &d,
+            crate::dense::FULL as u64,
+            store | BufferUsages::COPY_DST,
+        );
         let params = buffer(&d, 64, BufferUsages::UNIFORM | BufferUsages::COPY_DST);
         let tiles = buffer(
             &d,
@@ -60,13 +66,14 @@ impl Integrator {
         );
         let votes = buffer(&d, bytes, store | BufferUsages::COPY_SRC);
         let kernel = compute(&d, include_str!("fusion.wgsl"), "integrate");
-        let group = bind(&d, &kernel, &[&depth, &tiles, &votes, &params]);
+        let group = bind(&d, &kernel, &[&depth, &tiles, &votes, &params, &evidence]);
         Ok(Self {
             d,
             q,
             kernel,
             group,
             depth,
+            evidence,
             params,
             tiles,
             votes,
@@ -94,6 +101,11 @@ impl Integrator {
         let mut info = [0f32; 16];
         for j in 0..3 {
             info[4 * j..4 * j + 3].copy_from_slice(frame.r.column(j).as_slice());
+        }
+        info[15] = grid.vote_pitch;
+        if !frame.confidence.is_empty() {
+            info[3] = 1.;
+            self.q.write_buffer(&self.evidence, 0, &frame.confidence);
         }
         info[12..15].copy_from_slice(&[grid.pitch, frame.scale as f32, n as f32]);
         self.q

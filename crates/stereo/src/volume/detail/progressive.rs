@@ -64,6 +64,7 @@ impl Progressive {
             h: 1264,
             depth: maps[HALF..].to_vec(),
             luma: light.to_vec(),
+            confidence: vec![],
         };
         debug_assert_eq!(frame.depth.len(), FULL);
         for z in &mut frame.depth {
