@@ -232,7 +232,18 @@ impl Constraints {
                 raw = c.inverse() * raw;
             }
             let dt = ticks[j].wrapping_sub(ticks[i]) as f32;
-            let weight = 35. / (dt / 400.).clamp(1., 100.);
+            // Dense, distributed loop evidence can correct integrated drift.
+            // Sparse tracks retain the stronger local motion prior.
+            let prior = if span.len() >= 12
+                && tests.len() >= 8
+                && report.revisits >= 100
+                && report.checks >= 50
+            {
+                10.
+            } else {
+                35.
+            };
+            let weight = prior / (dt / 400.).clamp(1., 100.);
             edges.push(Edge {
                 a: k,
                 b: k + 1,

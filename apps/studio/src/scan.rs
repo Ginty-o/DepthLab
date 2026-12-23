@@ -303,6 +303,7 @@ fn replay_with_stages(
         let mut times = std::collections::HashMap::new();
         let mut gate = None;
         let mut dwell = super::room::Dwell::default();
+        let mut temporal = depthlab_stereo::tracking::room::temporal::Temporal::default();
         let mut unlocked = super::room::Dwell::default();
         dwell.far.extended = project.extended();
         unlocked.far.extended = project.extended();
@@ -390,6 +391,7 @@ fn replay_with_stages(
             } else {
                 gpu.borrowed(&model, &planes)?
             };
+            let strong = pts.len() >= 6000;
             if let Some(rows) = &mut supplemental {
                 rows.sample(&model, &planes, &mut pts);
             }
@@ -401,13 +403,15 @@ fn replay_with_stages(
             }
             if exposure.changed_at(rows.len()) {
                 tracker.exposure_change();
+                temporal.reset();
             }
             let mut row = "weak,0,,,,,,,,".to_string();
-            if pts.len() >= 4000
-                || (supplemental.is_some()
-                    && tracker.accepted > 0
-                    && pts.len() >= if cropped { 200 } else { 2500 })
-            {
+            if depthlab_stereo::tracking::room::enough_rays(
+                pts.len(),
+                supplemental.is_some(),
+                tracker.accepted > 0,
+                cropped,
+            ) {
                 let cloud = rectified(&model, &pts);
                 let t = p.left.tick;
                 let from = last.replace(t);
@@ -509,6 +513,27 @@ fn replay_with_stages(
                         } else {
                             vec![]
                         };
+                        // This raster joins reconstruction only. Do not send its
+                        // rays to the local, visual or plane optimizers.
+                        let added = if let Some(rows) = &mut supplemental
+                            && !cropped
+                            && strong
+                            && room_finish.collect_rows()
+                        {
+                            let end = pts.len();
+                            rows.complete(&model, &planes, &mut pts);
+                            rectified(&model, &pts[end..])
+                        } else {
+                            vec![]
+                        };
+                        let weak = if sync_room && !cropped && room_finish.enabled() {
+                            rectified(
+                                &model,
+                                &temporal.update(&model, p.left.id, fix.pose, &planes),
+                            )
+                        } else {
+                            vec![]
+                        };
                         let cloud = if live_depth {
                             rectified(&model, &gpu.borrowed(&model, &planes)?)
                         } else if project.room
@@ -560,7 +585,12 @@ fn replay_with_stages(
                                 fix,
                                 filtered,
                                 up,
-                                (dwell.far.take(&model), extra),
+                                super::room::finish::Extra {
+                                    far: dwell.far.take(&model),
+                                    moving: extra,
+                                    weak,
+                                    rows: added,
+                                },
                             )?;
                         } else {
                             map.integrate(fix.pose, &filtered)?;
@@ -673,6 +703,14 @@ fn replay_with_stages(
         }
         if !hybrid && !rows.iter().any(|(_, _, _, row)| row.starts_with("ok,")) {
             return Err(format!("Take {} could not lock to the map. Start with overlap from the previous pass. Your recordings are saved.", part + 1).into());
+        }
+        if temporal.measured > 0 {
+            crate::console::report!(
+                "Room temporal IR {} matched, {} corroborated, {} stacks",
+                temporal.measured,
+                temporal.confirmed,
+                temporal.stationary
+            );
         }
         all.push((rows, times, texture));
     }

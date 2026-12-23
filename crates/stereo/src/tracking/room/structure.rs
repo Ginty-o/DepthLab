@@ -8,11 +8,13 @@ use nalgebra::Matrix3;
 struct Patch {
     n: V,
     center: V,
+    precision: f32,
 }
 impl Patch {
     fn world(self, p: Pose) -> Self {
         Self {
             n: p.rotation * self.n,
+            precision: self.precision,
             center: p * self.center + p.translation.vector,
         }
     }
@@ -94,7 +96,16 @@ fn extract(cloud: &[V], up: V) -> Vec<Patch> {
         } else {
             (n - up * up.dot(&n)).normalize()
         };
-        out.push(Patch { n, center: sum });
+        // A narrow or noisy patch supplies less normal information.
+        // Correlated samples saturate. Never amplify a dense wall.
+        let extent = (eig.eigenvalues[order[1]].sqrt() / 260.).min(1.);
+        let noise = eig.eigenvalues[order[0]].max(0.);
+        let precision = extent * (count / 160.).min(1.) / (1. + noise / 144.);
+        out.push(Patch {
+            n,
+            center: sum,
+            precision,
+        });
     }
     out
 }
@@ -204,7 +215,8 @@ impl Structure {
                     if residual.abs() > 50. {
                         continue;
                     }
-                    let weight = 1. / (1. + (residual / 20.).powi(2));
+                    let weight =
+                        v.precision.min(m.patch.precision) / (1. + (residual / 20.).powi(2));
                     info[i] += weight * n * n.transpose();
                     target[i] += weight * d * n;
                 }
@@ -263,6 +275,7 @@ mod tests {
             let patch = Patch {
                 n,
                 center: n * 1000.,
+                precision: 1.,
             };
             s.marks.push(Landmark {
                 patch,

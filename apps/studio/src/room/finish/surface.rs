@@ -116,7 +116,7 @@ impl Finish {
         let every = self
             .frames
             .len()
-            .div_ceil((16_000_000 / verts.len().max(1)).clamp(12, 96));
+            .div_ceil((48_000_000 / verts.len().max(1)).clamp(12, 224));
         for f in self.frames.iter().step_by(every.max(1)) {
             depth.pose = f.fix.pose.inverse();
             depth.z.fill(0.);

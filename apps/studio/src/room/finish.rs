@@ -14,14 +14,23 @@ mod clean;
 pub mod metadata;
 mod recovery;
 mod surface;
+#[derive(Default)]
+pub struct Extra {
+    pub far: Vec<V>,
+    pub moving: Vec<V>,
+    pub weak: Vec<V>,
+    pub rows: Vec<V>,
+}
 struct Frame {
     part: usize,
     row: usize,
     fix: Fix,
     cloud: Vec<V>,
+    solver_len: usize,
     up: Option<V>,
     far: Vec<V>,
     moving: Vec<V>,
+    weak: Vec<V>,
 }
 #[derive(Default)]
 pub struct Finish {
@@ -30,6 +39,7 @@ pub struct Finish {
     limit: usize,
     streamed: usize,
     stride: usize,
+    added: usize,
     pub visual: Option<depthlab_stereo::tracking::room::trajectory::Audit>,
     pub report: Report,
     pub up: Option<V>,
@@ -50,17 +60,32 @@ impl Finish {
     pub fn enabled(&self) -> bool {
         self.limit > 0
     }
+    pub fn collect_rows(&self) -> bool {
+        self.streamed == 0 && self.added < self.limit / 8 && self.bytes < self.limit / 2
+    }
     pub fn push(
         &mut self,
         map: &mut Volume,
         at: (usize, usize),
         fix: Fix,
-        cloud: Vec<V>,
+        mut cloud: Vec<V>,
         up: Option<V>,
-        far: (Vec<V>, Vec<V>),
+        extra: Extra,
     ) -> Result<()> {
-        let (far, moving) = far;
-        self.bytes += 12 * (cloud.capacity() + far.capacity() + moving.capacity()) + 8192;
+        let Extra {
+            far,
+            moving,
+            weak,
+            rows,
+        } = extra;
+        let solver_len = cloud.len();
+        if !rows.is_empty() {
+            self.added += rows.len() * 12;
+            cloud.reserve_exact(rows.len());
+            cloud.extend(rows);
+        }
+        self.bytes +=
+            12 * (cloud.capacity() + far.capacity() + moving.capacity() + weak.capacity()) + 8192;
         if self.streamed == 0 && (self.bytes > self.limit || self.frames.len() >= 24000) {
             crate::console::report!("Room memory budget reached. Keeping guarded poses.");
             // Flush once, then keep only a time-distributed subset for review.
@@ -90,9 +115,11 @@ impl Finish {
             row: at.1,
             fix,
             cloud,
+            solver_len,
             up,
             far,
             moving,
+            weak,
         });
         Ok(())
     }
@@ -135,10 +162,14 @@ impl Finish {
             );
             return Ok(());
         }
+        crate::console::report!(
+            "Room supplemental raster {} additional rays",
+            self.added / 12
+        );
         let mut g = Graph::default();
         let mut poses: Vec<Pose> = vec![];
         for (i, f) in self.frames.iter().enumerate() {
-            g.add(i, f.fix.pose, &f.cloud);
+            g.add(i, f.fix.pose, &f.cloud[..f.solver_len]);
             poses.push(f.fix.pose);
         }
         self.report = g.solve(&mut poses);
@@ -158,7 +189,7 @@ impl Finish {
         {
             let mut structure = depthlab_stereo::tracking::room::structure::Structure::default();
             for (i, (f, p)) in self.frames.iter().zip(&poses).enumerate() {
-                structure.add(i, *p, &f.cloud, up);
+                structure.add(i, *p, &f.cloud[..f.solver_len], up);
             }
             let score = structure.refine(&mut poses);
             crate::console::report!("Room structural landmarks, checks and residuals {score:?}");

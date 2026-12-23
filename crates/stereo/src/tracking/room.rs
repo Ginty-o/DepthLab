@@ -6,10 +6,17 @@ use nalgebra::Matrix3;
 const SCALE: f32 = 8.;
 pub const PITCHES: &[f32] = &[15., 20., 30.];
 
+/// Admission to the Room solver only. The initial lock still needs 4k rays.
+/// Local conditioning, gravity and map checks make the actual decision.
+pub fn enough_rays(n: usize, wifi: bool, locked: bool, crop: bool) -> bool {
+    n >= 4000 || (wifi && locked && n >= if crop { 200 } else { 850 })
+}
+
 pub mod graph;
 mod overlap;
 mod places;
 pub mod structure;
+pub mod temporal;
 pub mod trajectory;
 mod visual;
 mod walls;
@@ -268,14 +275,30 @@ impl Registration {
             {
                 tracker.evidence.resume_room();
             }
-            if tracker.failures < 2 || tracker.evidence.report.ambiguous {
+            if tracker.failures < 2 {
                 return None;
             }
-            let (_, _, guess) = self.predicted?;
-            let delta =
+            let frame = frame.as_ref()?;
+            let up = self.up?;
+            let local = if !tracker.evidence.report.ambiguous
+                && let Some((_, _, guess)) = self.predicted
+            {
                 self.places
-                    .locate(frame.as_ref()?, o.model, o.cloud, guess, self.up?, true)?;
-            let mut target = delta.correction * guess;
+                    .locate(frame, o.model, o.cloud, guess, up, true)
+                    .map(|hit| (hit.correction * guess, hit))
+            } else {
+                None
+            };
+            let (mut target, delta) = local.or_else(|| {
+                if !clock.wireless()
+                    || clock.cropped_room()
+                    || tracker.failures < 4
+                    || !tracker.failures.is_multiple_of(3)
+                {
+                    return None;
+                }
+                self.places.rescue(frame, o.model, o.cloud)
+            })?;
             target.translation.vector /= SCALE;
             rejoined = true;
             tracker.relocalizations += 1;
@@ -329,7 +352,14 @@ impl Registration {
         self.predicted = clock.wireless().then_some((o.tick, o.tick, fix.pose));
         // Track the camera through one-patch observations, but keep
         // localized noise out of the live cache and the offline volume.
-        if clock.cropped_room() && !relief && !can_fuse(o.cloud) {
+        if clock.wireless()
+            && (if clock.cropped_room() {
+                !relief
+            } else {
+                points.len() < 2500
+            })
+            && !can_fuse(o.cloud)
+        {
             tracker.evidence.report.held = true;
             return None;
         }
@@ -564,6 +594,17 @@ pub fn has_relief(cloud: &[V]) -> bool {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn sparse_rays_only_continue_a_wireless_track() {
+        for n in [849, 850, 1100, 2499, 3999] {
+            assert!(!super::enough_rays(n, true, false, false));
+            assert!(!super::enough_rays(n, false, true, false));
+            assert_eq!(super::enough_rays(n, true, true, false), n >= 850);
+        }
+        assert!(super::enough_rays(4000, false, false, false));
+        assert!(super::enough_rays(200, true, true, true));
+        assert!(!super::enough_rays(199, true, true, true));
+    }
     use super::*;
     #[test]
     fn fresh_points_follow_pose_and_do_not_persist_unconfirmed() {

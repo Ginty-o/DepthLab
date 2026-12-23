@@ -94,12 +94,27 @@ impl Finish {
         if self.streamed > 0 || self.frames.len() < 9 {
             return vec![];
         }
-        let stride = self.frames.len().div_ceil(2100);
+        #[cfg(test)]
+        if std::env::var_os("DEPTHLAB_COMPARE_IR").is_some() {
+            let plain = self.repeated(m, false);
+            crate::console::report!(
+                "Room control before temporal IR {} repeated cells",
+                plain.len()
+            );
+        }
+        self.repeated(m, true)
+    }
+    fn repeated(&self, m: &Model, temporal: bool) -> Vec<V> {
+        let stride = self.frames.len().div_ceil(4200);
         'retry: for pitch in [18., 30., 50.] {
             let mut grid = Grid::default();
             for (ordinal, f) in self.frames.iter().enumerate().step_by(stride) {
                 let pose = f.fix.pose;
-                for &p in &f.cloud {
+                for &p in f
+                    .cloud
+                    .iter()
+                    .chain(if temporal { &f.weak[..] } else { &[] })
+                {
                     let xyz = pose * p + pose.translation.vector;
                     if xyz.iter().all(|x| x.is_finite() && x.abs() < 100_000.) {
                         grid.observe(xyz, ordinal, pitch);
@@ -121,7 +136,11 @@ impl Finish {
                 let mut coarse = Grid::default();
                 'outer: for (ordinal, f) in self.frames.iter().enumerate().step_by(stride) {
                     let pose = f.fix.pose;
-                    for &p in &f.cloud {
+                    for &p in f
+                        .cloud
+                        .iter()
+                        .chain(if temporal { &f.weak[..] } else { &[] })
+                    {
                         let xyz = pose * p + pose.translation.vector;
                         if xyz.iter().all(|x| x.is_finite() && x.abs() < 100_000.) {
                             coarse.observe(xyz, ordinal, 45.);

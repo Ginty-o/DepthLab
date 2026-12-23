@@ -5,6 +5,7 @@ use super::visual::Frame;
 use super::{Pose, V};
 use nalgebra::UnitQuaternion;
 use std::collections::VecDeque;
+mod rescue;
 
 #[derive(Clone, Copy)]
 pub(super) struct Feature {
@@ -281,7 +282,7 @@ impl Atlas {
                 && distance(correction, Pose::identity(), pose.translation.vector) < 850.
                 && let Some((support, rms)) = verify(key, &next, frame, correction)
             {
-                if self.cropped && !lost && self.constraints.ties.len() < 64000 {
+                if !lost && self.constraints.ties.len() < 64000 {
                     self.constraints.ties.push(super::trajectory::Tie {
                         earlier: key.tick,
                         later: self.tick,
@@ -317,6 +318,9 @@ impl Atlas {
                     let large = distance(d, Pose::identity(), center) > 85.;
                     let w = if large || lost { 1. } else { 0.45 };
                     next.pose = pose.lerp_slerp(&target, w);
+                    if !lost {
+                        self.record(next.pose * pose.inverse());
+                    }
                     change = Some(Return {
                         correction: next.pose * pose.inverse(),
                         ..best

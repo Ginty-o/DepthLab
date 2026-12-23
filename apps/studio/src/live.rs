@@ -409,6 +409,7 @@ fn process(
         .transpose()?;
     let mut previous = None;
     let mut first = None;
+    let mut temporal = depthlab_stereo::tracking::room::temporal::Temporal::default();
     let mut stable = 0;
     let mut misses = 0usize;
     let mut nav = depthlab_stereo::hybrid::navigate::Navigator::default();
@@ -528,7 +529,7 @@ fn process(
         dots,
         secondary,
         wide,
-        pts,
+        mut pts,
     ) in computed
     {
         let received = Instant::now();
@@ -577,9 +578,14 @@ fn process(
         let mut assessment = None;
         if track && lit && control.exposure.changed_at(ordinal) {
             tracker.exposure_change();
+            temporal.reset();
         }
-        let enough = pts.len() >= 4000
-            || (room_wifi && tracker.accepted > 0 && pts.len() >= if crop { 200 } else { 2500 });
+        let enough = depthlab_stereo::tracking::room::enough_rays(
+            pts.len(),
+            room_wifi,
+            tracker.accepted > 0,
+            crop,
+        );
         if track && lit && enough && median > 0. {
             let cloud = depthlab_stereo::tracking::rectified(&m, &pts);
             #[cfg(test)]
@@ -674,6 +680,12 @@ fn process(
                         && let Some(w) = worker.as_mut()
                     {
                         w.offer(f.pose, &pts, far);
+                    }
+                    if room_wifi && !crop && !backlogged {
+                        let weak = temporal.update(&m, id, f.pose, &planes);
+                        if !weak.is_empty() {
+                            depthlab_stereo::tracking::room::supplement(&m, &mut pts, weak);
+                        }
                     }
 
                     if let Some(start) = control.scan_start.get() {

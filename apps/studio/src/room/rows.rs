@@ -21,7 +21,23 @@ impl Rows {
         image: &Rectified,
         pts: &mut Vec<Point>,
     ) -> std::time::Duration {
-        let Some(gpu) = self.0.as_mut().filter(|_| (420..6000).contains(&pts.len())) else {
+        if !(420..6000).contains(&pts.len()) {
+            return Default::default();
+        };
+        Self::run(&mut self.0, model, image, pts)
+    }
+    /// After the pose has been accepted, stronger frames can use the other
+    /// raster too. Keep only observations in empty pixel slots.
+    pub fn complete(&mut self, model: &Model, image: &Rectified, pts: &mut Vec<Point>) {
+        Self::run(&mut self.0, model, image, pts);
+    }
+    fn run(
+        slot: &mut Option<Preview>,
+        model: &Model,
+        image: &Rectified,
+        pts: &mut Vec<Point>,
+    ) -> std::time::Duration {
+        let Some(gpu) = slot.as_mut() else {
             return Default::default();
         };
         match gpu.borrowed(model, image) {
@@ -30,7 +46,7 @@ impl Rows {
                 gpu.transfer_and_compute
             }
             Err(e) => {
-                self.0 = None;
+                *slot = None;
                 crate::console::report!("Room supplemental stereo unavailable: {e}");
                 Default::default()
             }
