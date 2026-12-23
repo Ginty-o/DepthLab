@@ -1,6 +1,10 @@
 # Handoff · 2026-12-23
 
-## Current handoff - E193 through E195
+## Current handoff - E196
+
+[Standalone Wi-Fi laser wall test](e196.md). One supervised pulse, five populated frames, 6,707 measured points and a fitted centre about 2.995 m away. Mode, level and triggers returned to zero. Private outputs under local/E196/result. Studio still uses IR. Keep the new CLI experiment separate and attended. Absolute accuracy and moving laser tracking remain open. Explore stationary IR accumulation and independent wall validation next.
+
+## Previous handoff - E193 through E195
 
 [Room tracking, coverage and layers](e195.md). Installed Studio in place, previous build in local/E195/previous-studio.exe. Separate offline output in local/E195/final/room.ply with support, poses and RGB. Comparison in local/E195/Room-01.html. On the cropped Room Scan 01 replay, p90 disagreement fell from 87 to 42 mm across 230 repeated pairs and 2,553 distant points were retained. Near-only coverage dropped. Floor and ceiling remain unverified. Next run a measured full-view loop. No hardware used.
 

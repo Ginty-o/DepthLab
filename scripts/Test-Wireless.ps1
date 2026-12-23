@@ -1,4 +1,4 @@
-param([Parameter(Mandatory)][ValidateSet("identity","cues","led","sensors","check","idle","poll","ambient","combined","white","infrared","compare","motion")][string]$Trial,[ValidatePattern("^[a-zA-Z0-9_-]+$")][string]$Scenario,[ValidateRange(2,30)][int]$Seconds=3)
+param([Parameter(Mandatory)][ValidateSet("laser-status","laser-dark","laser-wall","identity","cues","led","sensors","check","idle","poll","ambient","combined","white","infrared","compare","motion")][string]$Trial,[ValidatePattern("^[a-zA-Z0-9_-]+$")][string]$Scenario,[ValidateRange(2,30)][int]$Seconds=3)
 $ErrorActionPreference='Stop'
 $d=Join-Path $PSScriptRoot '../target/release/depthlab.exe'
 $rx='shining3d|shining 3d|einscan|einstar|exstar|scanhub|scanservice|SnSyncService|Sn3DprocessManager|^depthlab'
@@ -16,7 +16,7 @@ if($Trial -eq 'sensors'){
  if(!$Scenario){throw "USB comparison directory or fresh IMU label required"}
  $suffix=if($Trial -eq "motion"){".bin"}else{""}
  & $d wireless $Trial (Join-Path $PSScriptRoot "../local/$Scenario$suffix")
-}elseif($Trial -in @("ambient","combined","white","infrared")){
+}elseif($Trial -in @("ambient","combined","white","infrared","laser-dark","laser-wall")){
  if(!$Scenario){throw 'Fresh scenario label required'}
  & $d wireless $Trial --monitor-fan (Join-Path $PSScriptRoot "../local/$Scenario.bin")
 }else{& $d wireless $Trial}

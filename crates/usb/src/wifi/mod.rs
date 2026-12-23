@@ -1,6 +1,7 @@
 //! Explicit scanner endpoints. No discovery or changes to system routing.
 mod capture;
 pub mod decode;
+pub mod laser;
 #[cfg(windows)]
 mod scan;
 pub(crate) use capture::sensors;
@@ -224,6 +225,9 @@ impl Session {
 }
 pub use capture::{ambient, combined, infrared, white};
 pub fn run(test: &str) -> Result<()> {
+    if test == "laser-status" {
+        return laser::status();
+    }
     if test == "led" {
         return checks::indicator();
     }

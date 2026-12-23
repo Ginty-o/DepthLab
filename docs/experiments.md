@@ -1084,3 +1084,7 @@ Replayed 2,989 Wi-Fi pairs. On 230 returns median landmark disagreement went fro
 ## E193 to E195 / Room replay
 
 Rebuilt the saved cropped Room walk separately. On the same 230 landmark pairs, final p90 disagreement fell from 87.37 to 42.30 mm. Seventeen pairs above 100 mm fell to zero. Repeated distant cells increased from zero to 2,553. Near-only coverage and the number of placed frames dropped. See [protocol and limitations](e195.md). No hardware operation.
+
+## E196 / Direct Wi-Fi blue laser and stationary IR
+
+[Bench record and offline reproduction](e196.md). Two dark runs returned 51 empty groups. One supervised pulse with vendor applications absent produced five populated stereo groups and corresponding mono signal. Shutdown acknowledged at 256 ms, idle independently checked. Fitted centre depth 2.995 m, 6,707 repeated points. The first plane predicted later matched points with p90 residual 20.91 mm within a 2.5 px gate. Seven-frame IR averages improved patch consistency at both positions. No tape reference or handheld laser test.

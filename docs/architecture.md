@@ -466,3 +466,7 @@ Room registration records metric relative visual observations and corrections fo
 ## E193 to E195 / Room evidence and layers
 
 The stereo library supplies crop validity, short-baseline visual-inertial motion and the gravity-referenced plane solver. Studio applies the same validity mask in the live and offline paths, owns the bounded distant grid and writes the existing DLROOM3 format. The viewer draws a filtered index buffer over the original vertices for the RGB-capable confirmed surface. Inferred geometry lives in a separate orbit-only buffer and cannot change the original mesh. [Details](e195.md).
+
+## E196 / Separate line diagnostic
+
+The Rust Wi-Fi laser module owns the direct-session guard, dark stream check, fixed supervised pulse and shutdown. The CLI saves the received records unchanged. Offline scripts decode the observed coordinate prefix, test a stationary plane, visualize actual returns and compare IR averaging. These research tools add no Python dependency to Studio and do not affect Room tracking or fusion. [Evidence](e196.md).

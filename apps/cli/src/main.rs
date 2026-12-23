@@ -44,6 +44,12 @@ fn main() -> Result<()> {
             "{:?}",
             depthlab_usb::wifi::images::replay(std::fs::File::open(&a[2])?, |_| Ok(()))?
         ),
+        (Some("wireless"), 5) if a[2] == "laser-wall" && a[3] == "--monitor-fan" => {
+            depthlab_usb::wifi::laser::line_trial(Path::new(&a[4]))?
+        }
+        (Some("wireless"), 5) if a[2] == "laser-dark" && a[3] == "--monitor-fan" => {
+            depthlab_usb::wifi::laser::dark_trial(Path::new(&a[4]))?
+        }
         (Some("wireless"), 5) if a[2] == "white" && a[3] == "--monitor-fan" => {
             depthlab_usb::wifi::white(Path::new(&a[4]))?
         }

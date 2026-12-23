@@ -1,0 +1,73 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>DepthLab · Blue laser wall return</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#0c1219;color:#eaf3fb;font:15px/1.5 system-ui,sans-serif}
+main{max-width:1400px;margin:0 auto;padding:24px 5vw}
+header,footer,nav,section{display:flex;gap:14px;align-items:center;justify-content:space-between;flex-wrap:wrap}
+header{border-bottom:1px solid #293845;padding-bottom:16px}
+strong{color:#7fe6ce;letter-spacing:.12em;font:600 13px ui-monospace,monospace}
+h1{margin:6px 0 0;font-size:clamp(22px,3vw,32px);letter-spacing:-.025em}
+section{padding:14px 0}
+nav{gap:5px}
+button{border:1px solid #3b5165;background:#172432;color:inherit;padding:7px 14px;border-radius:6px;font:inherit;cursor:pointer}
+button:hover,button[aria-pressed=true]{background:#95e6d6;color:#0a1b25}
+canvas{display:block;width:100%;height:clamp(330px,63vh,850px);background:#080f16;touch-action:none;cursor:grab;border-radius:10px}
+canvas:active{cursor:grabbing}
+footer,small,section span{color:#a6bacc;font-size:14px}
+footer{margin-top:14px}
+footer b{font-weight:500;color:#dfe7f5}
+i{display:inline-block;width:10px;height:10px;border-radius:100%;margin:0 7px 0 15px}
+p{max-width:78ch;color:#91a8bc}
+</style>
+<main>
+<header><div><strong>DEPTHLAB &nbsp; / &nbsp; E196</strong><h1>Blue laser wall return</h1></div>
+<div><strong>@@NUMBER@@ POINTS</strong><br>@@Z@@ m &nbsp;·&nbsp; estimated centre depth</div></header>
+<section><nav>
+<button aria-pressed="true">Front</button><button>Oblique</button><button>Edge</button>
+</nav><span>Drag to orbit · Scroll to zoom · Double-click to reset</span></section>
+<canvas role="img" aria-label="Rotatable 3D view of the measured wall stripes"></canvas>
+<footer><b>Distance from fitted plane <i style="background:#58a3f7"></i>Under 10 mm<i style="background:#61eed7"></i>10–20 mm<i style="background:#feaf47"></i>20 mm or more</b><small>Equal scale on all axes</small></footer>
+<p>Each dot is a stereo observation that repeated in at least three frames. Gaps are left open. Colour shows variation around the first frame’s fitted plane. This view cannot verify the true distance to the wall.</p>
+</main>
+<script>
+const cloud=@@CLOUD@@;
+const canvas=document.querySelector("canvas"), c=canvas.getContext("2d");
+const buttons=[...document.querySelectorAll("button")];
+const colours=["#58a3f7","#61eed7","#feaf47"];
+const limits=[0,1,2].map(k=>[Math.min(...cloud.map(p=>p[k])),Math.max(...cloud.map(p=>p[k]))]);
+const centre=limits.map(([lo,hi])=>(lo+hi)/2);
+const size=Math.max(...limits.map(([lo,hi])=>hi-lo));
+let yaw=0,pitch=0,zoom=1,drag;
+function render(){
+ const w=canvas.clientWidth,h=canvas.clientHeight,ratio=window.devicePixelRatio||1;
+ if(canvas.width!==Math.round(w*ratio)||canvas.height!==Math.round(h*ratio)){
+   canvas.width=Math.round(w*ratio); canvas.height=Math.round(h*ratio);
+ }
+ c.setTransform(ratio,0,0,ratio,0,0); c.clearRect(0,0,w,h);
+ const scale=.84*Math.min(w,h)*zoom/size, u=Math.sin(yaw),v=Math.cos(yaw), s=Math.sin(pitch),t=Math.cos(pitch);
+ const pts=cloud.map(([x,y,z,b])=>{
+   x=centre[0]-x; y=centre[1]-y; z-=centre[2];
+   const depth=z*v-x*u;
+   return [w/2+scale*(x*v+z*u),h/2+scale*(y*t-depth*s),depth*t+y*s,b];
+ }).sort((a,b)=>b[2]-a[2]);
+ const r=Math.max(1.8,Math.min(4,scale*5));
+ for(const [x,y,,b] of pts){c.fillStyle=colours[b];c.fillRect(x-r/2,y-r/2,r,r);}
+ const mm=[1000,500,250,100,50,20,10,5,1].find(n=>n*scale<Math.min(140,w*.25))||1;
+ c.fillStyle="#cedee8";c.fillRect(20,h-21,scale*mm,2);c.font="13px system-ui";c.fillText(mm+" mm",20,h-30);
+}
+function highlight(i){buttons.forEach((b,j)=>b.setAttribute("aria-pressed",String(i===j)));}
+function preset(i){yaw=[0,.95,Math.PI/2][i];pitch=i===1?-.22:0;zoom=1;highlight(i);render();}
+buttons.forEach((b,i)=>b.onclick=()=>preset(i));
+canvas.onpointerdown=e=>{drag=[e.clientX,e.clientY,yaw,pitch];canvas.setPointerCapture(e.pointerId);};
+canvas.onlostpointercapture=()=>drag=null;
+canvas.onpointermove=e=>{if(!drag)return;yaw=drag[2]+(e.clientX-drag[0])*.008;pitch=drag[3]-(e.clientY-drag[1])*.008;highlight(-1);render();};
+canvas.onwheel=e=>{e.preventDefault();zoom=Math.min(12,Math.max(.35,zoom*Math.exp(-.001*e.deltaY)));render();};
+canvas.ondblclick=()=>preset(0);
+window.onresize=render;
+preset(0);
+</script>
+</html>

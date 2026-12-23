@@ -572,3 +572,7 @@ Keep the installed E191 policy until weak frames can be handled without crop-edg
 ## E193 to E195 / Room coverage
 
 Use Full view at 20 Hz by default on Wi-Fi and keep the 25 Hz crop as an option. Remove the crop signature at the input. Require measured agreement for depth fusion even when a wide visual track can update the camera. Keep distant observations out of the camera solver and inferred layout out of measurement and export. Track agreement on revisits alongside the number of poses. [Evidence](e195.md).
+
+## E196 / Stationary wall observations
+
+Retain the supervised blue-line diagnostic outside Studio. Independently fit each view, reject competing periodic matches and export only observed samples. A repeated wall can constrain orientation and normal distance while leaving three degrees of freedom unresolved. Require measured range and motion controls before changing Room registration. Evaluate stationary IR integration separately. [Evidence](e196.md).
