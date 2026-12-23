@@ -576,3 +576,7 @@ Use Full view at 20 Hz by default on Wi-Fi and keep the 25 Hz crop as an option.
 ## E196 / Stationary wall observations
 
 Retain the supervised blue-line diagnostic outside Studio. Independently fit each view, reject competing periodic matches and export only observed samples. A repeated wall can constrain orientation and normal distance while leaving three degrees of freedom unresolved. Require measured range and motion controls before changing Room registration. Evaluate stationary IR integration separately. [Evidence](e196.md).
+
+## E197 and E198 / Keep recovery evidence separate from motion
+
+Allow an established full-profile Room track to evaluate sparse observations. Keep the initial lock and spatial checks. Require agreement from independent views and depth for broad recovery. A more permissive vote caused metre-scale false alignment on the saved walk. Let measured visual revisits correct accumulated motion when the graph is well constrained. Never treat a projected stripe or dot as a fixed landmark. Keep the laser example offline and provisional labels out of the solver. Spend extra time on reconstruction and sample additional rows without changing the trajectory. [Decision evidence](e197-198.md).

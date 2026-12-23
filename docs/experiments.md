@@ -1088,3 +1088,7 @@ Rebuilt the saved cropped Room walk separately. On the same 230 landmark pairs, 
 ## E196 / Direct Wi-Fi blue laser and stationary IR
 
 [Bench record and offline reproduction](e196.md). Two dark runs returned 51 empty groups. One supervised pulse with vendor applications absent produced five populated stereo groups and corresponding mono signal. Shutdown acknowledged at 256 ms, idle independently checked. Fitted centre depth 2.995 m, 6,707 repeated points. The first plane predicted later matched points with p90 residual 20.91 mm within a 2.5 px gate. Seven-frame IR averages improved patch consistency at both positions. No tape reference or handheld laser test.
+
+## E197 and E198 / Full Room replay and fixed laser reference
+
+[Reproduction and limitations](e197-198.md). Rust recovered 6,707 connected repeated samples from the saved burst. Both dark captures were empty. Two externally stationary IR groups gave 38 and 32 supported wall samples. Rebuilt Room Scan 02 in separate private folders. The long 274-frame loss disappeared. Common revisit median went from 76.64 to 23.26 mm. Repeated near cells went from 159,539 to 211,701. The same poses with fewer rows and time samples yielded 144,179 cells. No verified floor or ceiling. No hardware operations. Workspace validation passed 434 tests, 77 skipped. The legacy audit still rejects the nine-frame IR project described in E196.

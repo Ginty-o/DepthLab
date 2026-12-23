@@ -470,3 +470,7 @@ The stereo library supplies crop validity, short-baseline visual-inertial motion
 ## E196 / Separate line diagnostic
 
 The Rust Wi-Fi laser module owns the direct-session guard, dark stream check, fixed supervised pulse and shutdown. The CLI saves the received records unchanged. Offline scripts decode the observed coordinate prefix, test a stationary plane, visualize actual returns and compare IR averaging. These research tools add no Python dependency to Studio and do not affect Room tracking or fusion. [Evidence](e196.md).
+
+## E197 and E198 / Optical replay and Room evidence
+
+The USB Wi-Fi records module decodes saved line coordinates. Stereo owns rectification, correspondence, provisional table labels and burst consensus. The laser_replay and room_ir examples have no hardware actions. Room registration collects full-profile visual ties and can search archived metric RGB landmarks after loss. Temporal IR enters the live point display and the offline repeated layer. Complementary stereo rows enter offline integration after registration. Pose solvers receive the original depth prefix. The Python revisit check stays outside Studio. [Boundaries and commands](e197-198.md).

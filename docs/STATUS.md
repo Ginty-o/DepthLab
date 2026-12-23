@@ -1,6 +1,10 @@
 # Handoff · 2026-12-23
 
-## Current handoff - E196
+## Current handoff - E197 and E198
+
+[Laser replay, Room drift and coverage](e197-198.md). Installed the new Studio in place. Full Wi-Fi Room Scan 02 retained 2,683 of 2,695 active frames. Median repeat disagreement fell to 23.26 mm on matching pairs. Near cells increased to 211,701. Use local/E198/dual/room.ply and its sidecars, local/E198/Room-02.html and local/E198/room-top.png. Backup in local/E198/previous-studio.exe. Original project unchanged. Next verify a fresh measured Room loop with visible floor junctions. The offline laser decoder passed the saved 2.995 m burst. Independent distance, angle and movement validation must precede any proposed new optical mode.
+
+## Previous handoff - E196
 
 [Standalone Wi-Fi laser wall test](e196.md). One supervised pulse, five populated frames, 6,707 measured points and a fitted centre about 2.995 m away. Mode, level and triggers returned to zero. Private outputs under local/E196/result. Studio still uses IR. Keep the new CLI experiment separate and attended. Absolute accuracy and moving laser tracking remain open. Explore stationary IR accumulation and independent wall validation next.
 
