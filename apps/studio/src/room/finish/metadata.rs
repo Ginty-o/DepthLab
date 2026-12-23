@@ -12,6 +12,7 @@ pub struct Data {
     pub up: Option<V>,
     pub support: Vec<u8>,
     pub far: Vec<V>,
+    pub recovered: Vec<V>,
     pub station: Option<Vec<Point>>,
     pub summary: String,
 }
@@ -44,7 +45,7 @@ impl Finish {
         station: Option<Vec<Point>>,
     ) -> Result<()> {
         let r = &self.report;
-        let summary = if self.streamed > 0 {
+        let mut summary = if self.streamed > 0 {
             String::from("Memory limit   /   Original poses retained")
         } else if r.applied {
             format!(
@@ -54,6 +55,13 @@ impl Finish {
         } else {
             String::from("Original poses retained")
         };
+        if let Some(v) = &self.visual {
+            summary = if r.applied {
+                format!("{} visual links   /   {} depth links", v.links, r.links)
+            } else {
+                format!("{} visual links   /   Path refined", v.links)
+            };
+        }
         let up = self
             .up
             .map(|p| V::from(m.native_eye(Pose::translation(p.x, p.y, p.z))));
@@ -61,6 +69,7 @@ impl Finish {
             up,
             support: support.to_vec(),
             far: self.distant(m),
+            recovered: self.recover(m),
             station,
             summary,
         };
@@ -78,6 +87,14 @@ impl Data {
         let u = self.up.unwrap_or_default();
         writeln!(buf, "{} {} {} {}", u.x, u.y, u.z, self.support.len())?;
         writeln!(buf, "{}", self.summary)?;
+        if !self.recovered.is_empty() {
+            writeln!(
+                buf,
+                "{} {}",
+                self.recovered.len(),
+                u8::from(self.station.is_some())
+            )?;
+        }
         if let Some(points) = &self.station {
             writeln!(buf, "{}", points.len())?;
             for p in points {
@@ -89,14 +106,20 @@ impl Data {
             }
         }
         buf.extend_from_slice(&self.support);
-        for p in &self.far {
+        for p in self.recovered.iter().chain(&self.far) {
             for &v in p.iter() {
                 buf.extend(v.to_le_bytes());
             }
         }
         let key = crate::checkpoint::digest(path, || Ok(()))?;
         let mut f = File::create_new(path.with_extension("room"))?;
-        let version = if self.station.is_some() { 2 } else { 1 };
+        let version = if !self.recovered.is_empty() {
+            3
+        } else if self.station.is_some() {
+            2
+        } else {
+            1
+        };
         writeln!(f, "DLROOM{version} {key} {}", crc32fast::hash(&buf))?;
         f.write_all(&buf)?;
         Ok(())
@@ -111,12 +134,24 @@ impl Data {
         let (head, body) = line(&raw)?;
         let key = crate::checkpoint::digest(path, || Ok(())).ok()?;
         let hash = crc32fast::hash(body);
+        let v3 = head == format!("DLROOM3 {key} {hash}");
         let extended = head == format!("DLROOM2 {key} {hash}");
-        if !extended && head != format!("DLROOM1 {key} {hash}") {
+        if !v3 && !extended && head != format!("DLROOM1 {key} {hash}") {
             return None;
         }
         let (axes, body) = line(body)?;
         let (summary, body) = line(body)?;
+        let (recovered_len, extended, body) = if v3 {
+            let (row, tail) = line(body)?;
+            let (count, flag) = row.split_once(' ')?;
+            let len = count.parse::<usize>().ok()?;
+            if len > 1_200_000 || !matches!(flag, "0" | "1") {
+                return None;
+            }
+            (len, flag == "1", tail)
+        } else {
+            (0, extended, body)
+        };
         let (station, body) = if extended {
             let (len, rest) = line(body)?;
             let len: usize = len.parse().ok()?;
@@ -161,7 +196,13 @@ impl Data {
             }
             far.push(v);
         }
+        if far.len() < recovered_len {
+            return None;
+        }
+        let mut recovered = far;
+        let far = recovered.split_off(recovered_len);
         Some(Self {
+            recovered,
             up: u.try_normalize(0.5),
             support: body[..n].to_vec(),
             far,
@@ -179,6 +220,7 @@ fn stale_and_corrupt_room_data_rejected() {
     let data = Data {
         up: Some(V::y()),
         support: vec![3, 4, 8],
+        recovered: vec![],
         far: vec![V::z() * 5000.],
         summary: "fixture".into(),
         station: None,
@@ -200,6 +242,14 @@ fn stale_and_corrupt_room_data_rejected() {
     let loaded = Data::read(&path, 3).unwrap();
     assert_eq!(loaded.station.unwrap()[0].xyz[2], 20123.);
     assert_eq!(loaded.far, data.far);
+    fs::remove_file(path.with_extension("room")).unwrap();
+    let mut data = data;
+    data.recovered = vec![V::x() * 800., V::z() * 700.];
+    data.save(&path).unwrap();
+    let loaded = Data::read(&path, 3).unwrap();
+    assert_eq!(loaded.recovered, data.recovered);
+    assert_eq!(loaded.far, data.far);
+    assert_eq!(loaded.station.unwrap().len(), 1);
     fs::write(&path, b"two").unwrap();
     assert!(Data::read(&path, 3).is_none());
     fs::write(&path, b"one").unwrap();

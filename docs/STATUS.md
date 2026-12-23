@@ -1,6 +1,10 @@
 # Handoff · 2026-12-22
 
-## Current handoff - E190
+## Current handoff - E191
+
+[Room visual registration and recovered points](e191.md). Installed the release executable and kept local/E191/previous-studio.exe. Room Scan 02 remains unchanged. See local/offline-room-1797997461976/room.ply and local/E191/Room-02.html. Median disagreement on 190 long returns improved from 307 to 18 mm. Four large mismatches remain above 200 mm. Two opposing wall candidates and a weak local floor were found. Validate on a separate loop with visible floor, repeated doorway and measured spans. Investigate bias estimation per take and independently anchored submaps. No device operations.
+
+## Previous handoff - E190
 
 [Wall tracking and visual returns](e190.md). Installed Studio in place. Offline replay of the interrupted 20 Hz Room walk placed 4,672 of 4,710 frames. Rebuilt separately, with saved-pose mismatch on 437 repeated views down from 64 to 23 mm median. The monitor still disagrees by about 176 mm. No hardware session. See local/E190/Room-01.html for the comparison. Retain the original. Next address long oblique returns and propagate loop corrections through the saved trajectory.
 

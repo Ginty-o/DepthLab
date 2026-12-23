@@ -9,7 +9,7 @@ struct Patch {
     normal: V,
 }
 
-fn measure(points: &[V], pose: Pose, up: V) -> Option<Patch> {
+fn measure(points: &[V], pose: Pose, up: V, partial: bool) -> Option<Patch> {
     let local_up = pose.rotation.inverse() * up;
     let pts: Vec<_> = points
         .iter()
@@ -25,11 +25,16 @@ fn measure(points: &[V], pose: Pose, up: V) -> Option<Patch> {
         seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
         pts[seed as usize % pts.len()]
     };
-    let mut best = pts.len() * 38 / 100;
+    let mut best = pts.len() * if partial { 23 } else { 38 } / 100;
     let mut found = None;
     for _ in 0..80 {
         let p = draw();
-        let Some(n) = (draw() - p).cross(&(draw() - p)).try_normalize(40000.) else {
+        let axis = if partial {
+            (draw() - p).cross(&local_up).try_normalize(400.)
+        } else {
+            (draw() - p).cross(&(draw() - p)).try_normalize(40000.)
+        };
+        let Some(n) = axis else {
             continue;
         };
         if n.dot(&local_up).abs() > 0.16 {
@@ -57,12 +62,16 @@ fn measure(points: &[V], pose: Pose, up: V) -> Option<Patch> {
             center += diff / count;
             moment += diff * (v - center).transpose();
         }
-        if count < pts.len() as f32 * 0.35 {
+        if count < pts.len() as f32 * if partial { 0.20 } else { 0.35 } {
             return None;
         }
         let eig = (moment / count).symmetric_eigen();
         let mut order = [0, 1, 2];
         order.sort_by(|&a, &b| eig.eigenvalues[a].total_cmp(&eig.eigenvalues[b]));
+        if partial && (eig.eigenvalues[order[0]] > 120. || eig.eigenvalues[order[1]] < 225. * 225.)
+        {
+            return None;
+        }
         if eig.eigenvalues[order[1]] < 155. * 155. {
             return None;
         }
@@ -83,10 +92,17 @@ pub(super) struct Walls {
     anchors: std::collections::VecDeque<Patch>,
     pending: Option<(Patch, usize)>,
     pub updates: usize,
+    pub partial: bool,
 }
 impl Walls {
     pub fn correct(&mut self, points: &[V], pose: Pose, up: V) -> Option<Pose> {
-        let Some(p) = measure(points, pose, up) else {
+        let Some(p) = measure(points, pose, up, false).or_else(|| {
+            if self.partial {
+                measure(points, pose, up, true)
+            } else {
+                None
+            }
+        }) else {
             self.pending = None;
             return None;
         };
@@ -174,6 +190,27 @@ mod tests {
         );
         assert!(bank.correct(&input, pose, V::z()).is_none());
     }
+    #[test]
+    fn furniture_does_not_hide_a_broad_partial_wall() {
+        let mut input: Vec<_> = wall().into_iter().step_by(3).collect();
+        let mut state = 613u32;
+        let mut noise = || {
+            state = state.wrapping_mul(1664525).wrapping_add(1013904223);
+            (state >> 8) as f32 / 16777216.
+        };
+        input.extend((0..800).map(|_| {
+            V::new(
+                noise() * 1500. - 750.,
+                noise() * 1500. - 750.,
+                noise() * 800. + 450.,
+            )
+        }));
+        assert!(measure(&input, Pose::identity(), V::y(), false).is_none());
+        let p = measure(&input, Pose::identity(), V::y(), true).unwrap();
+        assert!((p.center.z - 1500.).abs() < 4.);
+        assert!(p.normal.z > 0.998);
+    }
+
     #[test]
     fn yaw_moves_back_toward_the_first_patch() {
         let mut bank = Walls::default();

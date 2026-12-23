@@ -146,6 +146,9 @@ fn gyro_conflict(radians: Option<f32>) -> bool {
 #[derive(Clone, Copy, Default)]
 pub(in crate::tracking) struct FrameClock(Option<u32>);
 impl FrameClock {
+    pub(in crate::tracking) fn cropped_room(self) -> bool {
+        self.0 == Some(25)
+    }
     pub(in crate::tracking) fn wireless(self) -> bool {
         self.0.is_some()
     }

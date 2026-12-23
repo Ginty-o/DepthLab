@@ -1071,3 +1071,8 @@ The 623.35 s full-view walk improved from 10,060 to 11,968 placed frames. The ea
 ## E190 / Room alignment
 
 Replayed the verified Wi-Fi recovery prefix and rebuilt the same 15 mm Room project separately. Long-return median disagreement fell from 278 to 80 mm across 50 image pairs. A late desk return remains visibly displaced. Workspace tests passed with 402 active and 72 ignored. The accelerated replay and isolated rebuild ran separately. No scanner commands. See [E190](e190.md).
+
+
+## E191 / Room tracking and measured surfaces
+
+The accelerated 25 Hz Room 02 replay placed 4,419 of 4,662 mapping frames. Rebuilt with 2,367 verified training links and 592 check links. On 190 shared long returns, landmark disagreement fell from 307 to 18 mm median. The depth audit improved from 25.399 to 19.652 mm capped mean over 8,431,498 common rays. The worst RGB pair worsened to 438 mm. Recovered 276,271 repeated cells. Reviewed paired old and new survey inputs. The legacy 20 Hz replay placed 4,672 frames. Format, Clippy, workspace tests (408 passed, 74 ignored), both release builds and import script passed. [Tests, experiments and caveats](e191.md).

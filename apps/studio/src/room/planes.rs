@@ -1,5 +1,6 @@
 //! Fit finite patches, preserving oblique walls. No Manhattan prior.
 use nalgebra::{Matrix3, Vector3};
+mod floor;
 pub type V = Vector3<f32>;
 #[derive(Clone, Debug)]
 pub struct Plane {
@@ -22,6 +23,7 @@ pub struct Survey {
     pub forward: V,
     pub planes: Vec<Plane>,
     pub level: Option<f32>,
+    pub local_floor: Option<floor::Patch>,
     pub ceiling: Option<f32>,
     pub spans: Vec<f32>,
 }
@@ -49,11 +51,18 @@ fn next(cloud: &[V], up: V) -> Option<Plane> {
     let mut n = V::zeros();
     let mut d = 0.;
     let stride = cloud.len().div_ceil(2500);
-    for _ in 0..600 {
+    // Gravity axes give cheaper hypotheses for small patches that rarely
+    // win a three-point draw. Refine with the actual measured plane below.
+    for trial in 0..950 {
         let p = point();
         let u = point() - p;
         let v = point() - p;
-        let Some(a) = u.cross(&v).try_normalize(40000.) else {
+        let axis = match trial {
+            0..600 => u.cross(&v).try_normalize(40000.),
+            600..850 => u.cross(&up).try_normalize(300.),
+            _ => Some(up),
+        };
+        let Some(a) = axis else {
             continue;
         };
         if (0.14..0.99).contains(&a.dot(&up).abs()) {
@@ -133,6 +142,29 @@ fn next(cloud: &[V], up: V) -> Option<Plane> {
     })
 }
 impl Survey {
+    pub fn measured(mesh: &[V], recovered: &[V], up: V) -> Self {
+        let mut points: Vec<_> = mesh
+            .iter()
+            .step_by(mesh.len().div_ceil(40000).max(1))
+            .copied()
+            .collect();
+        // Balance by source. A dense chair must not swamp sparse wall returns.
+        points.extend(
+            recovered
+                .iter()
+                .step_by(recovered.len().div_ceil(40000).max(1))
+                .copied(),
+        );
+        let mut survey = Self::fit(points, up);
+        if survey.level.is_none()
+            && let Some(patch) = floor::candidate(recovered, up)
+        {
+            survey.level = Some(patch.height);
+            survey.local_floor = Some(patch);
+        }
+        survey
+    }
+
     pub fn fit(mut points: Vec<V>, up: V) -> Self {
         let mut heights: Vec<_> = points.iter().map(|v| up.dot(v)).collect();
         let (low, high) = if heights.is_empty() {
@@ -206,6 +238,7 @@ impl Survey {
             forward,
             planes,
             level,
+            local_floor: None,
             ceiling,
             spans,
         }
@@ -259,4 +292,48 @@ fn rotated_room_preserves_clear_spans_and_door() {
     assert!((survey.spans[0] - 3000.).abs() < 4.);
     assert!((survey.ceiling.unwrap() - survey.level.unwrap() - 2400.).abs() < 4.);
     assert_eq!(survey.walls(0., &points).len(), 3);
+}
+
+#[test]
+#[ignore = "Private Room mesh with saved support and gravity"]
+fn room_survey_replay() -> depthlab_usb::Result<()> {
+    let path = std::path::PathBuf::from(std::env::var_os("DEPTHLAB_SURVEY").unwrap());
+    let mesh = crate::fair::read_viewer(&path)?;
+    let meta = super::finish::metadata::Data::read(&path, mesh.vertices.len())
+        .ok_or("room data missing")?;
+    let up = meta.up.ok_or("no gravity")?;
+    let v: Vec<_> = mesh
+        .vertices
+        .iter()
+        .zip(&meta.support)
+        .filter_map(|(&p, &n)| (n >= 2).then_some(p))
+        .collect();
+    println!(
+        "mesh {} supported {} points {}",
+        mesh.vertices.len(),
+        v.len(),
+        meta.recovered.len()
+    );
+    for s in [
+        Survey::measured(&v, &[], up),
+        Survey::measured(&v, &meta.recovered, up),
+    ] {
+        println!(
+            "height {:?} ceiling {:?} spans {:?}",
+            s.level, s.ceiling, s.spans
+        );
+        println!("local floor {:?}", s.local_floor);
+        for p in &s.planes {
+            println!(
+                "{} {:?} center height {:.1} occupied {:.2} m2 spread {:.1} normal {:?}",
+                if p.horizontal { "H" } else { "V" },
+                p.extent,
+                p.center.dot(&up),
+                p.occupied * 1e-6,
+                p.spread,
+                p.n
+            );
+        }
+    }
+    Ok(())
 }

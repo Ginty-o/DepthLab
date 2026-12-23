@@ -662,6 +662,11 @@ fn replay_with_stages(
         }
         all.push((rows, times, texture));
     }
+    if all.len() == 1
+        && let Some(reg) = registration.as_mut()
+    {
+        room_finish.adjust_path(|i| all[0].0[i].1, reg);
+    }
     room_finish.integrate(
         &mut map,
         |part, i, f| all[part].0[i].3 = super::trajectory::row(f),

@@ -9,6 +9,7 @@ pub const PITCHES: &[f32] = &[15., 20., 30.];
 pub mod graph;
 mod overlap;
 mod places;
+pub mod trajectory;
 mod visual;
 mod walls;
 struct Anchor {
@@ -59,6 +60,9 @@ impl Registration {
             visual_bridges: 0,
         }
     }
+    pub fn constraints(&mut self) -> trajectory::Constraints {
+        std::mem::take(&mut self.places.constraints)
+    }
     pub fn corrections(&self) -> (usize, usize, usize, usize) {
         (
             self.walls.updates,
@@ -76,7 +80,10 @@ impl Registration {
         tracker.missing(spin);
     }
     pub fn register(&mut self, tracker: &mut Tracker, o: Observation<'_>) -> Option<Fix> {
+        self.places.tick = o.tick;
         let clock = tracker.evidence.clock;
+        self.places.cropped = clock.cropped_room();
+        self.walls.partial = self.places.cropped;
         self.history.step(o.tick, o.spin, clock);
         // The inertial prediction is a search center only. It cannot
         // publish a pose, author a landmark, or bridge missing measurements.

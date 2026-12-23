@@ -24,7 +24,7 @@ Start about 1 m from a textured corner or door frame. Hold still until tracking 
 
 ## E180 / Room distance trial
 
-Choose **New scan > Room > 20 m trial** and hold still for a second at each useful view. **RGB depth** samples a wider stereo search. Open **Range points** after processing. Click once in **Best stationary view** for approximate camera distance or twice to estimate a span. **Aligned map** requires repeated distant points. The mesh and tracking still use nearby surfaces up to 3.4 m. See [20 m trial and limits](e180.md).
+Choose **New scan > Room > 20 m trial** and hold still for a second at each useful view. **RGB depth** samples a wider stereo search. Open **Room points** after processing. Click once in **Best stationary view** for approximate camera distance or twice to estimate a span. **Aligned map** requires repeated distant points. The mesh and tracking still use nearby surfaces up to 3.4 m. See [20 m trial and limits](e180.md).
 
 ## E179 / Room review
 
@@ -320,3 +320,8 @@ Room opens in **Points**. Warm colors mean nearer points. New points show the la
 ## E190 / Room alignment
 
 Wi-Fi Room tracking now checks previously seen wall patches and visual landmarks. Auto brightness lifts the live camera and RGB display while retaining recorded values. Reprocess to apply tracking and fragment cleanup to an old recording. A high tracked percentage cannot guarantee alignment on a long walk. See [E190](e190.md).
+
+
+## E191 / Room tracking and measured surfaces
+
+For new builds, open **Room points** in the saved scan and select **Recovered points**. It shows repeated stereo returns even where there are gaps in the mesh. **Best stationary view** and **Aligned map** are available with corresponding range data. **Floor plan** uses the recovered points automatically. A local floor estimate gives a rough slice origin. Spread describes variation between sampled tile heights. Check candidate walls against known distances. Older meshes need a rebuild from the recording to create the additional layer. [Tests and limitations](e191.md).

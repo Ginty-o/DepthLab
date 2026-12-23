@@ -559,3 +559,8 @@ Use gyro and color to propose motion on wireless Room. Confirm depth scale and o
 ## E190 / Room alignment
 
 A flat wall can bound heading and distance but cannot identify lateral position. Anchor the remaining axes with stereo-verified color features. Require multiple confirmations and keep the original recording because filtering small disconnected surfaces can also remove genuine fragments. See [E190](e190.md).
+
+
+## E191 / Room tracking and measured surfaces
+
+Constrain the change to the 25 Hz crop after the new return policy degraded the tail of the full-field regression walk. Limit instantaneous map corrections and distribute confirmed visual disagreement over earlier poses on finalization. Preserve separately observed stereo points when triangle support is sparse. A noisy low patch can guide the slice height but cannot anchor a whole trajectory. [Evidence](e191.md).

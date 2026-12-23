@@ -13,6 +13,7 @@ pub(super) struct Feature {
     pub tile: usize,
 }
 struct Key {
+    tick: u32,
     at: usize,
     pose: Pose,
     features: Vec<Feature>,
@@ -35,6 +36,10 @@ pub(super) struct Return {
 
 #[derive(Default)]
 pub(super) struct Atlas {
+    pub tick: u32,
+    pub cropped: bool,
+    follow: Option<(u32, Pose, usize)>,
+    pub constraints: super::trajectory::Constraints,
     keys: VecDeque<Key>,
     index: usize,
     pending: Option<Return>,
@@ -173,7 +178,21 @@ fn distance(p: Pose, q: Pose, c: V) -> f32 {
     (p * c + p.translation.vector - q * c - q.translation.vector).norm()
         + 1000. * p.rotation.angle_to(&q.rotation)
 }
+fn bounded(pose: Pose, delta: Pose, gain: f32) -> Pose {
+    let target = delta * pose;
+    let translation = (target.translation.vector - pose.translation.vector).norm();
+    let rotation = target.rotation.angle_to(&pose.rotation);
+    let w = gain
+        .min(12. / translation.max(1.))
+        .min(0.004 / rotation.max(0.00001));
+    pose.lerp_slerp(&target, w) * pose.inverse()
+}
 impl Atlas {
+    fn record(&mut self, correction: Pose) {
+        if self.constraints.applied.len() < 24000 {
+            self.constraints.applied.push((self.tick, correction));
+        }
+    }
     pub fn locate(
         &mut self,
         frame: &Frame,
@@ -184,10 +203,32 @@ impl Atlas {
         lost: bool,
     ) -> Option<Return> {
         self.index += 1;
+        if lost {
+            self.follow = None;
+        }
         if !self.index.is_multiple_of(if lost { 2 } else { 5 }) {
+            if let Some((tick, delta, count)) = self.follow.take()
+                && matches!(self.tick.wrapping_sub(tick), 399..=401)
+                && !lost
+            {
+                let portion = bounded(pose, delta, 0.42);
+                if count > 1 {
+                    self.follow = Some((self.tick, delta * portion.inverse(), count - 1));
+                }
+                self.record(portion);
+                return Some(Return {
+                    correction: portion,
+                    at: self.index,
+                    hits: 0,
+                    support: 0,
+                    rms: 0.,
+                });
+            }
             return None;
         }
+        self.follow = None;
         let mut next = Key {
+            tick: self.tick,
             at: self.index,
             pose,
             features: frame.features(m, cloud),
@@ -218,6 +259,14 @@ impl Atlas {
                 && distance(correction, Pose::identity(), pose.translation.vector) < 850.
                 && let Some((support, rms)) = verify(key, &next, frame, correction)
             {
+                if self.cropped && !lost && self.constraints.ties.len() < 64000 {
+                    self.constraints.ties.push(super::trajectory::Tie {
+                        earlier: key.tick,
+                        later: self.tick,
+                        relative: key.pose.inverse() * (correction * pose),
+                        links: hits,
+                    });
+                }
                 votes.push(Return {
                     at: key.at,
                     correction,
@@ -229,32 +278,108 @@ impl Atlas {
         }
         let mut change = None;
         let center = pose.translation.vector;
-        votes.sort_by_key(|v| v.at);
-        if let Some(&best) = votes.first() {
-            let consistent = |v: &Return| distance(v.correction, best.correction, center) < 65.;
-            let confirms =
-                pending.as_ref().is_some_and(consistent) || votes.iter().skip(1).any(consistent);
-            let conflict = votes.iter().skip(1).any(|v| {
-                v.hits >= best.hits && distance(v.correction, best.correction, center) > 110.
-            });
-            if !conflict && confirms {
-                let d = best.correction;
-                let target = d * pose;
-                let large = distance(d, Pose::identity(), center) > 85.;
-                let w = if large || lost { 1. } else { 0.45 };
-                next.pose = pose.lerp_slerp(&target, w);
-                change = Some(Return {
-                    correction: next.pose * pose.inverse(),
-                    ..best
+        if !self.cropped {
+            // Full-field 20 Hz has different feature overlap. Keep its existing
+            // return policy until the new estimator also passes its walk.
+            votes.sort_by_key(|v| v.at);
+            if let Some(&best) = votes.first() {
+                let consistent = |v: &Return| distance(v.correction, best.correction, center) < 65.;
+                let confirms = pending.as_ref().is_some_and(consistent)
+                    || votes.iter().skip(1).any(consistent);
+                let conflict = votes.iter().skip(1).any(|v| {
+                    v.hits >= best.hits && distance(v.correction, best.correction, center) > 110.
                 });
-                self.returns += 1;
-                self.distant += usize::from(self.index - best.at > 200);
-                self.pending = Some(Return {
-                    correction: Pose::identity(),
-                    ..best
-                });
-            } else if !conflict {
+                if !conflict && confirms {
+                    let d = best.correction;
+                    let target = d * pose;
+                    let large = distance(d, Pose::identity(), center) > 85.;
+                    let w = if large || lost { 1. } else { 0.45 };
+                    next.pose = pose.lerp_slerp(&target, w);
+                    change = Some(Return {
+                        correction: next.pose * pose.inverse(),
+                        ..best
+                    });
+                    self.returns += 1;
+                    self.distant += usize::from(self.index - best.at > 200);
+                    self.pending = Some(Return {
+                        correction: Pose::identity(),
+                        ..best
+                    });
+                } else if !conflict {
+                    self.pending = Some(best);
+                }
+            }
+        } else {
+            // Prefer the largest coherent set. An old, isolated match is not
+            // sufficient to swing the live camera across a room.
+            let mut rank = None;
+            for &v in &votes {
+                let mut n = 0;
+                let mut score = 0;
+                for w in &votes {
+                    if distance(v.correction, w.correction, center) < 60. {
+                        n += 1;
+                        score += w.hits.min(40);
+                    }
+                }
+                let repeats = pending
+                    .as_ref()
+                    .is_some_and(|w| distance(w.correction, v.correction, center) < 55.);
+                if n < 2 && !repeats {
+                    continue;
+                }
+                // Re-observations from before an excursion can correct drift
+                // which a large cluster of adjacent frames cannot detect.
+                if self.index - v.at > 200 && n >= 2 {
+                    score += 100;
+                }
+                if rank.is_none_or(|(s, _, _): (usize, usize, Return)| score > s) {
+                    rank = Some((score, n, v));
+                }
+            }
+            let mut unresolved = false;
+            if let Some((_, n, best)) = rank {
+                let conflict = votes
+                    .iter()
+                    .filter(|v| distance(v.correction, best.correction, center) > 110.)
+                    .count()
+                    >= n
+                    && (self.index - best.at <= 200 || n < 2);
+                let target = best.correction * pose;
+                let translation = (target.translation.vector - center).norm();
+                let rotation = target.rotation.angle_to(&pose.rotation);
+                // The local gyro check precedes global registration. A map
+                // correction must not masquerade as an instantaneous turn.
+                if !conflict && (!lost || (rotation < 0.07 && translation < 450.)) {
+                    let correction = if lost {
+                        best.correction
+                    } else {
+                        bounded(pose, best.correction, 0.38)
+                    };
+                    next.pose = correction * pose;
+                    if !lost {
+                        self.record(correction);
+                        if translation > 18. || rotation > 0.006 {
+                            self.follow = Some((self.tick, target * next.pose.inverse(), 4));
+                        }
+                    }
+                    change = Some(Return { correction, ..best });
+                    self.returns += 1;
+                    self.distant += usize::from(self.index - best.at > 200);
+                    self.pending = Some(Return {
+                        correction: target * next.pose.inverse(),
+                        ..best
+                    });
+                    unresolved = !lost && (translation > 80. || rotation > 0.05);
+                } else {
+                    unresolved = true;
+                }
+            } else if let Some(&best) = votes.iter().max_by_key(|v| v.hits) {
+                unresolved = distance(best.correction, Pose::identity(), center) > 85.;
                 self.pending = Some(best);
+            }
+            if unresolved {
+                return change;
             }
         }
         if lost {
@@ -314,8 +439,17 @@ mod tests {
         assert!(estimate(&matches, V::y()).is_none());
     }
     #[test]
+    fn a_large_revisit_cannot_teleport_a_tracked_camera() {
+        let pose = Pose::translation(2500., 400., -500.);
+        let delta = Pose::translation(-550., 300., 10.) * Pose::rotation(V::y() * 0.2);
+        let updated = bounded(pose, delta, 0.38) * pose;
+        assert!((updated.translation.vector - pose.translation.vector).norm() <= 12.001);
+        assert!(updated.rotation.angle_to(&pose.rotation) <= 0.00401);
+    }
+    #[test]
     fn repeated_descriptors_have_no_unique_matches() {
         let key = Key {
+            tick: 1,
             at: 1,
             pose: Pose::identity(),
             rays: vec![],

@@ -1022,7 +1022,34 @@ fn process(
         );
         map
     });
-    if let Some(r) = &registration {
+    if let Some(r) = &mut registration {
+        #[cfg(test)]
+        if let Some(path) = std::env::var_os("DEPTHLAB_ROOM_TRACE") {
+            use std::io::Write;
+            let mut file = std::io::BufWriter::new(std::fs::File::create_new(
+                Path::new(&path).with_extension("links.csv"),
+            )?);
+            let mut row = |i: u32,
+                           j: u32,
+                           n: usize,
+                           p: depthlab_stereo::tracking::Pose|
+             -> std::io::Result<()> {
+                let v = p.translation.vector;
+                let q = p.rotation.quaternion();
+                writeln!(
+                    file,
+                    "{i},{j},{n},{},{},{},{},{},{},{}",
+                    v.x, v.y, v.z, q.i, q.j, q.k, q.w
+                )
+            };
+            let c = r.constraints();
+            for t in c.ties {
+                row(t.earlier, t.later, t.links, t.relative)?;
+            }
+            for (tick, p) in c.applied {
+                row(tick, tick, 0, p)?;
+            }
+        }
         crate::console::report!(
             "Room tilt updates {} (wall, visual, distant, recovered) {:?}",
             tilt.updates,

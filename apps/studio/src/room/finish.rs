@@ -12,6 +12,7 @@ use nalgebra::Vector3;
 type V = Vector3<f32>;
 mod clean;
 pub mod metadata;
+mod recovery;
 mod surface;
 struct Frame {
     part: usize,
@@ -28,6 +29,7 @@ pub struct Finish {
     limit: usize,
     streamed: usize,
     stride: usize,
+    pub visual: Option<depthlab_stereo::tracking::room::trajectory::Audit>,
     pub report: Report,
     pub up: Option<V>,
 }
@@ -90,6 +92,26 @@ impl Finish {
             far,
         });
         Ok(())
+    }
+    pub fn adjust_path(
+        &mut self,
+        mut tick: impl FnMut(usize) -> u32,
+        reg: &mut depthlab_stereo::tracking::room::Registration,
+    ) {
+        if self.streamed > 0 || self.frames.is_empty() {
+            return;
+        }
+        let Some(up) = reg.up else { return };
+        let ticks: Vec<_> = self.frames.iter().map(|f| tick(f.row)).collect();
+        let mut poses: Vec<_> = self.frames.iter().map(|f| f.fix.pose).collect();
+        let report = reg.constraints().refine(&ticks, &mut poses, up);
+        crate::console::report!("Room visual path {:?}, vertical {:?}", report, up);
+        if report.applied {
+            self.visual = Some(report);
+            for (frame, p) in self.frames.iter_mut().zip(poses) {
+                frame.fix.pose = p;
+            }
+        }
     }
     pub fn integrate(
         &mut self,

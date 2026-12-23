@@ -20,6 +20,7 @@ pub struct Review {
     plan: Option<Plan>,
     ranges: bool,
     aligned: bool,
+    measured: bool,
     range_view: Option<Box<crate::viewport::Scene>>,
     range_available: Option<bool>,
     colors: Option<crate::tint::Colors>,
@@ -61,10 +62,10 @@ impl Review {
             File::open(path.with_extension("room"))
                 .and_then(|mut f| f.read_exact(&mut tag))
                 .is_ok()
-                && &tag == b"DLROOM2 "
+                && matches!(&tag, b"DLROOM2 " | b"DLROOM3 ")
         });
-        let range = extended && ui.add_enabled(!trimmed,Button::selectable(self.open && self.ranges, "Range points"))
-            .on_hover_text("Estimate distances using the best stationary view or repeated points in the map")
+        let range = extended && ui.add_enabled(!trimmed,Button::selectable(self.open && self.ranges, "Room points"))
+            .on_hover_text("Inspect recovered stereo returns, aligned measurements or the best stationary view")
             .on_disabled_hover_text("Undo trim to inspect original measurements").clicked();
         if (a || b || range) && self.data.is_none() {
             self.data = Data::read(path, g.vertices.len());
@@ -92,6 +93,8 @@ impl Review {
         if range {
             self.open = !self.open || !self.ranges;
             self.ranges = true;
+            self.measured = !d.recovered.is_empty();
+            self.range_view = None;
             self.coverage = false;
         }
         if b {
@@ -117,7 +120,7 @@ impl Review {
                 return;
             };
             let single = data.station.as_deref().unwrap_or_default();
-            if single.is_empty() && data.far.is_empty() {
+            if single.is_empty() && data.far.is_empty() && data.recovered.is_empty() {
                 ui.label("No repeatable distant points. Hold still for a second on a well-lit, textured wall or doorway.");
                 return;
             }
@@ -125,20 +128,37 @@ impl Review {
                 self.aligned = true;
             }
             ui.horizontal_wrapped(|ui| {
-                let old = self.aligned;
+                let old=(self.aligned,self.measured);
+                if !data.recovered.is_empty() && ui.selectable_label(self.measured,"Recovered points")
+                .on_hover_text("Measured stereo returns in at least three separated frames, including areas without triangles").clicked(){self.measured=true;}
+
                 ui.add_enabled_ui(!single.is_empty(), |ui| {
-                    ui.selectable_value(&mut self.aligned, false, "Best stationary view");
+                    if ui.selectable_label(!self.measured && !self.aligned, "Best stationary view").clicked(){self.measured=false;self.aligned=false;}
                 });
                 ui.add_enabled_ui(!data.far.is_empty(), |ui| {
-                    ui.selectable_value(&mut self.aligned, true, "Aligned map");
+                    if ui.selectable_label(!self.measured && self.aligned,"Aligned map").clicked(){self.measured=false;self.aligned=true;}
                 });
-                if old != self.aligned {
+                if old != (self.aligned,self.measured) {
                     self.range_view = None;
                 }
-                ui.label(format!("{} repeated distant cells in map", data.far.len()));
+                if self.measured {
+                    ui.label(format!("{} repeated cells   /   No gap filling", data.recovered.len()));
+                }else{ui.label(format!("{} repeated distant cells in map", data.far.len()));}
             });
             self.range_view
                 .get_or_insert_with(|| {
+                    if self.measured {
+                        let points = data
+                            .recovered
+                            .iter()
+                            .map(|&v| depthlab_stereo::Point {
+                                xyz: v.into(),
+                                confidence: 0.,
+                                intensity: 0,
+                            })
+                            .collect();
+                        return Box::new(crate::viewport::Scene::registered(points));
+                    }
                     if !self.aligned {
                         return Box::new(crate::viewport::Scene::station(single.to_vec()));
                     }
@@ -198,8 +218,8 @@ impl Plan {
                 points.push(g.at(i as u32));
             }
         }
-        let stride = points.len().div_ceil(40000).max(1);
-        let survey = Survey::fit(points.iter().step_by(stride).copied().collect(), up);
+        let survey = Survey::measured(&points, &data.recovered, up);
+        points.extend_from_slice(&data.recovered);
         let projected = g
             .vertices
             .iter()
@@ -218,6 +238,11 @@ impl Plan {
             .iter()
             .map(|&p| Pos2::from(survey.flat(p)))
             .collect();
+        for p in &data.recovered {
+            bounds.extend_with(Pos2::from(survey.flat(*p)));
+            low = low.min(p.dot(&up));
+            high = high.max(p.dot(&up));
+        }
         let z = survey.level.map_or(0., |f| f + 1000.).clamp(low, high);
         let mut plan = Self {
             survey,
@@ -401,7 +426,10 @@ impl Plan {
                 self.walls.len()
             ))
             .on_hover_text("Furniture can resemble walls. Verify all dimensions.");
-            if let (Some(lo), Some(hi)) = (self.survey.level, self.survey.ceiling) {
+            if let Some(p)=&self.survey.local_floor {
+                ui.label(format!("Local floor estimate   /   {:.2} m\u{b2} sampled   /   {:.0} mm spread",p.tiles as f32*0.04,p.spread))
+                .on_hover_text("Approximate slice reference. Spread is the central 80% of tile heights. No surface or pose was moved.");
+            }else if let (Some(lo), Some(hi)) = (self.survey.level, self.survey.ceiling) {
                 ui.label(format!("Possible height {:.0} mm", hi - lo));
             }
             for d in &self.survey.spans {

@@ -457,3 +457,8 @@ Wireless Room now pairs by sensor time before release, tracks color patches with
 ## E190 / Room alignment
 
 Wireless Room registration owns the gravity-aware wall bank and the bounded RGB-D archive. Both preview and reconstruction provide the same measured vertical. Corrections transform the output frame while local depth references stay local. Room mesh cleanup precedes support indexing. See [E190](e190.md).
+
+
+## E191 / Room tracking and measured surfaces
+
+Room registration records metric relative visual observations and corrections for a bounded gravity-constrained path solver in depthlab-stereo. Studio Finish runs the solver before patch refinement and fusion for eligible single takes. Repeated stereo cells live in DLROOM3 beside the unchanged mesh format. Readers retain DLROOM1 and DLROOM2 support. Plan estimates a local floor only from recovered cells when a global plane is missing. [E191](e191.md).
