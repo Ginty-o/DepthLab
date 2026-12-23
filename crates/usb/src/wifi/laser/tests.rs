@@ -89,7 +89,7 @@ fn loopback_one_window_and_no_retry() {
     }
 }
 
-fn dark_data() -> Vec<u8> {
+pub(super) fn dark_data() -> Vec<u8> {
     let mut out = vec![];
     for frame in 0u32..4 {
         for (kind, sensor, size) in [(4, 0, 260u32), (4, 0, 0), (3, 0, 0), (4, 16, 0), (3, 16, 0)] {

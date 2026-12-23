@@ -8,6 +8,7 @@ mod fine_volume;
 mod frozen;
 pub mod gpu;
 pub mod hybrid;
+pub mod laser;
 mod marker_windows;
 pub mod markers;
 mod matching;

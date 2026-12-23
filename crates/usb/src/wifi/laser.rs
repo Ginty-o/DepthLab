@@ -1,4 +1,5 @@
 //! TX2 Lite direct Wi-Fi bench diagnostic. Never run unattended.
+pub mod records;
 use super::Session;
 #[cfg(test)]
 mod tests;
