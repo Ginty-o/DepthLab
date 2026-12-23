@@ -1076,3 +1076,7 @@ Replayed the verified Wi-Fi recovery prefix and rebuilt the same 15 mm Room proj
 ## E191 / Room tracking and measured surfaces
 
 The accelerated 25 Hz Room 02 replay placed 4,419 of 4,662 mapping frames. Rebuilt with 2,367 verified training links and 592 check links. On 190 shared long returns, landmark disagreement fell from 307 to 18 mm median. The depth audit improved from 25.399 to 19.652 mm capped mean over 8,431,498 common rays. The worst RGB pair worsened to 438 mm. Recovered 276,271 repeated cells. Reviewed paired old and new survey inputs. The legacy 20 Hz replay placed 4,672 frames. Format, Clippy, workspace tests (408 passed, 74 ignored), both release builds and import script passed. [Tests, experiments and caveats](e191.md).
+
+## E192 / Room coverage investigation
+
+Replayed 2,989 Wi-Fi pairs. On 230 returns median landmark disagreement went from 30.47 to 22.67 mm after correction. A uniform padded input produced about 3,200 phantom stereo matches. Four offline fusions with the saved poses tested border masking, complementary rows and voxel pitch. No production changes or hardware tests. [Evidence](e192.md).

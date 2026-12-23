@@ -1,6 +1,10 @@
 # Handoff · 2026-12-22
 
-## Current handoff - E191
+## Current handoff - E192 investigation
+
+[Room coverage and crop artifact](e192.md). Keep E191 installed. Replaying the latest Room Scan 01 confirmed improved repeat agreement after correction and a false surface near 689 mm from the 25 Hz crop. Masking alone broke early tracking. Doubling stereo samples did little for repeat coverage. Local comparison in `local/room-laser-review/Room-01.html`. Next test full-field coverage and replace reliance on border points before deploying a crop fix. No hardware operation.
+
+## Previous handoff - E191
 
 [Room visual registration and recovered points](e191.md). Installed the release executable and kept local/E191/previous-studio.exe. Room Scan 02 remains unchanged. See local/offline-room-1797997461976/room.ply and local/E191/Room-02.html. Median disagreement on 190 long returns improved from 307 to 18 mm. Four large mismatches remain above 200 mm. Two opposing wall candidates and a weak local floor were found. Validate on a separate loop with visible floor, repeated doorway and measured spans. Investigate bias estimation per take and independently anchored submaps. No device operations.
 

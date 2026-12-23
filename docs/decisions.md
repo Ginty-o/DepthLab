@@ -564,3 +564,7 @@ A flat wall can bound heading and distance but cannot identify lateral position.
 ## E191 / Room tracking and measured surfaces
 
 Constrain the change to the 25 Hz crop after the new return policy degraded the tail of the full-field regression walk. Limit instantaneous map corrections and distribute confirmed visual disagreement over earlier poses on finalization. Preserve separately observed stereo points when triangle support is sparse. A noisy low patch can guide the slice height but cannot anchor a whole trajectory. [Evidence](e191.md).
+
+## E192 / Room coverage investigation
+
+Keep the installed E191 policy until weak frames can be handled without crop-edge matches. A strict mask alone caused early tracking loss. Do not increase raw sampling or switch to short-range laser alignment as a general solution to missing room surfaces. [Evidence](e192.md).
