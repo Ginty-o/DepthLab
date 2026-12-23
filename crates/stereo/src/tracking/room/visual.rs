@@ -34,7 +34,7 @@ pub(super) struct Frame {
 }
 impl Frame {
     pub fn new(m: &Model, y: &[u8], cloud: &[V]) -> Option<Self> {
-        if y.len() != 16 * W * H || cloud.len() < 2500 {
+        if y.len() != 16 * W * H || cloud.len() < 200 {
             return None;
         }
         let mut image = vec![0i16; W * H];
@@ -51,8 +51,14 @@ impl Frame {
             }
         }
         // Uniform coverage. Every candidate is tied to an actual stereo ray.
-        let spacing = if cloud.len() < 12000 { 12 } else { 24 };
-        let mut cells: [(f32, Option<Corner>); 40 * 25] = std::array::from_fn(|_| (0., None));
+        let spacing = if cloud.len() < 4500 {
+            8
+        } else if cloud.len() < 12000 {
+            12
+        } else {
+            24
+        };
+        let mut cells: [(f32, Option<Corner>); 60 * 38] = std::array::from_fn(|_| (0., None));
         let mut depth = vec![0f32; crate::W * crate::H / 2];
         for &p in cloud {
             if !(320.0..=3400.0).contains(&p.z) {
@@ -76,7 +82,7 @@ impl Frame {
                 c += dx * dy;
             }
             let score = (a * b - c * c) / (a + b + 1.);
-            if score > cell.0.max(50.) {
+            if score > cell.0.max(if spacing == 8 { 16. } else { 50. }) {
                 *cell = (score, Some(Corner { p, uv }));
             }
         }
@@ -87,8 +93,259 @@ impl Frame {
         })
     }
 }
+// Sparse-depth fallback. Rotation comes exclusively from the gyro. Obtain
+// angular motion over the whole RGB field, independently of stereo holes.
+// A depth proxy is used for a short search only. A candidate must also
+// agree with measured rays in another subset before it can enter the map.
+fn ray(m: &Model, uv: Pixel, z: f32) -> Option<V> {
+    let (lens, r, t) = &m.texture;
+    let [fx, fy, cx, cy, ..] = *lens;
+    let xy = (uv.cast::<f64>() + nalgebra::Vector2::repeat(0.375)) * 4.;
+    let mut x = (xy.x - cx) / fx;
+    let mut y = (xy.y - cy) / fy;
+    for _ in 0..5 {
+        let [a, b] = crate::distort(*lens, x, y);
+        x += (xy.x - a) / fx;
+        y += (xy.y - b) / fy;
+    }
+    let a = m.axes.transpose() * r.transpose();
+    let d = a * nalgebra::Vector3::new(x, y, 1.);
+    let o = -(a * t);
+    let p = (o + d * ((f64::from(z) - o.z) / d.z)).cast::<f32>();
+    ((project(m, p)? - uv).norm() < 0.1).then_some(p)
+}
+
+impl Frame {
+    pub fn wide(
+        &self,
+        m: &Model,
+        now: &Frame,
+        spin: UnitQuaternion<f32>,
+        velocity: V,
+        cloud: &[V],
+    ) -> Option<Motion> {
+        if spin.angle() > 0.10 || cloud.len() < 200 {
+            return None;
+        }
+        let mut depths: Vec<f32> = cloud.iter().map(|p| p.z).collect();
+        let z = median(&mut depths);
+        if !(320.0..=3400.).contains(&z) {
+            return None;
+        }
+        let mut matches = Vec::new();
+        let seed = Pose::from_parts(velocity.into(), spin);
+        let inv = seed.inverse();
+        for y in (16..H - 30).step_by(24) {
+            for x in (16..W - 30).step_by(24) {
+                let mut score = 60f32;
+                let mut key = None;
+                for j in y..y + 20 {
+                    for k in x..x + 20 {
+                        let i = j * W + k;
+                        let dx = (self.y[i + 1] - self.y[i - 1]) as f32;
+                        let dy = (self.y[i + W] - self.y[i - W]) as f32;
+                        let gx = (self.y[i + W + 1] - self.y[i + W - 1]) as f32;
+                        let gy = (self.y[i + W * 2] - self.y[i]) as f32;
+                        let s = (dx * gy - dy * gx).abs();
+                        if s > score {
+                            score = s;
+                            key = Some(Pixel::new(k as f32, j as f32));
+                        }
+                    }
+                }
+                let Some(uv) = key else { continue };
+                let Some(proxy) = ray(m, uv, z) else { continue };
+                let p = neighbor(self, proxy, true)
+                    .and_then(|d| ray(m, uv, d))
+                    .unwrap_or(proxy);
+                let predicted = inv.rotation * p;
+                let Some(center) = project(m, predicted + inv.translation.vector) else {
+                    continue;
+                };
+                let Some(target) = flow(self, now, uv, center) else {
+                    continue;
+                };
+                let Some(back) = flow(now, self, target, uv) else {
+                    continue;
+                };
+                if (back - uv).norm() < 1.1 {
+                    matches.push(Match { predicted, target })
+                }
+            }
+        }
+        if matches.len() < 15 {
+            return None;
+        }
+        estimate(m, self, cloud, &matches, seed)
+            .and_then(|v| self.check(m, now, cloud, v, false))
+            .or_else(|| self.check(m, now, cloud, bearings(m, &matches, seed)?, true))
+    }
+    fn check(
+        &self,
+        m: &Model,
+        now: &Frame,
+        cloud: &[V],
+        mut motion: Motion,
+        distributed: bool,
+    ) -> Option<Motion> {
+        if motion.links < 12 || motion.delta.translation.vector.norm() > 55. {
+            return None;
+        }
+        let mut errors = Vec::new();
+        let mut seen = 0;
+        let mut tiles = 0u32;
+        for q in cloud.iter().skip(1).step_by(2) {
+            let p = motion.delta * *q + motion.delta.translation.vector;
+            let Some(d) = neighbor(self, p, true) else {
+                continue;
+            };
+            seen += 1;
+            if (p.z - d).abs() < (p.z * 0.028).clamp(20., 82.) {
+                let i = super::super::project(p)?;
+                tiles |= 1 << (i % crate::W * 6 / crate::W + 6 * (i / crate::W * 2 * 5 / crate::H));
+                errors.push(p.z - d);
+            }
+        }
+        let n = errors.len();
+        let strong = motion.links >= 35 && motion.delta.translation.vector.norm() < 32.;
+        // A well-spread bearing fit independently constrains the motion even
+        // when stereo sees one patch. In that case require high agreement
+        // there. Mixed surfaces require a majority across several tiles.
+        let bias = if n > 0 {
+            median(&mut errors).abs()
+        } else {
+            f32::INFINITY
+        };
+        let alt = distributed
+            && motion.links >= 40
+            && n >= 100
+            && bias < 10.
+            && motion.delta.translation.vector.norm() < 22.
+            && (n * 10 >= seen * 8 || (tiles.count_ones() >= 4 && n * 2 > seen));
+        if (!alt
+            && (n < if strong { 12 } else { 26 }
+                || n * 10 < seen * 7
+                || tiles.count_ones() < 2
+                || bias > 16.))
+            || !self.consistent_edges(m, now, cloud, motion.delta)
+        {
+            return None;
+        }
+        motion.support = n;
+        motion.rms = (errors.iter().map(|e| e * e).sum::<f32>() / n as f32).sqrt();
+        Some(motion)
+    }
+    // Test the normal of a continuous RGB edge, never the position along it.
+    // e.g. a skirting board can veto vertical slip but cannot fix sideways motion.
+    fn consistent_edges(&self, m: &Model, now: &Frame, cloud: &[V], delta: Pose) -> bool {
+        let (mut seen, mut hits) = (0usize, 0usize);
+        let mut tiles = 0u32;
+        for &p in cloud.iter().step_by((cloud.len() / 650).max(1)) {
+            let Some(a) = project(m, p) else { continue };
+            let Some(b) = project(m, delta * p + delta.translation.vector) else {
+                continue;
+            };
+            let i = index(a);
+            let j = index(b);
+            for (n, t) in [(1, W), (W, 1)] {
+                let Some(g) = edge(&now.y, i, n, t) else {
+                    continue;
+                };
+                seen += 1;
+                tiles |= 1 << (a.x as usize / 80 + 6 * (a.y as usize / 60));
+                if [j - 2 * n, j - n, j, j + n, j + 2 * n]
+                    .into_iter()
+                    .any(|k| edge(&self.y, k, n, t).is_some_and(|v| v.signum() == g.signum()))
+                {
+                    hits += 1;
+                }
+            }
+        }
+        seen < 12 || tiles.count_ones() < 4 || hits * 4 >= seen
+    }
+}
+fn edge(y: &[i16], i: usize, n: usize, t: usize) -> Option<i16> {
+    let v = y[i + n] - y[i - n];
+    (v.abs() >= 45
+        && [i - t * 3, i + t * 3]
+            .into_iter()
+            .all(|k| (y[k + n] - y[k - n]) * v.signum() >= 24))
+    .then_some(v)
+}
+#[test]
+fn line_checks_need_continuity_and_polarity() {
+    let mut y = vec![0; W * H];
+    for j in 24..35 {
+        y[j * W + 44..j * W + 52].fill(90);
+    }
+    let i = 29 * W + 43;
+    assert_eq!(edge(&y, i, 1, W), Some(90));
+    assert_eq!(edge(&y, i + 8, 1, W), Some(-90));
+    assert_eq!(edge(&y, i, W, 1), None);
+    y[i + 1 + 3 * W] = 0;
+    assert_eq!(edge(&y, i, 1, W), None);
+}
+
+// Solve the three metric translation components with fixed IMU rotation.
+// The depth at holes is approximate, so use robust reprojection residuals,
+// require 2-D spread and defer publication to the disjoint stereo check.
+fn bearings(m: &Model, matches: &[Match], seed: Pose) -> Option<Motion> {
+    if matches.len() < 20 {
+        return None;
+    }
+    let inv = seed.inverse();
+    let mut t = inv.translation.vector;
+    for _ in 0..4 {
+        let mut info = nalgebra::Matrix3::zeros();
+        let mut b = V::zeros();
+        for q in matches {
+            let p = q.predicted + t;
+            let Some(uv) = project(m, p) else { continue };
+            let Some(x) = project(m, p + V::x()) else {
+                continue;
+            };
+            let Some(y) = project(m, p + V::y()) else {
+                continue;
+            };
+            let Some(z) = project(m, p + V::z()) else {
+                continue;
+            };
+            let j = nalgebra::Matrix2x3::from_columns(&[x - uv, y - uv, z - uv]);
+            let v = q.target - uv;
+            let w = 1. / (1. + v.norm_squared());
+            info += j.transpose() * j * w;
+            b += j.transpose() * v * w;
+        }
+        let eig = info.symmetric_eigen().eigenvalues;
+        if eig.min() < 0.012 * eig.max() {
+            return None;
+        }
+        t += info.try_inverse()? * b;
+    }
+    let mut bins = 0u32;
+    let mut links = 0;
+    for q in matches {
+        if let Some(uv) = project(m, q.predicted + t)
+            && (uv - q.target).norm() < 1.35
+        {
+            links += 1;
+            bins |= 1 << (uv.x as usize / 80 + 6 * (uv.y as usize / 60));
+        }
+    }
+    if links < 16 || links * 10 < matches.len() * 7 || bins.count_ones() < 6 || t.norm() > 48. {
+        return None;
+    }
+    Some(Motion {
+        delta: Pose::from_parts(t.into(), inv.rotation).inverse(),
+        links,
+        support: 0,
+        rms: 0.,
+    })
+}
+
 // Mean-free patch residual with a competing-peak test. Refine the minimum
 // in both axes to avoid accumulating whole-pixel roundoff on a slow walk.
+
 fn cost(a: &[i16], b: &[i16], u: usize, v: usize) -> i32 {
     let (mut sum, mut sq) = (0i32, 0i32);
     for row in 0..7 {
@@ -175,8 +432,45 @@ pub(super) fn depth_at(now: &Frame, p: V) -> Option<f32> {
 }
 // Preserve two disjoint ray samples on sparse distant walls. A fixed
 // 1-in-13 stride can discard nearly every ray with a usable predecessor.
+fn neighbor(now: &Frame, p: V, sparse: bool) -> Option<f32> {
+    if let Some(z) = depth_at(now, p) {
+        return Some(z);
+    }
+    if !sparse {
+        return None;
+    }
+    let i = super::super::project(p)?;
+    if !(3..crate::W - 3).contains(&(i % crate::W)) {
+        return None;
+    }
+    // Search a compact neighborhood. Ambiguous foreground/background votes are invalid.
+    let mut sum = 0.;
+    let mut count = 0;
+    let mut lo = f32::MAX;
+    let mut hi = 0f32;
+    for off in [-1isize, 0, 1] {
+        let k = i.wrapping_add_signed(off * crate::W as isize);
+        if let Some(row) = now.depth.get(k - 3..=k + 3) {
+            for &z in row {
+                if z > 0. {
+                    sum += z;
+                    lo = lo.min(z);
+                    hi = hi.max(z);
+                    count += 1;
+                }
+            }
+        }
+    }
+    (count >= 2 && hi - lo < lo * 0.04).then(|| sum / count as f32)
+}
 fn stride(cloud: &[V]) -> usize {
-    if cloud.len() < 12000 { 4 } else { 13 }
+    if cloud.len() < 4200 {
+        2
+    } else if cloud.len() < 12000 {
+        4
+    } else {
+        13
+    }
 }
 fn estimate(m: &Model, old: &Frame, cloud: &[V], matched: &[Match], seed: Pose) -> Option<Motion> {
     if matched.len() < 8 {
@@ -197,13 +491,23 @@ fn estimate(m: &Model, old: &Frame, cloud: &[V], matched: &[Match], seed: Pose) 
         // Residuals are in the previous camera. Change sign when inverting.
         for &q in cloud.iter().step_by(stride(cloud)) {
             let p = seed.rotation * (q - shift);
-            let Some(z) = depth_at(old, p) else { continue };
+            let Some(z) = neighbor(old, p, cloud.len() < 4500) else {
+                continue;
+            };
             let dz = p.z - z;
             if dz.abs() < 100. {
                 votes[2].push(dz);
             }
         }
-        if votes[2].len() < 90 {
+        if votes[2].len()
+            < if cloud.len() < 2500 {
+                24
+            } else if cloud.len() < 4200 {
+                48
+            } else {
+                90
+            }
+        {
             return None;
         }
         shift.z += median(&mut votes[2]);
@@ -243,7 +547,15 @@ fn estimate(m: &Model, old: &Frame, cloud: &[V], matched: &[Match], seed: Pose) 
             cells |= 1 << (uv.x as usize / 80 + 6 * (uv.y as usize / 60));
         }
     }
-    if links < 8 || links * 5 < matched.len() * 3 || cells.count_ones() < 4 {
+    if links < 8
+        || links * 5 < matched.len() * 3
+        || cells.count_ones()
+            < if links >= 14 && cloud.len() < 3000 {
+                3
+            } else {
+                4
+            }
+    {
         return None;
     }
     let delta = Pose::from_parts(shift.into(), inv.rotation).inverse();
@@ -290,7 +602,9 @@ impl Frame {
         let (mut known, mut hits, mut sum, mut bins) = (0, 0, 0., 0u16);
         for &q in cloud.iter().skip(3).step_by(stride(cloud)) {
             let p = motion.delta * q + motion.delta.translation.vector;
-            let Some(z) = depth_at(self, p) else { continue };
+            let Some(z) = neighbor(self, p, cloud.len() < 4500) else {
+                continue;
+            };
             known += 1;
             let d = p.z - z;
             let mut limit = (0.018 * p.z).clamp(14., 52.);
@@ -308,9 +622,16 @@ impl Frame {
                 }
             }
         }
-        if hits < 90
+        if hits
+            < if cloud.len() < 2500 {
+                24
+            } else if cloud.len() < 4200 {
+                48
+            } else {
+                90
+            }
             || hits * 100 < known * 60
-            || bins.count_ones() < 4
+            || bins.count_ones() < if strong && cloud.len() < 3000 { 2 } else { 4 }
             || median(&mut signed).abs() > 14.
         {
             return None;
@@ -447,6 +768,31 @@ mod tests {
         m
     }
     #[test]
+    fn wide_slide_checks_the_independent_depth_and_gyro() {
+        let m = setup();
+        let cloud = wall(1600.);
+        let a = Frame::new(&m, &image(0), &cloud).unwrap();
+        let b = Frame::new(&m, &image(3), &cloud).unwrap();
+        let p = a
+            .wide(&m, &b, UnitQuaternion::identity(), V::zeros(), &cloud)
+            .unwrap();
+        assert!((p.delta.translation.vector - V::new(12., 0., 0.)).norm() < 1.);
+        assert!(
+            a.wide(&m, &b, UnitQuaternion::identity(), V::zeros(), &wall(1900.))
+                .is_none()
+        );
+        assert!(
+            a.wide(
+                &m,
+                &b,
+                UnitQuaternion::from_scaled_axis(V::x() * 0.2),
+                V::zeros(),
+                &cloud
+            )
+            .is_none()
+        );
+    }
+    #[test]
     fn lateral_slide_on_textured_plane_and_wrong_depth() {
         let m = setup();
         let cloud = wall(1600.);
@@ -504,6 +850,10 @@ mod tests {
                 .map(|i| y[(i / 4) % stride + ((i / (16 * W)) % stride) * W])
                 .collect();
             let f = Frame::new(&m, &tiled, &cloud).unwrap();
+            assert!(
+                f.wide(&m, &f, UnitQuaternion::identity(), V::zeros(), &cloud)
+                    .is_none()
+            );
             assert!(
                 f.track(&m, &f, UnitQuaternion::identity(), V::zeros(), &cloud)
                     .is_none()

@@ -19,7 +19,11 @@ pub struct Data {
 impl Finish {
     fn distant(&self, m: &Model) -> Vec<V> {
         let mut cells = BTreeMap::<[i32; 3], (V, usize, usize)>::new();
+        let mut moving = crate::room::moving::Grid::default();
         for (k, f) in self.frames.iter().enumerate() {
+            for &p in &f.moving {
+                moving.observe(k, f.fix.pose, p);
+            }
             for &v in &f.far {
                 let p = V::from(m.native_eye(f.fix.pose * Pose::translation(v.x, v.y, v.z)));
                 let key = p.map(|x| (x / 75.).round() as i32).into();
@@ -31,10 +35,17 @@ impl Finish {
                 }
             }
         }
+        let added = moving.confirmed();
+        crate::console::report!("Room moving context {} repeated cells", added.len());
         cells
             .into_values()
             .filter(|s| s.1 >= 2)
             .map(|s| s.0 / s.1 as f32)
+            .chain(
+                added
+                    .into_iter()
+                    .map(|v| V::from(m.native_eye(Pose::translation(v.x, v.y, v.z)))),
+            )
             .collect()
     }
     pub fn save(

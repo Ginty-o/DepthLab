@@ -2,7 +2,7 @@
 
 ## Scanner connection
 
-Select **Scanner connection** on Home before preparing a scan. Choose USB, Direct Wi-Fi or Router. A scanner chirp and green indicator accompany connection. The saved Wi-Fi profile can be used with USB still attached. Room defaults to the 25 fps center crop. Object defaults to 20 fps full view. [Camera choices](e187.md) are remembered separately until you reconnect. Disconnect before changing transports or using USB calibration. See [connection instructions and warnings](e186.md).
+Select **Scanner connection** on Home before preparing a scan. Choose USB, Direct Wi-Fi or Router. A scanner chirp and green indicator accompany connection. The saved Wi-Fi profile can be used with USB still attached. Room and Object both default to Full view at 20 fps. The narrower 25 fps mode remains available. [Camera choices](e187.md) are remembered separately until you reconnect. Disconnect before changing transports or using USB calibration. See [connection instructions and warnings](e186.md).
 
 ## Interrupted scans
 

@@ -178,14 +178,36 @@ fn distance(p: Pose, q: Pose, c: V) -> f32 {
     (p * c + p.translation.vector - q * c - q.translation.vector).norm()
         + 1000. * p.rotation.angle_to(&q.rotation)
 }
+// Pool only the coherent mode around the winning landmark vote. Average the
+// camera center, not the translation at the arbitrary world origin.
+fn consensus(best: Return, votes: &[Return], pose: Pose) -> Return {
+    let mut target = best.correction * pose;
+    let mut weight = 0.;
+    for v in votes {
+        if distance(v.correction, best.correction, pose.translation.vector) > 55. {
+            continue;
+        }
+        let add = v.hits.clamp(8, 40) as f32 / (v.rms + 12.);
+        weight += add;
+        target = target.lerp_slerp(&(v.correction * pose), add / weight);
+    }
+    Return {
+        correction: target * pose.inverse(),
+        ..best
+    }
+}
 fn bounded(pose: Pose, delta: Pose, gain: f32) -> Pose {
     let target = delta * pose;
     let translation = (target.translation.vector - pose.translation.vector).norm();
     let rotation = target.rotation.angle_to(&pose.rotation);
     let w = gain
-        .min(12. / translation.max(1.))
-        .min(0.004 / rotation.max(0.00001));
-    pose.lerp_slerp(&target, w) * pose.inverse()
+        .min(if gain > 0.5 { 24. } else { 12. } / translation.max(1.))
+        .min(if gain > 0.5 { 0.009 } else { 0.004 } / rotation.max(0.00001));
+    // A relative correction is composed several more times in follow and
+    // the visual anchors. Roundoff in that inverse must not compound.
+    let mut result = pose.lerp_slerp(&target, w) * pose.inverse();
+    result.rotation.renormalize();
+    result
 }
 impl Atlas {
     fn record(&mut self, correction: Pose) {
@@ -331,7 +353,7 @@ impl Atlas {
                 // Re-observations from before an excursion can correct drift
                 // which a large cluster of adjacent frames cannot detect.
                 if self.index - v.at > 200 && n >= 2 {
-                    score += 100;
+                    score += if self.index - v.at > 500 { 190 } else { 110 };
                 }
                 if rank.is_none_or(|(s, _, _): (usize, usize, Return)| score > s) {
                     rank = Some((score, n, v));
@@ -339,6 +361,11 @@ impl Atlas {
             }
             let mut unresolved = false;
             if let Some((_, n, best)) = rank {
+                let best = if n >= 2 && !lost {
+                    consensus(best, &votes, pose)
+                } else {
+                    best
+                };
                 let conflict = votes
                     .iter()
                     .filter(|v| distance(v.correction, best.correction, center) > 110.)
@@ -354,7 +381,15 @@ impl Atlas {
                     let correction = if lost {
                         best.correction
                     } else {
-                        bounded(pose, best.correction, 0.38)
+                        bounded(
+                            pose,
+                            best.correction,
+                            if n >= 2 && self.index - best.at > 200 {
+                                0.7
+                            } else {
+                                0.38
+                            },
+                        )
                     };
                     next.pose = correction * pose;
                     if !lost {
@@ -409,6 +444,33 @@ impl Atlas {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn repeated_corrections_remain_rigid() {
+        let mut p = Pose::translation(300., 200., 100.);
+        let turn = Pose::new(V::zeros(), V::y() * 0.002);
+        for _ in 0..400 {
+            p = bounded(p, turn, 0.38) * p;
+            assert!((p.rotation.quaternion().norm_squared() - 1.).abs() < 0.0001);
+        }
+    }
+    #[test]
+    fn pool_a_single_mode_and_bound_its_correction() {
+        let pose = Pose::translation(1200., 0., 0.);
+        let vote = |x| Return {
+            at: 1,
+            correction: Pose::translation(x, 0., 0.),
+            hits: 20,
+            support: 80,
+            rms: 2.,
+        };
+        let best = vote(100.);
+        let c = consensus(best, &[best, vote(120.), vote(-600.)], pose);
+        assert!((c.correction.translation.x - 110.).abs() < 0.01);
+        let corrected = bounded(pose, c.correction, 0.7) * pose;
+        assert!((corrected.translation.x - 1224.).abs() < 0.01);
+        let near = bounded(pose, c.correction, 0.38) * pose;
+        assert!((near.translation.x - 1212.).abs() < 0.01);
+    }
     #[test]
     fn revisit_handles_height_and_heading_error_but_needs_spread() {
         let drift = Pose::new(V::new(180., -80., 140.), V::y() * 0.14);

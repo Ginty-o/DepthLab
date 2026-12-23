@@ -245,6 +245,11 @@ impl Stream {
             self.images.push_back((t, bytes.to_vec()));
         }
     }
+    // If a color sample already exists, pairing takes one bounded depth copy
+    // and no waiting. The UI performs projection after taking the pair.
+    pub fn pending_image(&self, t: u32) -> bool {
+        self.enabled && self.images.iter().any(|(tick, _)| delta(*tick, t) < MAX_DT)
+    }
     pub fn depth(&mut self, t: u32, points: &[Point], model: &Arc<Model>, up: Up) {
         if !self.enabled || points.is_empty() {
             return;
@@ -309,9 +314,12 @@ fn instant_color_works_in_both_orders_and_does_not_show_occluded_points() {
             s.depth(200, &points, &model, None);
         }
         s.camera(240, &packet);
+        assert_eq!(s.pending_image(200), !reverse);
+        assert!(!s.pending_image(510));
         if !reverse {
             s.depth(200, &points, &model, None);
         }
+        assert!(!s.pending_image(200));
         let (p, colors, _, _) = s.take().unwrap()();
         assert_eq!(p[0].xyz, points[0].xyz);
         assert_eq!(

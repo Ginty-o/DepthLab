@@ -385,3 +385,29 @@ fn room_return_samples() -> Result<()> {
     println!("{} poses {} quiet gravity windows", frames.len(), ups.len());
     Ok(())
 }
+
+#[test]
+#[ignore = "Private Room recording, GPU and a new output directory"]
+fn room_build_check() -> Result<()> {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let recipe = std::path::PathBuf::from(std::env::var_os("DEPTHLAB_ROOM_RECIPE").unwrap());
+    let out = std::path::PathBuf::from(std::env::var_os("DEPTHLAB_ROOM_RESULT").unwrap());
+    assert!(!out.exists());
+    let project = crate::project::Project::load(&recipe)?;
+    assert!(project.room);
+    let (message, scene) = crate::scan::build(&root, &recipe, &out)?;
+    println!("{message}");
+    if std::env::var_os("DEPTHLAB_CHECK_RGB").is_some() {
+        assert!(!out.with_extension("rgb").exists());
+        crate::tint::verify_room(&project, &out, &scene.points)?;
+    }
+    let d =
+        super::finish::metadata::Data::read(&out, scene.points.len()).expect("bound Room layers");
+    println!(
+        "Depth support {}, measured {}, distant {}",
+        d.support.len(),
+        d.recovered.len(),
+        d.far.len()
+    );
+    Ok(())
+}

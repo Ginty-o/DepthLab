@@ -9,6 +9,7 @@ pub const PITCHES: &[f32] = &[15., 20., 30.];
 pub mod graph;
 mod overlap;
 mod places;
+pub mod structure;
 pub mod trajectory;
 mod visual;
 mod walls;
@@ -26,6 +27,7 @@ pub struct Registration {
     history: overlap::History,
     pub flat: usize,
     anchor: Option<Anchor>,
+    reserve: Option<Anchor>,
     pub up: Option<V>,
     walls: walls::Walls,
     places: places::Atlas,
@@ -51,6 +53,7 @@ impl Registration {
             history: Default::default(),
             flat: 0,
             anchor: None,
+            reserve: None,
             up: None,
             walls: Default::default(),
             places: Default::default(),
@@ -74,6 +77,7 @@ impl Registration {
     /// Preserve inertial continuity, but never accept a view without depth.
     pub fn missing(&mut self, tracker: &mut Tracker, tick: u32, spin: Option<[f32; 3]>) {
         self.anchor = None;
+        self.reserve = None;
         self.history.step(tick, spin, tracker.evidence.clock);
         self.history.failed();
         self.seed = None;
@@ -125,6 +129,11 @@ impl Registration {
                     anchor
                         .frame
                         .track(o.model, f, anchor.rotation, velocity, o.cloud)
+                        .or_else(|| {
+                            anchor
+                                .frame
+                                .wide(o.model, f, anchor.rotation, velocity, o.cloud)
+                        })
                 })
                 .map(|mut v| {
                     v.delta.translation.vector /= SCALE;
@@ -132,6 +141,31 @@ impl Registration {
                 })
         } else {
             None
+        };
+        // A different baseline can disambiguate a sparse or occluded pair.
+        // Use only a recent confirmed anchor, with uninterrupted inertial coverage.
+        let from_primary = vote.is_some();
+        let vote = if let (Some(a), Some(s)) = (&mut self.reserve, o.spin)
+            && !tracker.restarting
+            && clock.consecutive(o.tick, a.last)
+            && o.tick.wrapping_sub(a.at) <= 3200
+        {
+            a.last = o.tick;
+            a.rotation *= nalgebra::UnitQuaternion::from_scaled_axis(V::from(s));
+            vote.or_else(|| {
+                let now = frame.as_ref()?;
+                let mut v = a
+                    .frame
+                    .wide(o.model, now, a.rotation, V::zeros(), o.cloud)?;
+                if v.links < 24 || v.support < 50 {
+                    return None;
+                }
+                v.delta.translation.vector /= SCALE;
+                Some((a.pose * v.delta, v))
+            })
+        } else {
+            self.reserve = None;
+            vote
         };
         self.visual_votes += usize::from(vote.is_some());
         let relief = has_relief(o.cloud);
@@ -165,10 +199,11 @@ impl Registration {
                 // visual anchor stays on the last *published* pose. Convert
                 // its cumulative target back to a single local step.
                 .map(|(world, v)| {
-                    if self
-                        .anchor
-                        .as_ref()
-                        .is_some_and(|a| clock.consecutive(o.tick, a.at))
+                    if from_primary
+                        && self
+                            .anchor
+                            .as_ref()
+                            .is_some_and(|a| clock.consecutive(o.tick, a.at))
                     {
                         // Avoid a world-scale round trip and cancellation on the common path.
                         v.delta
@@ -277,6 +312,11 @@ impl Registration {
                 fix.pose = adjustment * fix.pose;
             }
         }
+        // Preserve rigid rotations across visual locks, which bypass ICP.
+        fix.pose.rotation.renormalize();
+        if clock.cropped_room() {
+            self.reserve = if rejoined { None } else { self.anchor.take() };
+        }
         self.anchor = frame.map(|frame| Anchor {
             at: o.tick,
             last: o.tick,
@@ -287,6 +327,12 @@ impl Registration {
         self.history.record(o.tick, fix.pose, &cloud);
         fix.pose.translation.vector *= SCALE;
         self.predicted = clock.wireless().then_some((o.tick, o.tick, fix.pose));
+        // Track the camera through one-patch observations, but keep
+        // localized noise out of the live cache and the offline volume.
+        if clock.cropped_room() && !relief && !can_fuse(o.cloud) {
+            tracker.evidence.report.held = true;
+            return None;
+        }
         fix.rms *= SCALE;
         Some(fix)
     }
@@ -355,7 +401,7 @@ impl super::Reference {
         seed: Pose,
         baseline: f32,
     ) -> Option<(Pose, usize, f32)> {
-        if points.len() < 2500 {
+        if points.len() < 1000 {
             return None;
         }
         self.checked_room_fit(points, seed, baseline, super::FitWindow::RoomSparse, 2, 4)
@@ -454,6 +500,31 @@ pub fn observe(
     preview
 }
 
+fn can_fuse(cloud: &[V]) -> bool {
+    let mut tiles = [0u16; 120];
+    let mut count = 0;
+    for &p in cloud {
+        if let Some(i) = super::project(p) {
+            let tile = &mut tiles[(i / super::W) * 10 / (super::H / 2) * 12 + i % super::W / 64];
+            *tile = tile.saturating_add(1);
+            if *tile == 8 {
+                count += 1;
+            }
+            if count >= 3 {
+                return true;
+            }
+        }
+    }
+    false
+}
+#[test]
+fn a_single_cluster_does_not_author_geometry() {
+    let mut v = vec![V::new(1., 0., 1400.); 500];
+    assert!(!can_fuse(&v));
+    v.extend([V::new(300., 230., 1400.); 10]);
+    v.extend([V::new(-240., -320., 1400.); 10]);
+    assert!(can_fuse(&v));
+}
 // Refuse a single plane even if disparity noise makes local normals look diverse.
 // Fit a plane to tile centers, using one median range per tile so a short-range
 // foreground patch cannot outweigh the rest of the image by point count alone.

@@ -637,8 +637,10 @@ impl Scene {
         if !preview {
             if let Some(view) = self.range {
                 ui.colored_label(super::MINT,if view==RangeView::Station {"One stationary view   /   Click to estimate distance from the left camera. Click a second point to measure between them."}
-                    else {"Aligned map   /   Nearby surface and repeated distant points. Click two points to estimate distance."});
-                ui.small("20 m trial. Errors can exceed a metre. Points up to 21 m deep are retained to show uncertainty near the limit.");
+                    else {"Repeated stereo returns   /   Click two points to estimate distance."});
+                ui.small(
+                    "Distant returns are approximate. Errors can exceed a metre at long range.",
+                );
             }
             if let Some(s) = &mut self.survey
                 && s.ui(ui, &mut self.mode)

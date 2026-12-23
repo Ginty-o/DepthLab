@@ -21,6 +21,7 @@ struct Frame {
     cloud: Vec<V>,
     up: Option<V>,
     far: Vec<V>,
+    moving: Vec<V>,
 }
 #[derive(Default)]
 pub struct Finish {
@@ -56,9 +57,10 @@ impl Finish {
         fix: Fix,
         cloud: Vec<V>,
         up: Option<V>,
-        far: Vec<V>,
+        far: (Vec<V>, Vec<V>),
     ) -> Result<()> {
-        self.bytes += 12 * (cloud.capacity() + far.capacity()) + 8192;
+        let (far, moving) = far;
+        self.bytes += 12 * (cloud.capacity() + far.capacity() + moving.capacity()) + 8192;
         if self.streamed == 0 && (self.bytes > self.limit || self.frames.len() >= 24000) {
             crate::console::report!("Room memory budget reached. Keeping guarded poses.");
             // Flush once, then keep only a time-distributed subset for review.
@@ -90,6 +92,7 @@ impl Finish {
             cloud,
             up,
             far,
+            moving,
         });
         Ok(())
     }
@@ -140,13 +143,34 @@ impl Finish {
         }
         self.report = g.solve(&mut poses);
         drop(g);
+        let basis: Vec<_> = self
+            .frames
+            .iter()
+            .zip(&poses)
+            .filter_map(|(f, p)| f.up.map(|u| *p * u))
+            .collect();
+        if self
+            .frames
+            .first()
+            .zip(self.frames.last())
+            .is_some_and(|(a, b)| a.part == b.part)
+            && let Some(up) = gravity(&basis)
+        {
+            let mut structure = depthlab_stereo::tracking::room::structure::Structure::default();
+            for (i, (f, p)) in self.frames.iter().zip(&poses).enumerate() {
+                structure.add(i, *p, &f.cloud, up);
+            }
+            let score = structure.refine(&mut poses);
+            crate::console::report!("Room structural landmarks, checks and residuals {score:?}");
+        }
         crate::console::report!("Room graph {:?}", self.report);
         let mut up = vec![];
         let total = self.frames.len();
-        for (i, (f, p)) in self.frames.iter_mut().zip(poses).enumerate() {
+        for (i, (f, mut p)) in self.frames.iter_mut().zip(poses).enumerate() {
             if i % 10 == 0 {
                 progress(i, total)?;
             }
+            p.rotation.renormalize();
             f.fix.pose = p;
             update(f.part, f.row, &f.fix);
             map.integrate(p, &f.cloud)?;
@@ -227,7 +251,7 @@ fn streaming_fallback_preserves_every_observation_once() {
             fix,
             vec![V::z() * 1400.],
             Some(V::y()),
-            vec![],
+            Default::default(),
         )
         .unwrap();
     }

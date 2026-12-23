@@ -19,10 +19,7 @@ pub struct Review {
     data: Option<Data>,
     plan: Option<Plan>,
     ranges: bool,
-    aligned: bool,
-    measured: bool,
-    range_view: Option<Box<crate::viewport::Scene>>,
-    range_available: Option<bool>,
+    layers: super::layers::Layers,
     colors: Option<crate::tint::Colors>,
     pub coverage: bool,
     pub open: bool,
@@ -56,17 +53,16 @@ impl Review {
             .on_hover_text("Slice the gravity-aligned room, edit wall runs and export SVG")
             .on_disabled_hover_text("Undo trim to use the original room survey")
             .clicked();
-        let extended = *self.range_available.get_or_insert_with(|| {
-            use std::io::Read;
-            let mut tag = [0; 8];
-            File::open(path.with_extension("room"))
-                .and_then(|mut f| f.read_exact(&mut tag))
-                .is_ok()
-                && matches!(&tag, b"DLROOM2 " | b"DLROOM3 ")
-        });
-        let range = extended && ui.add_enabled(!trimmed,Button::selectable(self.open && self.ranges, "Room points"))
-            .on_hover_text("Inspect recovered stereo returns, aligned measurements or the best stationary view")
-            .on_disabled_hover_text("Undo trim to inspect original measurements").clicked();
+        let range = ui
+            .add_enabled(
+                !trimmed,
+                Button::selectable(self.open && self.ranges, "Room layers"),
+            )
+            .on_hover_text(
+                "Compare repeated stereo points, confirmed surfaces, RGB and inferred walls",
+            )
+            .on_disabled_hover_text("Undo trim to inspect original measurements")
+            .clicked();
         if (a || b || range) && self.data.is_none() {
             self.data = Data::read(path, g.vertices.len());
             self.bad = self.data.is_none();
@@ -93,8 +89,7 @@ impl Review {
         if range {
             self.open = !self.open || !self.ranges;
             self.ranges = true;
-            self.measured = !d.recovered.is_empty();
-            self.range_view = None;
+
             self.coverage = false;
         }
         if b {
@@ -114,75 +109,21 @@ impl Review {
     pub fn layer(&self) -> Option<crate::tint::Colors> {
         self.colors.as_ref().filter(|_| self.coverage).cloned()
     }
-    pub fn show(&mut self, ui: &mut Ui, path: &Path, g: &Geometry) {
+    pub fn show(
+        &mut self,
+        ui: &mut Ui,
+        path: &Path,
+        g: &Arc<Geometry>,
+        level: bool,
+    ) -> Option<super::layers::Surface> {
         if self.ranges {
-            let Some(data) = self.data.as_ref() else {
-                return;
-            };
-            let single = data.station.as_deref().unwrap_or_default();
-            if single.is_empty() && data.far.is_empty() && data.recovered.is_empty() {
-                ui.label("No repeatable distant points. Hold still for a second on a well-lit, textured wall or doorway.");
-                return;
-            }
-            if single.is_empty() {
-                self.aligned = true;
-            }
-            ui.horizontal_wrapped(|ui| {
-                let old=(self.aligned,self.measured);
-                if !data.recovered.is_empty() && ui.selectable_label(self.measured,"Recovered points")
-                .on_hover_text("Measured stereo returns in at least three separated frames, including areas without triangles").clicked(){self.measured=true;}
-
-                ui.add_enabled_ui(!single.is_empty(), |ui| {
-                    if ui.selectable_label(!self.measured && !self.aligned, "Best stationary view").clicked(){self.measured=false;self.aligned=false;}
-                });
-                ui.add_enabled_ui(!data.far.is_empty(), |ui| {
-                    if ui.selectable_label(!self.measured && self.aligned,"Aligned map").clicked(){self.measured=false;self.aligned=true;}
-                });
-                if old != (self.aligned,self.measured) {
-                    self.range_view = None;
-                }
-                if self.measured {
-                    ui.label(format!("{} repeated cells   /   No gap filling", data.recovered.len()));
-                }else{ui.label(format!("{} repeated distant cells in map", data.far.len()));}
-            });
-            self.range_view
-                .get_or_insert_with(|| {
-                    if self.measured {
-                        let points = data
-                            .recovered
-                            .iter()
-                            .map(|&v| depthlab_stereo::Point {
-                                xyz: v.into(),
-                                confidence: 0.,
-                                intensity: 0,
-                            })
-                            .collect();
-                        return Box::new(crate::viewport::Scene::registered(points));
-                    }
-                    if !self.aligned {
-                        return Box::new(crate::viewport::Scene::station(single.to_vec()));
-                    }
-                    let stride = g.vertices.len().div_ceil(150000).max(1);
-                    let near = (0..g.vertices.len())
-                        .step_by(stride)
-                        .filter(|&i| data.support[i] >= 2)
-                        .map(|i| g.at(i as u32));
-                    let pts = near
-                        .chain(data.far.iter().copied())
-                        .map(|p| depthlab_stereo::Point {
-                            xyz: p.into(),
-                            confidence: 0.,
-                            intensity: 0,
-                        })
-                        .collect();
-                    Box::new(crate::viewport::Scene::registered(pts))
-                })
-                .ui(ui, path);
+            return self.layers.show(ui, path, g, self.data.as_ref()?, level);
         } else if let Some(plan) = &mut self.plan {
             plan.show(ui, path, g);
         } else {
             ui.label("Insufficient quiet motion samples to level this scan. Hold still for a second during the next pass.");
         }
+        None
     }
 }
 

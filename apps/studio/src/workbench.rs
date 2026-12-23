@@ -552,12 +552,31 @@ impl Bench {
     pub fn ui(&mut self, ui: &mut Ui, path: &Path, device: Device) {
         self.toolbar(ui, path);
         if self.room.open {
-            self.room.show(ui, path, &self.g);
+            if let Some(surface) = self
+                .room
+                .show(ui, path, &self.g, self.leveled.unwrap_or(true))
+            {
+                // These overlays have no selection, measurement or export path.
+                self.tool = Tool::Orbit;
+                if !surface.inferred {
+                    ui.horizontal_wrapped(|ui| self.rgb.toolbar(ui, path, || self.g.clone()));
+                }
+                self.draw_layer(ui, device, false, Some(surface));
+            }
         } else {
             self.canvas(ui, device, false);
         }
     }
     fn canvas(&mut self, ui: &mut Ui, device: Device, landmarks: bool) {
+        self.draw_layer(ui, device, landmarks, None);
+    }
+    fn draw_layer(
+        &mut self,
+        ui: &mut Ui,
+        device: Device,
+        landmarks: bool,
+        layer: Option<crate::room::layers::Surface>,
+    ) {
         let (r, response) = ui.allocate_exact_size(
             ui.available_size().max(vec2(32., 60.)),
             Sense::click_and_drag(),
@@ -606,16 +625,32 @@ impl Bench {
                 }
             }
         }
+        let (model, faces, inferred) = if let Some(v) = layer {
+            (v.g, v.buf, v.inferred)
+        } else {
+            (self.g.clone(), self.buf.clone(), false)
+        };
+        let n = faces.selected.len() + faces.ordinary.len();
         device.paint(
             ui,
             r,
             Draw {
-                model: self.g.clone(),
-                colors: self.room.layer().or_else(|| self.rgb.selected()),
-                faces: self.buf.clone(),
+                model,
+                colors: if inferred {
+                    None
+                } else {
+                    self.room.layer().or_else(|| self.rgb.selected())
+                },
+                faces,
                 matrix: m,
                 rotation: rotation.into_inner(),
-                material: if self.confidence { 7 } else { self.material },
+                material: if inferred {
+                    1
+                } else if self.confidence && !self.room.open {
+                    7
+                } else {
+                    self.material
+                },
                 light: self.light.to_radians(),
                 wire: self.wire,
                 cut,
@@ -691,7 +726,7 @@ impl Bench {
                 );
             }
         }
-        let n = self.buf.selected.len() + self.buf.ordinary.len();
+
         let label = format!(
             "{n} triangles   /   {:.0}%   /   {}   {}",
             self.view.zoom * 100.,

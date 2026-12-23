@@ -21,11 +21,7 @@ impl Rows {
         image: &Rectified,
         pts: &mut Vec<Point>,
     ) -> std::time::Duration {
-        let Some(gpu) = self
-            .0
-            .as_mut()
-            .filter(|_| (1600..6000).contains(&pts.len()))
-        else {
+        let Some(gpu) = self.0.as_mut().filter(|_| (420..6000).contains(&pts.len())) else {
             return Default::default();
         };
         match gpu.borrowed(model, image) {

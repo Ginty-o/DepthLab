@@ -1,8 +1,16 @@
 # DepthLab Studio · Acquisition and review
 
-## E188 / Wi-Fi scanning
+## E193 to E195 / Room survey
 
-Use Home > Scanner connection > Direct Wi-Fi > Join scanner Wi-Fi, or specify a private router endpoint. On a new wireless connection, Room defaults to Center crop (25 fps, 10 fps live color), and Object defaults to Full view (20 fps). You can change either independently during setup. A changed camera choice clears the ready check. Keep a corner or furniture centered in the narrower Room view. Both retain every delivered color image. USB Rapid stays at 40 fps. See [profile performance and limitations](e187.md). Keep the operator within reach to power off if shutdown is unconfirmed. See [wireless setup, warnings and validation](e186.md).
+For the widest field, choose **Full view** on Wi-Fi. Keep some furniture or a doorway visible while turning past flat surfaces. Slowly translate between viewpoints. Include the wall base and floor together, then revisit the start. Check the IR exposure hint during the walk. The hint does not change camera or emitter settings.
+
+Open **Room layers** on an untrimmed Room scan. **Measured points** includes repeated near returns, including gaps in the triangulated mesh. **Include distant** adds approximate long-range observations when present. The **20 m trial** must be enabled for new long-range capture. **Stationary view** shows one camera position when available.
+
+**Confirmed surface** shows faces with at least two supporting samples at every corner. Toggle **RGB** there for camera color. **Inferred planes** shows an approximate layout where gravity and repeated measurements support it. Orbit and compare the two from the same camera position. Missing walls or floor mean insufficient evidence. The inferred patches are display only. Use **Back to 3D** to return to the original geometry for export or measurement. Reprocess from the recording to obtain new alignment and moving range data. See [evidence and limits](e195.md).
+
+## Wi-Fi scanning
+
+Use Home > Scanner connection > Direct Wi-Fi > Join scanner Wi-Fi, or specify a private router endpoint. On a new wireless connection, both Room and Object default to Full view (20 fps). Center crop (25 fps, 10 fps live color) is optional. You can change either independently during setup. A changed camera choice clears the ready check. Keep a corner or furniture centered in the narrower Room view. Both retain every delivered color image. USB Rapid stays at 40 fps. See [profile performance and limitations](e187.md). Keep the operator within reach to power off if shutdown is unconfirmed. See [wireless setup, warnings and validation](e186.md).
 
 Room keeps the last measured surface on screen while alignment is uncertain. The inset shows incoming depth. Slow down and return to a familiar corner. See [the walk and replay comparison](e188.md).
 
@@ -24,7 +32,7 @@ Start about 1 m from a textured corner or door frame. Hold still until tracking 
 
 ## E180 / Room distance trial
 
-Choose **New scan > Room > 20 m trial** and hold still for a second at each useful view. **RGB depth** samples a wider stereo search. Open **Room points** after processing. Click once in **Best stationary view** for approximate camera distance or twice to estimate a span. **Aligned map** requires repeated distant points. The mesh and tracking still use nearby surfaces up to 3.4 m. See [20 m trial and limits](e180.md).
+Choose **New scan > Room > 20 m trial** and hold still for a second at each useful view. **RGB depth** samples a wider stereo search. Open **Room layers** after processing. Click once in **Stationary view** for approximate camera distance or twice to estimate a span. Enable **Include distant** under **Measured points** when repeated distant points are available. The mesh and tracking still use nearby surfaces up to 3.4 m. See [20 m trial and limits](e180.md).
 
 ## E179 / Room review
 
@@ -324,4 +332,4 @@ Wi-Fi Room tracking now checks previously seen wall patches and visual landmarks
 
 ## E191 / Room tracking and measured surfaces
 
-For new builds, open **Room points** in the saved scan and select **Recovered points**. It shows repeated stereo returns even where there are gaps in the mesh. **Best stationary view** and **Aligned map** are available with corresponding range data. **Floor plan** uses the recovered points automatically. A local floor estimate gives a rough slice origin. Spread describes variation between sampled tile heights. Check candidate walls against known distances. Older meshes need a rebuild from the recording to create the additional layer. [Tests and limitations](e191.md).
+For new builds, open **Room layers** in the saved scan and select **Measured points**. It shows repeated stereo returns even where there are gaps in the mesh. The stationary view and distant point toggle depend on corresponding range data. **Floor plan** uses the recovered points automatically. A local floor estimate gives a rough slice origin. Spread describes variation between sampled tile heights. Check candidate walls against known distances. Older meshes need a rebuild from the recording to create the additional layer. [Tests and limitations](e191.md).

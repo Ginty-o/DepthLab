@@ -4,9 +4,12 @@ mod audit;
 pub mod finish;
 #[cfg(test)]
 mod illumination;
+pub(crate) mod layers;
 pub mod level;
 #[cfg(test)]
 mod long_test;
+pub mod meter;
+pub mod moving;
 pub mod plan;
 mod planes;
 mod range;

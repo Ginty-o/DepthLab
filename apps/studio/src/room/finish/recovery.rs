@@ -75,6 +75,20 @@ impl Grid {
         out
     }
 }
+// Preserve the fine observations. Supplement only holes with independently
+// repeated samples on a wider grid. No interpolation or plane snapping.
+fn supplement(points: &mut Vec<V>, coarse: Vec<V>, pitch: f32) {
+    let key = |p: &V| -> Key { p.map(|x| (x / pitch).floor() as i32).into() };
+    let fine: std::collections::HashSet<Key> = points.iter().map(key).collect();
+    for p in coarse {
+        if points.len() >= CAP {
+            break;
+        }
+        if !fine.contains(&key(&p)) {
+            points.push(p);
+        }
+    }
+}
 impl Finish {
     pub(super) fn recover(&self, m: &Model) -> Vec<V> {
         if self.streamed > 0 || self.frames.len() < 9 {
@@ -102,6 +116,29 @@ impl Finish {
                 pitch,
                 points.len()
             );
+            drop(grid);
+            if pitch < 40. && points.len() < CAP {
+                let mut coarse = Grid::default();
+                'outer: for (ordinal, f) in self.frames.iter().enumerate().step_by(stride) {
+                    let pose = f.fix.pose;
+                    for &p in &f.cloud {
+                        let xyz = pose * p + pose.translation.vector;
+                        if xyz.iter().all(|x| x.is_finite() && x.abs() < 100_000.) {
+                            coarse.observe(xyz, ordinal, 45.);
+                            if coarse.0.len() > CAP {
+                                coarse.0.clear();
+                                break 'outer;
+                            }
+                        }
+                    }
+                }
+                let n = points.len();
+                supplement(&mut points, coarse.points(45.), 45.);
+                crate::console::report!(
+                    "Room sparse recovery {} additional repeated cells at 45 mm",
+                    points.len() - n
+                );
+            }
             for p in &mut points {
                 *p = V::from(m.native_eye(Pose::translation(p.x, p.y, p.z)));
             }
@@ -132,4 +169,15 @@ fn duplicate_views_streaks_and_voids_do_not_fill_a_floor() {
     let p = g.points(1.);
     assert_eq!(p.len(), 96);
     assert!(p.iter().all(|v| v.y == 0. && (v.x < 4. || v.x >= 8.)));
+}
+
+#[test]
+fn coarse_recovery_preserves_fine_points() {
+    let mut fine = vec![V::x(), V::y()];
+    supplement(
+        &mut fine,
+        vec![V::new(2., 2., 0.), V::new(100., 1., 1.)],
+        45.,
+    );
+    assert_eq!(fine, vec![V::x(), V::y(), V::new(100., 1., 1.)]);
 }

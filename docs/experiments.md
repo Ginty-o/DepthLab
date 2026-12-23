@@ -1080,3 +1080,7 @@ The accelerated 25 Hz Room 02 replay placed 4,419 of 4,662 mapping frames. Rebui
 ## E192 / Room coverage investigation
 
 Replayed 2,989 Wi-Fi pairs. On 230 returns median landmark disagreement went from 30.47 to 22.67 mm after correction. A uniform padded input produced about 3,200 phantom stereo matches. Four offline fusions with the saved poses tested border masking, complementary rows and voxel pitch. No production changes or hardware tests. [Evidence](e192.md).
+
+## E193 to E195 / Room replay
+
+Rebuilt the saved cropped Room walk separately. On the same 230 landmark pairs, final p90 disagreement fell from 87.37 to 42.30 mm. Seventeen pairs above 100 mm fell to zero. Repeated distant cells increased from zero to 2,553. Near-only coverage and the number of placed frames dropped. See [protocol and limitations](e195.md). No hardware operation.

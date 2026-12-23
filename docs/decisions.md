@@ -568,3 +568,7 @@ Constrain the change to the 25 Hz crop after the new return policy degraded the 
 ## E192 / Room coverage investigation
 
 Keep the installed E191 policy until weak frames can be handled without crop-edge matches. A strict mask alone caused early tracking loss. Do not increase raw sampling or switch to short-range laser alignment as a general solution to missing room surfaces. [Evidence](e192.md).
+
+## E193 to E195 / Room coverage
+
+Use Full view at 20 Hz by default on Wi-Fi and keep the 25 Hz crop as an option. Remove the crop signature at the input. Require measured agreement for depth fusion even when a wide visual track can update the camera. Keep distant observations out of the camera solver and inferred layout out of measurement and export. Track agreement on revisits alongside the number of poses. [Evidence](e195.md).

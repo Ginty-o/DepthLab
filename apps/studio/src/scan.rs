@@ -192,6 +192,7 @@ fn replay_with_stages(
     };
     let mut dwell_gpu = None;
     let mut skip_odd = false;
+    let mut moving = super::room::moving::Moving::default();
     let mut pose_gpu = None;
     let mut tracker = Tracker::default();
     let mut map = Volume::new(project.voxel)?;
@@ -289,6 +290,8 @@ fn replay_with_stages(
         let mut supplemental =
             (project.room && zero.wifi_rate.is_some()).then(super::room::rows::Rows::prepare);
         let sync_room = project.room && zero.wifi_rate.is_some();
+        let crop_mask =
+            (cropped && project.room).then(|| depthlab_stereo::crop::CropMask::new(&model));
         pairs.sync_room = sync_room;
         pairs.use_color = guarded || sync_room;
         let mut file = open()?;
@@ -366,7 +369,11 @@ fn replay_with_stages(
             let (planes, seed) = if let Some((planes, seed)) = prepared {
                 (planes, Some(seed))
             } else {
-                (model.prepare(&p.left.data, &p.right.data)?, None)
+                let mut images = model.prepare(&p.left.data, &p.right.data)?;
+                if let Some(mask) = &crop_mask {
+                    mask.apply(&mut images);
+                }
+                (images, None)
             };
             // Match the live Rapid pose solver. Reserve detailed stereo for fusion.
             let live_depth = !project.room
@@ -397,7 +404,9 @@ fn replay_with_stages(
             }
             let mut row = "weak,0,,,,,,,,".to_string();
             if pts.len() >= 4000
-                || (supplemental.is_some() && tracker.accepted > 0 && pts.len() >= 2500)
+                || (supplemental.is_some()
+                    && tracker.accepted > 0
+                    && pts.len() >= if cropped { 200 } else { 2500 })
             {
                 let cloud = rectified(&model, &pts);
                 let t = p.left.tick;
@@ -495,6 +504,11 @@ fn replay_with_stages(
                             worker.send(fix.pose, planes)?;
                         }
                     } else {
+                        let extra = if project.room && project.extended() && room_finish.enabled() {
+                            moving.sample(&model, &planes, rows.len())
+                        } else {
+                            vec![]
+                        };
                         let cloud = if live_depth {
                             rectified(&model, &gpu.borrowed(&model, &planes)?)
                         } else if project.room
@@ -546,7 +560,7 @@ fn replay_with_stages(
                                 fix,
                                 filtered,
                                 up,
-                                dwell.far.take(&model),
+                                (dwell.far.take(&model), extra),
                             )?;
                         } else {
                             map.integrate(fix.pose, &filtered)?;

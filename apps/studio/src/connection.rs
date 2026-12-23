@@ -130,7 +130,7 @@ impl Default for CameraChoices {
     fn default() -> Self {
         Self {
             object: AtomicBool::new(false),
-            room: AtomicBool::new(true),
+            room: AtomicBool::new(false),
         }
     }
 }
@@ -376,6 +376,8 @@ fn camera_profile_is_connection_local_and_wireless_only() {
     };
     let wifi = link(Some(Route::DIRECT));
     assert_eq!(wifi.profile(false), Profile::Full);
+    assert_eq!(wifi.profile(true).rate().hz(), 20);
+    wifi.set_profile(true, Profile::Motion);
     assert_eq!(wifi.profile(true).rate().hz(), 25);
     wifi.set_profile(true, Profile::Full);
     wifi.set_profile(false, Profile::Motion);
@@ -389,5 +391,5 @@ fn camera_profile_is_connection_local_and_wireless_only() {
     }
     let fresh = link(Some(Route::DIRECT));
     assert_eq!(fresh.profile(false), Profile::Full);
-    assert_eq!(fresh.profile(true), Profile::Motion);
+    assert_eq!(fresh.profile(true), Profile::Full);
 }

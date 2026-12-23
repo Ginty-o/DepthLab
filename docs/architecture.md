@@ -462,3 +462,7 @@ Wireless Room registration owns the gravity-aware wall bank and the bounded RGB-
 ## E191 / Room tracking and measured surfaces
 
 Room registration records metric relative visual observations and corrections for a bounded gravity-constrained path solver in depthlab-stereo. Studio Finish runs the solver before patch refinement and fusion for eligible single takes. Repeated stereo cells live in DLROOM3 beside the unchanged mesh format. Readers retain DLROOM1 and DLROOM2 support. Plan estimates a local floor only from recovered cells when a global plane is missing. [E191](e191.md).
+
+## E193 to E195 / Room evidence and layers
+
+The stereo library supplies crop validity, short-baseline visual-inertial motion and the gravity-referenced plane solver. Studio applies the same validity mask in the live and offline paths, owns the bounded distant grid and writes the existing DLROOM3 format. The viewer draws a filtered index buffer over the original vertices for the RGB-capable confirmed surface. Inferred geometry lives in a separate orbit-only buffer and cannot change the original mesh. [Details](e195.md).

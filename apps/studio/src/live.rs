@@ -157,6 +157,7 @@ impl Pairer {
 }
 #[derive(Default)]
 struct Stats {
+    ir_advice: Option<&'static str>,
     wifi_rate: Option<depthlab_usb::wifi::Rate>,
     connection: Option<super::connection::Link>,
     rgb: crate::tint::Stream,
@@ -313,19 +314,31 @@ fn process(
             .and_then(|pitch| super::warm_standard::Worker::start(m.clone(), state.far, pitch))
     };
     let prepare = warm.is_some();
+    let crop = room && stats.lock().unwrap().wifi_rate == Some(depthlab_usb::wifi::Rate::Hz25);
+    let meter = stats.clone();
     let cpu = thread::spawn(move || -> std::result::Result<(), String> {
         let mut rectifier = depthlab_stereo::gpu::Rectifier::default();
+        let mask = crop.then(|| depthlab_stereo::crop::CropMask::new(&model));
         for mut pair in rx {
             let started = Instant::now();
+            if room && pair.ordinal.is_multiple_of(10) {
+                let hint = super::room::meter::advise([&pair.left.data, &pair.right.data], crop);
+                if let Ok(mut s) = meter.try_lock() {
+                    s.ir_advice = hint;
+                }
+            }
             let dots = (hybrid || fixed).then(|| {
                 depthlab_stereo::markers::rapid(&model, &pair.left.data, &pair.right.data)
             });
             let secondary = hybrid.then(|| {
                 depthlab_stereo::markers::oblique(&model, &pair.left.data, &pair.right.data)
             });
-            let planes = rectifier
+            let mut planes = rectifier
                 .prepare(&model, &pair.left.data, &pair.right.data)
                 .map_err(|e| e.to_string())?;
+            if let Some(mask) = &mask {
+                mask.apply(&mut planes);
+            }
             if tx
                 .send((
                     started,
@@ -565,7 +578,8 @@ fn process(
         if track && lit && control.exposure.changed_at(ordinal) {
             tracker.exposure_change();
         }
-        let enough = pts.len() >= 4000 || (room_wifi && tracker.accepted > 0 && pts.len() >= 2500);
+        let enough = pts.len() >= 4000
+            || (room_wifi && tracker.accepted > 0 && pts.len() >= if crop { 200 } else { 2500 });
         if track && lit && enough && median > 0. {
             let cloud = depthlab_stereo::tracking::rectified(&m, &pts);
             #[cfg(test)]
@@ -901,13 +915,22 @@ fn process(
         if lit || preview {
             if let Some((points, (count, center))) = wide.zip(hint) {
                 s.range_hint = Some((at, count, center));
-                if !backlogged {
-                    s.rgb.depth(tick, &points, &m, eye_up);
+                // A synchronized frame already waiting for depth must not
+                // starve when the pipeline is consistently over 75 ms.
+                if !backlogged || s.rgb.pending_image(tick) {
+                    s.rgb.depth(
+                        tick,
+                        if points.is_empty() { &pts } else { &points },
+                        &m,
+                        eye_up,
+                    );
                 }
                 if !points.is_empty() && (preview || tracker.accepted == 0) {
                     s.latest = Some(points);
                 }
-            } else if !extended && !backlogged && median > 0. {
+            } else if median > 0.
+                && ((!extended && !backlogged) || (room && s.rgb.pending_image(tick)))
+            {
                 s.rgb.depth(tick, &pts, &m, eye_up);
             }
         }
@@ -2667,6 +2690,8 @@ impl Live {
                             Color32::YELLOW,
                             "Weak light return. Move closer or aim at a corner.",
                         );
+                    } else if let Some(msg) = self.stats.lock().unwrap().ir_advice {
+                        ui.colored_label(Color32::YELLOW, msg);
                     }
                     if let Some((ack, request, _)) = self.control.exposure.status() {
                         ui.separator();
@@ -2991,7 +3016,7 @@ impl Live {
                         ui.label(center.map_or_else(||"Center uncertain".into(),|z|format!("Center ~{:.1} m",z/1000.)));
                         ui.small(format!("{n} preview points beyond 3.4 m"));
                     }else{ui.small("Waiting for range sample");}
-                    ui.small("Hold for 1 s. RGB depth shows distant points. Map uses the nearest 3.4 m.");
+                    ui.small("Mesh to 3.4 m. Repeated distant points appear in Room layers. Pause for a range view.");
                 } else if room{
                     ui.colored_label(super::MINT,"Room  /  3.4 m limit");
                     ui.small(if track.valid {"Pause at corners for more detail."}else{"Show the floor and a nearby edge."});
