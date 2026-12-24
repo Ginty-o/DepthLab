@@ -1,5 +1,7 @@
 # DepthLab
 
+This is a *VIBE CODED APP* please note that development is sporadic and meant to solve one users direct use case. However, there is useful information in the repo for controlling an EINSTAR 2 laser scanner outside of EXStar hub, this is not a decompiled version of EXstar hub.
+
 Start with the [Studio workflow](docs/studio.md). Create a project, record continuously over USB or [Wi-Fi](docs/e186.md) with [selectable camera profiles](docs/e187.md), stop to build a mesh, then review, trim, measure or export. See [Home](docs/home.md) for marker setup and working with multiple scans.
 
 An independent Rust scanner application for the EINSTAR 2. The goal is fresh capture and 3D reconstruction on clean Windows without SHINING 3D host software. Keep stock firmware and factory calibration. The first application is mapping a basement with structural beams, stairs and utilities.
